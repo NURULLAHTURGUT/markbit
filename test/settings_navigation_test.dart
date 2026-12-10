@@ -1,0 +1,95 @@
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:markbit/application/providers.dart';
+import 'package:markbit/core/l10n/app_strings.dart';
+import 'package:markbit/core/theme/app_palette.dart';
+import 'package:markbit/core/theme/app_theme.dart';
+import 'package:markbit/features/settings/settings_dialog.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+final _search = find.byKey(const ValueKey('settings-search'));
+
+Future<void> _pumpSettings(
+  WidgetTester tester, {
+  required double width,
+  Locale locale = const Locale('en'),
+  int initialTab = 0,
+}) async {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = Size(width, 700);
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  SharedPreferences.setMockInitialValues({});
+  final prefs = await SharedPreferences.getInstance();
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [sharedPrefsProvider.overrideWithValue(prefs)],
+      child: MaterialApp(
+        locale: locale,
+        supportedLocales: AppStrings.supportedLocales,
+        localizationsDelegates: const [
+          AppStrings.delegate,
+          // ignore: deprecated_member_use
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        theme: AppTheme.build(Palettes.dark),
+        home: Scaffold(body: SettingsView(initialTab: initialTab)),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  testWidgets('slash focuses search and Enter selects a translated setting', (
+    tester,
+  ) async {
+    await _pumpSettings(tester, width: 1000, locale: const Locale('tr'));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.slash);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(_search).focusNode!.hasFocus, isTrue);
+
+    await tester.enterText(_search, 'YAZI BOYUTU');
+    await tester.pumpAndSettle();
+    expect(find.text('Görünüm'), findsNothing);
+    expect(find.text('Editör'), findsOneWidget);
+
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining(RegExp(r'/\s+Editör$'), findRichText: true),
+      findsOneWidget,
+    );
+    expect(find.byType(Slider), findsOneWidget);
+  });
+
+  testWidgets(
+    'narrow settings can search from the navigation list and go back',
+    (tester) async {
+      await _pumpSettings(tester, width: 480, initialTab: 1);
+      expect(_search, findsNothing);
+      expect(find.byType(Slider), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+      expect(_search, findsOneWidget);
+
+      await tester.enterText(_search, 'More themes');
+      await tester.pumpAndSettle();
+      expect(find.text('Editor'), findsNothing);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(_search, findsNothing);
+      expect(find.text('Color scheme'), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.slash);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(_search).focusNode!.hasFocus, isTrue);
+    },
+  );
+}

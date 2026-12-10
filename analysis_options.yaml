@@ -1,0 +1,22 @@
+# Static analysis settings, used by `flutter analyze` and Dart-enabled IDEs.
+# See https://dart.dev/tools/analysis for all options.
+
+# Recommended lints for Flutter apps.
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  # Generated and platform code is not ours to lint.
+  exclude:
+    - build/**
+    - android/**
+    - ios/**
+    - windows/**
+    - macos/**
+    - linux/**
+
+# Flutter 3.50 deprecates `package:flutter/material.dart` in favour of the
+# separate `material_ui` package. The two define different ThemeData/Theme
+# types, and packages we use (e.g. flutter_markdown_plus) still read the old
+# one, so the app stays on flutter/material for now. Each such import (and the
+# Global*Localizations delegates) carries `// ignore: deprecated_member_use`;
+# every other deprecation still shows. Migrate once dependencies have moved.

@@ -1,0 +1,1070 @@
+import '../backdrop/ascii_backdrop.dart';
+import '../../core/widgets/app_menu_item.dart';
+import '../../core/widgets/window_frame.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import '../../application/collections.dart';
+import '../../core/util/ids.dart';
+import '../../core/theme/tokens.dart';
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../application/actions.dart';
+import '../../application/providers.dart';
+import '../../application/ui_providers.dart';
+import '../../core/l10n/app_strings.dart';
+import '../../core/theme/app_palette.dart';
+import '../../core/util/time_ago.dart';
+import '../../core/widgets/app_icon_button.dart';
+import '../../core/widgets/cover_image.dart';
+import '../../core/widgets/segmented_control.dart';
+import '../../core/widgets/tag_chip.dart';
+import '../../data/models/note.dart';
+import '../../domain/markdown_utils.dart';
+import '../dialogs/dialogs.dart';
+import '../dialogs/import_dialog.dart';
+import '../dialogs/task_dashboard.dart';
+import '../../application/persistence_coordinator.dart';
+import '../../core/widgets/app_search_field.dart';
+import 'bulk_note_actions.dart';
+import 'note_drag.dart';
+import '../../core/widgets/highlighted_text.dart';
+import '../../domain/search_query.dart';
+import '../../core/widgets/kit/toggles.dart';
+
+class NotesOverview extends ConsumerStatefulWidget {
+  const NotesOverview({super.key, required this.onNavigation, this.onOpen});
+  final VoidCallback onNavigation;
+  final VoidCallback? onOpen;
+  @override
+  ConsumerState<NotesOverview> createState() => _NotesOverviewState();
+}
+
+class _NotesOverviewState extends ConsumerState<NotesOverview> {
+  final _search = TextEditingController();
+  NoteStatus? _status;
+  bool _pinned = false;
+  bool _compact = false;
+  NavFilter? _lastNav;
+
+  void _clearFilters() {
+    ref.read(searchTextProvider.notifier).set('');
+    setState(() {
+      _status = null;
+      _pinned = false;
+    });
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _newNote() {
+    createNoteInContext(ProviderScope.containerOf(context));
+    widget.onOpen?.call();
+  }
+
+  Future<void> _emptyTrash() async {
+    final count = ref
+        .read(libraryProvider)
+        .notes
+        .values
+        .where((n) => n.trashed)
+        .length;
+    if (count == 0) return;
+    final ok = await confirmAction(
+      context,
+      title: context.tr('Empty trash?'),
+      message: context.tr('{n} note(s) will be deleted permanently.', {
+        'n': count,
+      }),
+      confirmLabel: context.tr('Empty trash'),
+    );
+    if (ok && mounted) {
+      ref.read(libraryProvider.notifier).emptyTrash();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final nav = ref.watch(navFilterProvider);
+    ref.listen(
+      navFilterProvider,
+      (_, next) => ref.read(noteSelectionProvider.notifier).clear(),
+    );
+    if (_lastNav != nav) {
+      _status = null;
+      _pinned = false;
+      _lastNav = nav;
+    }
+    final trash = nav.kind == NavKind.trash;
+    final selecting = ref.watch(noteSelectionProvider).enabled;
+    final trashCount = ref.watch(sidebarCountsProvider).trash;
+    final query = ref.watch(searchTextProvider);
+    if (_search.text != query &&
+        !ref.read(searchTextProvider.notifier).pending) {
+      _search.value = TextEditingValue(
+        text: query,
+        selection: TextSelection.collapsed(offset: query.length),
+      );
+    }
+    final notes = ref
+        .watch(visibleNotesProvider)
+        .where(
+          (n) =>
+              trash ||
+              ((_status == null || n.status == _status) &&
+                  (!_pinned || n.pinned)),
+        )
+        .toList();
+    final title = context.tr(ref.watch(navTitleProvider));
+    final filtering = query.trim().isNotEmpty || _status != null || _pinned;
+    return ColoredBox(
+      color: backdropShowsBehind(ref, noteOpen: true)
+          ? Colors.transparent
+          : p.editorBg,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          WindowDragArea(
+            child: Container(
+              height: Density.toolbar,
+              decoration: BoxDecoration(
+                border: Border(bottom: BorderSide(color: p.separator)),
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: Sp.md),
+              child: LayoutBuilder(
+                builder: (context, headerConstraints) => Row(
+                  children: [
+                    AppIconButton(
+                      icon: LucideIcons.panelLeft,
+                      onPressed: widget.onNavigation,
+                      tooltip: context.tr('Toggle sidebar'),
+                    ),
+                    const SizedBox(width: Sp.xs),
+                    Expanded(
+                      child: Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: Fs.body,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: Sp.sm),
+                          Text(
+                            '${notes.length}',
+                            key: const ValueKey('overview-count'),
+                            style: TextStyle(
+                              color: p.textFaint,
+                              fontSize: Fs.small,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    SegmentedControl<bool>(
+                      selected: _compact,
+                      onChanged: (v) => setState(() => _compact = v),
+                      segments: [
+                        Segment(
+                          value: false,
+                          icon: LucideIcons.layoutGrid,
+                          tooltip: context.tr('Grid view'),
+                        ),
+                        Segment(
+                          value: true,
+                          icon: LucideIcons.rows3,
+                          tooltip: context.tr('List view'),
+                        ),
+                      ],
+                    ),
+                    SizedBox(
+                      height: Sp.lg,
+                      child: VerticalDivider(width: Sp.md, color: p.separator),
+                    ),
+                    if (!trash)
+                      PopupMenuButton<String>(
+                        borderRadius: BorderRadius.circular(Rad.md),
+                        tooltip: context.tr('Import files'),
+                        position: PopupMenuPosition.under,
+                        child: MouseRegion(
+                          cursor: SystemMouseCursors.click,
+                          child: SizedBox(
+                            width: Density.controlSm,
+                            height: Density.controlSm,
+                            child: Icon(
+                              LucideIcons.download,
+                              size: Density.icon,
+                              color: p.textMuted,
+                            ),
+                          ),
+                        ),
+                        onSelected: (value) => value == 'select'
+                            ? ref
+                                  .read(noteSelectionProvider.notifier)
+                                  .toggleMode()
+                            : value == 'other'
+                            ? showImportSourcePicker(context)
+                            : showImportDialog(
+                                context,
+                                folder: value == 'folder',
+                              ),
+                        itemBuilder: (_) => [
+                          AppMenuItem(
+                            value: 'files',
+                            child: Text(context.tr('Import files')),
+                          ),
+                          AppMenuItem(
+                            value: 'folder',
+                            child: Text(context.tr('Import from folder…')),
+                          ),
+                          AppMenuItem(
+                            value: 'other',
+                            child: Text(
+                              context.tr(
+                                'Import from Obsidian, Notion, Evernote, Joplin…',
+                              ),
+                            ),
+                          ),
+                          AppMenuItem(
+                            value: 'select',
+                            child: Text(
+                              context.tr(
+                                selecting ? 'Cancel selection' : 'Select notes',
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    if (!trash && headerConstraints.maxWidth >= 420)
+                      AppIconButton(
+                        tooltip: context.tr('Tasks'),
+                        icon: LucideIcons.listChecks,
+                        onPressed: () {
+                          ref.read(persistenceProvider).flushEditors();
+                          showTaskDashboard(context);
+                        },
+                      ),
+                    if (trash || headerConstraints.maxWidth >= 600)
+                      AppIconButton(
+                        tooltip: context.tr(
+                          selecting ? 'Cancel selection' : 'Select notes',
+                        ),
+                        icon: LucideIcons.circleCheck,
+                        active: selecting,
+                        onPressed: () => ref
+                            .read(noteSelectionProvider.notifier)
+                            .toggleMode(),
+                      ),
+                    const SizedBox(width: Sp.sm),
+                    FilledButton.icon(
+                      onPressed: trash
+                          ? (trashCount == 0 ? null : _emptyTrash)
+                          : _newNote,
+                      style: trash
+                          ? FilledButton.styleFrom(backgroundColor: p.danger)
+                          : null,
+                      icon: Icon(
+                        trash ? LucideIcons.trash2 : LucideIcons.squarePen,
+                        size: 16,
+                      ),
+                      label: headerConstraints.maxWidth < 450
+                          ? const SizedBox.shrink()
+                          : Text(
+                              context.tr(trash ? 'Empty trash' : 'New note'),
+                            ),
+                    ),
+                    const CaptionSpace(),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1080),
+                child: LayoutBuilder(
+                  builder: (context, contentConstraints) {
+                    final gutter = contentConstraints.maxWidth < 560
+                        ? Sp.lg
+                        : Sp.xxl;
+                    final available = contentConstraints.maxWidth - gutter * 2;
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Padding(
+                          padding: EdgeInsets.fromLTRB(
+                            gutter,
+                            Sp.lg,
+                            gutter,
+                            Sp.lg,
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Wrap(
+                                spacing: Sp.sm,
+                                runSpacing: Sp.sm,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  SizedBox(
+                                    width: available >= 680
+                                        ? (available - 432).clamp(224.0, 480.0)
+                                        : available.clamp(0.0, 480.0),
+                                    child: AppSearchField(
+                                      primary: true,
+                                      hint: context.tr('Search your notes'),
+                                      controller: _search,
+                                      focusNode: ref.watch(filterFocusProvider),
+                                      onChanged: ref
+                                          .read(searchTextProvider.notifier)
+                                          .debounce,
+                                      trailing: query.isEmpty
+                                          ? null
+                                          : AppIconButton(
+                                              tooltip: context.tr(
+                                                'Clear filter',
+                                              ),
+                                              onPressed: () => ref
+                                                  .read(
+                                                    searchTextProvider.notifier,
+                                                  )
+                                                  .set(''),
+                                              icon: LucideIcons.x,
+                                            ),
+                                    ),
+                                  ),
+                                  if (!trash)
+                                    SingleChildScrollView(
+                                      scrollDirection: Axis.horizontal,
+                                      child: Row(
+                                        spacing: Sp.sm,
+                                        children: [
+                                          SegmentedControl<NoteStatus?>(
+                                            selected: _status,
+                                            onChanged: (status) => setState(
+                                              () => _status = status,
+                                            ),
+                                            segments: [
+                                              for (final status in [
+                                                null,
+                                                ...NoteStatus.values.where(
+                                                  (s) => s != NoteStatus.none,
+                                                ),
+                                              ])
+                                                Segment(
+                                                  value: status,
+                                                  label: context.tr(
+                                                    status?.label ?? 'All',
+                                                  ),
+                                                ),
+                                            ],
+                                          ),
+                                          Semantics(
+                                            toggled: _pinned,
+                                            child: TextButton.icon(
+                                              style: TextButton.styleFrom(
+                                                foregroundColor: _pinned
+                                                    ? p.text
+                                                    : p.textMuted,
+                                                backgroundColor: _pinned
+                                                    ? p.elevated
+                                                    : Colors.transparent,
+                                              ),
+                                              icon: const Icon(
+                                                LucideIcons.pin,
+                                                size: Density.iconSm,
+                                              ),
+                                              label: Text(context.tr('Pinned')),
+                                              onPressed: () => setState(
+                                                () => _pinned = !_pinned,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  if (filtering || nav.kind != NavKind.all)
+                                    ActionChip(
+                                      mouseCursor:
+                                          WidgetStateMouseCursor.clickable,
+                                      avatar: const Icon(
+                                        LucideIcons.bookmarkPlus,
+                                        size: 16,
+                                      ),
+                                      label: Text(context.tr('Save search')),
+                                      onPressed: () async {
+                                        final name = await promptText(
+                                          context,
+                                          title: context.tr('Save search'),
+                                          hint: context.tr('Collection name'),
+                                        );
+                                        if (name != null && mounted) {
+                                          ref
+                                              .read(
+                                                collectionsProvider.notifier,
+                                              )
+                                              .save(
+                                                SavedCollection(
+                                                  newId(),
+                                                  name,
+                                                  [
+                                                    query,
+                                                    if (_status != null ||
+                                                        nav.kind ==
+                                                            NavKind.status)
+                                                      'status:${(_status ?? nav.status)!.name}',
+                                                    if (_pinned) 'is:pinned',
+                                                  ].join(' ').trim(),
+                                                  scope: nav.kind.name,
+                                                  scopeId: nav.id,
+                                                  scopeStatus: nav.status?.name,
+                                                ),
+                                              );
+                                        }
+                                      },
+                                    ),
+                                  if (filtering)
+                                    ActionChip(
+                                      mouseCursor:
+                                          WidgetStateMouseCursor.clickable,
+                                      label: Text(context.tr('Clear filters')),
+                                      onPressed: _clearFilters,
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                        Expanded(
+                          child: notes.isEmpty
+                              ? _buildEmpty(nav.kind, filtering)
+                              : _buildNotes(notes, available, gutter),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+          BulkNoteActions(visibleIds: notes.map((n) => n.id).toList()),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmpty(NavKind kind, bool filtering) {
+    final p = context.palette;
+    final (title, description) = switch (kind) {
+      _ when filtering => (
+        'No notes match your filter',
+        'Try a different search or clear the filters.',
+      ),
+      NavKind.trash => ('Trash is empty', 'Deleted notes will appear here.'),
+      NavKind.starred => (
+        'No starred notes yet',
+        'Star a note from its menu to find it here.',
+      ),
+      _ => (
+        'No notes here yet',
+        'Create a note or import your Markdown files.',
+      ),
+    };
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(Sp.xl),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 72,
+              height: 72,
+              decoration: Squircle.decoration(Rad.lg, color: p.fill),
+              child: Icon(
+                LucideIcons.notebookText,
+                color: p.textFaint,
+                size: 48,
+              ),
+            ),
+            const SizedBox(height: Sp.md),
+            Text(
+              context.tr(title),
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: p.text,
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: Sp.xs),
+            Text(
+              context.tr(description),
+              textAlign: TextAlign.center,
+              style: TextStyle(color: p.textMuted, fontSize: Fs.small),
+            ),
+            if (filtering ||
+                kind != NavKind.trash && kind != NavKind.starred) ...[
+              const SizedBox(height: Sp.lg),
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: Sp.sm,
+                runSpacing: Sp.sm,
+                children: [
+                  if (!filtering)
+                    OutlinedButton.icon(
+                      onPressed: () => showImportDialog(context),
+                      icon: const Icon(LucideIcons.download),
+                      label: Text(context.tr('Import files')),
+                    ),
+                  FilledButton.icon(
+                    onPressed: filtering ? _clearFilters : _newNote,
+                    icon: Icon(
+                      filtering ? LucideIcons.funnelX : LucideIcons.plus,
+                    ),
+                    label: Text(
+                      context.tr(
+                        filtering ? 'Clear filters' : 'Create your first note',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildNotes(List<Note> notes, double available, double gutter) {
+    final p = context.palette;
+    const gap = Sp.md;
+    final columns = ((available + gap) / (260 + gap)).floor().clamp(1, 6);
+    final rows = (notes.length / columns).ceil();
+    final scaledHeight = (MediaQuery.textScalerOf(context).scale(100) - 100)
+        .clamp(0.0, double.infinity);
+    Widget card(Note note, {bool table = false}) => _NoteCard(
+      key: ValueKey(note.id),
+      note: note,
+      table: table,
+      onOpen: () {
+        ref.read(openNoteProvider.notifier).open(note.id);
+        widget.onOpen?.call();
+      },
+    );
+
+    if (_compact) {
+      final wide = available >= 520;
+      return Padding(
+        padding: EdgeInsets.symmetric(horizontal: gutter),
+        child: Column(
+          children: [
+            Container(
+              height: Density.controlSm,
+              decoration: BoxDecoration(
+                border: Border(bottom: BorderSide(color: p.separator)),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: Sp.md),
+                child: _OverviewTableColumns(
+                  wide: wide,
+                  title: Text(context.tr('Title')),
+                  notebook: Text(context.tr('Notebook')),
+                  status: Text(context.tr('Status')),
+                  updated: Text(context.tr('Updated')),
+                ),
+              ),
+            ),
+            Expanded(
+              child: ListView.builder(
+                key: const ValueKey('notes-table'),
+                itemCount: notes.length,
+                itemBuilder: (context, i) => card(notes[i], table: true),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    return ListView.builder(
+      key: const ValueKey('notes-grid'),
+      padding: EdgeInsets.fromLTRB(gutter, 0, gutter, Sp.xxl),
+      itemCount: rows,
+      itemBuilder: (_, index) {
+        final start = index * columns;
+        final row = notes.skip(start).take(columns).toList();
+        final covered = row.any((note) => note.coverImage != null);
+        return Padding(
+          padding: const EdgeInsets.only(bottom: gap),
+          child: SizedBox(
+            height: (covered ? 304 : 184) + scaledHeight,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: gap,
+              children: [
+                for (final note in row) Expanded(child: card(note)),
+                for (var i = row.length; i < columns; i++)
+                  const Expanded(child: SizedBox.shrink()),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _OverviewTableColumns extends StatelessWidget {
+  const _OverviewTableColumns({
+    required this.wide,
+    required this.title,
+    required this.notebook,
+    required this.status,
+    required this.updated,
+    this.menu,
+  });
+
+  final bool wide;
+  final Widget title, notebook, status, updated;
+  final Widget? menu;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return DefaultTextStyle(
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(color: p.textMuted, fontSize: Fs.caption),
+      child: Row(
+        spacing: Sp.sm,
+        children: [
+          Expanded(flex: 4, child: title),
+          if (wide) ...[
+            Expanded(flex: 2, child: notebook),
+            Expanded(flex: 2, child: status),
+          ],
+          Expanded(flex: 2, child: updated),
+          SizedBox(width: Density.controlSm, child: menu),
+        ],
+      ),
+    );
+  }
+}
+
+class _NoteCard extends ConsumerStatefulWidget {
+  const _NoteCard({
+    super.key,
+    required this.note,
+    required this.onOpen,
+    this.table = false,
+  });
+  final bool table;
+  final Note note;
+  final VoidCallback onOpen;
+
+  @override
+  ConsumerState<_NoteCard> createState() => _NoteCardState();
+}
+
+class _NoteCardState extends ConsumerState<_NoteCard> {
+  bool _hover = false;
+  bool _menuOpen = false;
+  bool _menuFocused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final note = widget.note;
+    final table = widget.table;
+    final p = context.palette;
+    // Only this card's own bit: selecting another card must not rebuild
+    // every visible card.
+    final selection = ref.watch(
+      noteSelectionProvider.select(
+        (s) => (enabled: s.enabled, mine: s.ids.contains(widget.note.id)),
+      ),
+    );
+    ref.watch(libraryProvider.select((l) => (l.notebooks, l.tags)));
+    final library = ref.read(libraryProvider);
+    final notebook = library.notebook(note.notebookId);
+    final tags = [
+      for (final id in note.tagIds)
+        if (library.tag(id) != null) library.tag(id)!,
+    ];
+    final hasCover = note.coverImage != null && !table;
+    final words = ref.watch(searchHighlightProvider(note));
+    final snippet = note.isLocked
+        ? context.tr('Locked note')
+        : (words.isEmpty
+                  ? null
+                  : snippetAround(note.readableBody, words, max: 400)) ??
+              NoteDigest.of(note).snippet;
+    final countdown = note.trashed
+        ? trashCountdown(
+            note.trashedAt,
+            ref.watch(settingsProvider.select((s) => s.trashRetentionDays)),
+          )
+        : null;
+    final platform = Theme.of(context).platform;
+    final touch =
+        platform == TargetPlatform.android || platform == TargetPlatform.iOS;
+    final selected = selection.enabled && selection.mine;
+
+    final menu = PopupMenuButton<String>(
+      borderRadius: BorderRadius.circular(Rad.md),
+      tooltip: context.tr('More'),
+      padding: EdgeInsets.zero,
+      iconSize: 18,
+      style: IconButton.styleFrom(
+        minimumSize: const Size.square(Density.controlSm),
+        fixedSize: const Size.square(Density.controlSm),
+        padding: EdgeInsets.zero,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+      icon: Icon(LucideIcons.ellipsis, size: Density.icon, color: p.textMuted),
+      onOpened: () => setState(() => _menuOpen = true),
+      onCanceled: () => setState(() => _menuOpen = false),
+      onSelected: (action) async {
+        setState(() => _menuOpen = false);
+        final notifier = ref.read(libraryProvider.notifier);
+        if (action == 'pin') notifier.togglePin(note.id);
+        if (action == 'star') notifier.toggleStar(note.id);
+        if (action == 'duplicate') {
+          notifier.duplicate(note.id);
+        }
+        if (action == 'trash') {
+          notifier.trash(note.id);
+          showToast(
+            context,
+            context.tr('Moved to trash'),
+            actionLabel: context.tr('Undo'),
+            onAction: () => notifier.restore(note.id),
+          );
+        }
+        if (action == 'restore') notifier.restore(note.id);
+        if (action == 'delete') {
+          final ok = await confirmAction(
+            context,
+            title: context.tr('Delete permanently?'),
+            message: context.tr('This note will be removed for good.'),
+          );
+          if (ok) notifier.deleteForever(note.id);
+        }
+      },
+      itemBuilder: (_) {
+        // Same row anatomy as the editor's ⋯ menu: muted icon + label.
+        AppMenuItem<String> item(
+          String value,
+          IconData icon,
+          String label, {
+          bool danger = false,
+        }) => AppMenuItem<String>(
+          value: value,
+          child: Row(
+            children: [
+              Icon(
+                icon,
+                size: Density.icon,
+                color: danger ? p.danger : p.textMuted,
+              ),
+              const SizedBox(width: Sp.sm + 2),
+              Text(
+                context.tr(label),
+                style: danger ? TextStyle(color: p.danger) : null,
+              ),
+            ],
+          ),
+        );
+        return note.trashed
+            ? [
+                item('restore', LucideIcons.rotateCcw, 'Restore'),
+                item(
+                  'delete',
+                  LucideIcons.trash2,
+                  'Delete permanently',
+                  danger: true,
+                ),
+              ]
+            : [
+                item(
+                  'pin',
+                  note.pinned ? LucideIcons.pinOff : LucideIcons.pin,
+                  note.pinned ? 'Unpin' : 'Pin to top',
+                ),
+                item(
+                  'star',
+                  note.starred ? LucideIcons.starOff : LucideIcons.star,
+                  note.starred ? 'Remove from starred' : 'Add to starred',
+                ),
+                item('duplicate', LucideIcons.copy, 'Duplicate'),
+                const PopupMenuDivider(),
+                item(
+                  'trash',
+                  LucideIcons.trash2,
+                  'Move to trash',
+                  danger: true,
+                ),
+              ];
+      },
+    );
+    // The menu stays out of the way until the pointer is over the card.
+    final showMenu = touch || _hover || _menuOpen || _menuFocused;
+    final fadingMenu = AnimatedOpacity(
+      duration: Motion.fast,
+      opacity: showMenu ? 1 : 0,
+      child: Focus(
+        canRequestFocus: false,
+        onFocusChange: (focused) => setState(() => _menuFocused = focused),
+        child: menu,
+      ),
+    );
+    final checkbox = selection.enabled
+        ? SizedBox(
+            width: 22,
+            height: 22,
+            child: AppCheckbox(
+              value: selected,
+              onChanged: (_) =>
+                  ref.read(noteSelectionProvider.notifier).toggle(note.id),
+            ),
+          )
+        : null;
+
+    final kindIcon = Icon(
+      note.isLocked
+          ? LucideIcons.lock
+          : note.pinned
+          ? LucideIcons.pin
+          : LucideIcons.folder,
+      size: Density.iconSm,
+      color: note.isLocked
+          ? p.textMuted
+          : note.pinned
+          ? p.accentText
+          : AppPalette.notebookColor(note.notebookId ?? ''),
+    );
+    final notebookName = notebook?.isInbox == true
+        ? context.tr('General')
+        : notebook?.name ?? context.tr('No notebook');
+    final metaStyle = TextStyle(color: p.textMuted, fontSize: Fs.caption);
+
+    final body = Padding(
+      padding: const EdgeInsets.all(Sp.lg),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            height: 28,
+            child: Row(
+              children: [
+                if (checkbox != null) ...[
+                  checkbox,
+                  const SizedBox(width: 6),
+                ] else ...[
+                  kindIcon,
+                  const SizedBox(width: 6),
+                ],
+                Expanded(
+                  child: Text(
+                    notebookName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: metaStyle,
+                  ),
+                ),
+                if (note.starred) ...[
+                  const SizedBox(width: 6),
+                  Icon(LucideIcons.star, size: 14, color: p.warning),
+                ],
+                fadingMenu,
+              ],
+            ),
+          ),
+          const SizedBox(height: Sp.xs),
+          Padding(
+            padding: EdgeInsets.only(right: hasCover ? 0 : 6),
+            child: HighlightedText(
+              note.displayTitle,
+              words: words,
+              maxLines: 2,
+              style: TextStyle(
+                color: p.text,
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                height: 1.33,
+                letterSpacing: -0.15,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(top: Sp.xs),
+              child: HighlightedText(
+                snippet,
+                words: words,
+                maxLines: 3,
+                style: TextStyle(
+                  color: p.textMuted,
+                  fontSize: Fs.small,
+                  height: Fs.lineHeight(Fs.small),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: Sp.xs),
+          Padding(
+            padding: EdgeInsets.only(right: hasCover ? 0 : 6),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Row(
+                    children: [
+                      for (final tag in tags.take(2))
+                        Flexible(
+                          child: Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: TagChip(
+                              label: tag.name,
+                              color: Color(tag.colorValue),
+                              icon: tag.icon,
+                            ),
+                          ),
+                        ),
+                      if (tags.length > 2)
+                        Text('+${tags.length - 2}', style: metaStyle),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: Sp.sm),
+                Text(
+                  countdown ?? timeAgo(note.updatedAt),
+                  style: metaStyle.copyWith(
+                    color: countdown != null ? p.danger : p.textMuted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+
+    final onTap = selection.enabled
+        ? () => ref.read(noteSelectionProvider.notifier).toggle(note.id)
+        : widget.onOpen;
+    if (table) {
+      return NoteDraggable(
+        noteId: note.id,
+        title: note.displayTitle,
+        child: MouseRegion(
+          onEnter: (_) => setState(() => _hover = true),
+          onExit: (_) => setState(() => _hover = false),
+          child: Material(
+            color: selected ? p.selection : Colors.transparent,
+            shape: Squircle.border(Rad.md),
+            child: InkWell(
+              mouseCursor: WidgetStateMouseCursor.clickable,
+              onTap: onTap,
+              hoverColor: p.hover,
+              child: SizedBox(
+                height: 40,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: Sp.md),
+                  child: LayoutBuilder(
+                    builder: (context, constraints) => _OverviewTableColumns(
+                      wide: constraints.maxWidth >= 520 - 2 * Sp.md,
+                      title: Row(
+                        spacing: Sp.sm,
+                        children: [
+                          checkbox ?? kindIcon,
+                          Expanded(
+                            child: HighlightedText(
+                              note.displayTitle,
+                              words: words,
+                              maxLines: 1,
+                              style: TextStyle(
+                                color: p.text,
+                                fontSize: Fs.small,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      notebook: Text(notebookName),
+                      status: Text(
+                        note.status == NoteStatus.none
+                            ? ''
+                            : context.tr(note.status.label),
+                      ),
+                      updated: Text(countdown ?? timeAgo(note.updatedAt)),
+                      menu: fadingMenu,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return NoteDraggable(
+      noteId: note.id,
+      title: note.displayTitle,
+      child: MouseRegion(
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: AnimatedContainer(
+          duration: Motion.fast,
+          curve: Motion.curve,
+          // Card: raised surface, 1px border and the card shadow;
+          // hovering darkens the border and lifts the shadow a step.
+          decoration: Squircle.decoration(
+            Rad.lg,
+            color: p.editorBg,
+            shadows: _hover && !p.isDark ? p.shadowXs : null,
+            side: selected
+                ? BorderSide(color: p.accent, width: 2)
+                : BorderSide(color: _hover ? p.borderBtnHover : p.border),
+          ),
+          child: Material(
+            type: MaterialType.transparency,
+            shape: Squircle.border(Rad.lg),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              mouseCursor: WidgetStateMouseCursor.clickable,
+              onTap: onTap,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // Only real covers get an image band.
+                  if (hasCover)
+                    SizedBox(
+                      height: 120,
+                      child: CoverImage(data: note.coverImage!),
+                    ),
+                  Expanded(child: body),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

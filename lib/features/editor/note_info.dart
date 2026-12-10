@@ -1,0 +1,301 @@
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../application/providers.dart';
+import '../../core/l10n/app_strings.dart';
+import '../../core/theme/app_palette.dart';
+import '../../core/theme/tokens.dart';
+import '../../core/widgets/kit/button.dart';
+import '../../data/models/note.dart';
+import '../../domain/markdown_utils.dart';
+
+class NoteInfo extends ConsumerStatefulWidget {
+  const NoteInfo({
+    super.key,
+    required this.note,
+    required this.body,
+    required this.onOpenNote,
+  });
+
+  final Note note;
+  final String body;
+  final ValueChanged<String> onOpenNote;
+
+  @override
+  ConsumerState<NoteInfo> createState() => _NoteInfoState();
+}
+
+class _NoteInfoState extends ConsumerState<NoteInfo> {
+  bool _mentionsExpanded = false;
+
+  @override
+  void didUpdateWidget(NoteInfo oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.note.id != widget.note.id) _mentionsExpanded = false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final library = ref.watch(libraryProvider);
+    final note = widget.note;
+    final body = widget.body;
+    final progress = taskProgress(body);
+    final backlinks = library.backlinkReferencesTo(note).toList();
+    final mentions = _mentionsExpanded
+        ? library.unlinkedMentionsTo(note).take(50).toList()
+        : const [];
+    final notebook = library.notebook(note.notebookId);
+    final dates = MaterialLocalizations.of(context);
+    final words = wordCount(body);
+    final minutes = (words / 200).ceil();
+    final info = <(String, String, IconData)>[
+      (
+        'Created',
+        dates.formatShortDate(note.createdAt.toLocal()),
+        LucideIcons.calendar,
+      ),
+      (
+        'Updated',
+        dates.formatShortDate(note.updatedAt.toLocal()),
+        LucideIcons.clock,
+      ),
+      (
+        'Notebook',
+        notebook?.isInbox == true
+            ? context.tr('General')
+            : notebook?.name ?? context.tr('No notebook'),
+        LucideIcons.folder,
+      ),
+      (
+        'Reading time',
+        context.tr('{n} min', {'n': dates.formatDecimal(minutes)}),
+        LucideIcons.bookOpen,
+      ),
+    ];
+
+    return ListView(
+      shrinkWrap: true,
+      primary: false,
+      padding: EdgeInsets.zero,
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(Sp.sm),
+          child: Row(
+            spacing: Sp.sm,
+            children: [
+              _StatTile(
+                label: context.tr('Words'),
+                value: dates.formatDecimal(words),
+              ),
+              _StatTile(
+                label: context.tr('Characters'),
+                value: dates.formatDecimal(body.length),
+              ),
+              _StatTile(
+                label: context.tr('Tasks done'),
+                value: '${progress.done}/${progress.total}',
+              ),
+            ],
+          ),
+        ),
+        Divider(height: 1, color: p.separator),
+        for (final (label, value, icon) in info)
+          _InspectorRow(icon: icon, label: context.tr(label), value: value),
+        Divider(height: 1, color: p.separator),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(Sp.lg, Sp.md, Sp.lg, Sp.xs),
+          child: Text(
+            context.tr('Backlinks'),
+            style: TextStyle(
+              color: p.text,
+              fontSize: Fs.small,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+        if (backlinks.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: Sp.lg,
+              vertical: Sp.xs,
+            ),
+            child: Text(
+              context.tr('No backlinks'),
+              style: TextStyle(color: p.textMuted, fontSize: Fs.caption),
+            ),
+          ),
+        for (final linked in backlinks)
+          _InspectorRow(
+            label: linked.note.displayTitle,
+            icon: LucideIcons.arrowUpLeft,
+            excerpt: linked.excerpt,
+            onTap: () => widget.onOpenNote(linked.note.id),
+          ),
+        const SizedBox(height: Sp.sm),
+        Divider(height: 1, color: p.separator),
+        Semantics(
+          expanded: _mentionsExpanded,
+          child: _InspectorRow(
+            label: context.tr('Unlinked mentions'),
+            icon: _mentionsExpanded
+                ? LucideIcons.chevronDown
+                : LucideIcons.chevronRight,
+            onTap: () => setState(() => _mentionsExpanded = !_mentionsExpanded),
+          ),
+        ),
+        if (_mentionsExpanded && mentions.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: Sp.lg,
+              vertical: Sp.xs,
+            ),
+            child: Text(
+              context.tr('No unlinked mentions'),
+              style: TextStyle(color: p.textMuted, fontSize: Fs.caption),
+            ),
+          ),
+        for (final mention in mentions)
+          _InspectorRow(
+            label: mention.note.displayTitle,
+            icon: LucideIcons.arrowUpLeft,
+            excerpt: mention.excerpt,
+            onTap: () => widget.onOpenNote(mention.note.id),
+            action: AppButton.secondary(
+              label: context.tr('Link'),
+              size: AppButtonSize.xs,
+              onPressed: () => ref
+                  .read(libraryProvider.notifier)
+                  .linkMention(mention.note.id, note.id),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _InspectorRow extends StatelessWidget {
+  const _InspectorRow({
+    required this.label,
+    this.onTap,
+    this.value,
+    this.icon,
+    this.excerpt,
+    this.action,
+  });
+
+  final String label;
+  final VoidCallback? onTap;
+  final String? value;
+  final IconData? icon;
+  final String? excerpt;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        mouseCursor: WidgetStateMouseCursor.clickable,
+        onTap: onTap,
+        hoverColor: p.menuHover,
+        borderRadius: BorderRadius.circular(Rad.sm),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: Density.controlSm),
+          padding: EdgeInsets.symmetric(
+            horizontal: Sp.lg,
+            vertical: excerpt == null ? 0 : Sp.xs,
+          ),
+          child: Row(
+            spacing: Sp.sm,
+            children: [
+              if (icon != null)
+                Icon(icon, size: Density.icon, color: p.textMuted),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: value != null ? p.text : p.textMuted,
+                        fontSize: Fs.small,
+                      ),
+                    ),
+                    if (excerpt case final text?)
+                      Text(
+                        text,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: p.textMuted,
+                          fontSize: Fs.caption,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              if (value case final text?)
+                Expanded(
+                  child: Text(
+                    text,
+                    textAlign: TextAlign.end,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: p.textMuted, fontSize: Fs.caption),
+                  ),
+                ),
+              ?action,
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _StatTile extends StatelessWidget {
+  const _StatTile({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.all(Sp.sm),
+        decoration: Squircle.decoration(Rad.md, color: p.fill),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: Sp.xs,
+          children: [
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: p.textMuted, fontSize: Fs.caption),
+            ),
+            Text(
+              value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: p.text,
+                fontSize: Fs.body,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

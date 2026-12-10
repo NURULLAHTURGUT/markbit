@@ -1,0 +1,30 @@
+Markbit
+Copyright 2026 Nurullah Turgut
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product bundles third-party assets under their own licences:
+
+- Inter typeface (assets/fonts/Inter-*.ttf)
+  Copyright 2016 The Inter Project Authors. SIL Open Font License 1.1,
+  see assets/fonts/Inter-LICENSE.txt.
+
+- Noto Sans (assets/fonts/NotoSans-Regular.ttf)
+  Copyright 2015-2021 Google LLC. SIL Open Font License 1.1,
+  see assets/fonts/OFL.txt.
+
+- "ai-brain-03" icon from Hugeicons free icons, used as the source for the
+  AI glyph in assets/fonts/MarkbitIcons.ttf. MIT License,
+  see tool/icons/SOURCES.md.
+
+- assets/backdrops/hands.png is a dithered rendering of a detail from
+  Michelangelo's "The Creation of Adam", which is in the public domain.
+  assets/onboarding/backdrop.webp and the Markbit logo are original artwork
+  for this project, covered by the Apache License 2.0.
+
+- Service and brand logos in assets/brands/. Each logo belongs to its owner
+  and is used only to identify that service. Sources and licences are listed
+  in assets/brands/SOURCES.md.
+
+Dart and Flutter packages used by Markbit are listed in pubspec.yaml and keep
+their own licences.
