@@ -107,9 +107,12 @@ extension _BlockNoteTools on BlockEditorState {
     }
     final tail = _blocks.last.trailing;
     _blocks.last = _blocks.last.copy(trailing: '', dirty: _blocks.last.dirty);
-    _blocks.add(
-      Block(type: BlockType.raw, source: '[^$label]: ', trailing: tail),
+    final definition = Block(
+      type: BlockType.raw,
+      source: '[^$label]: ',
+      trailing: tail,
     );
+    _blocks.add(definition);
     final numbers = prepareMarkdown(serializeBlocks(_blocks)).numbers;
     var adjustedCaret = caret;
     RichText renumber(RichText content, {required bool active}) {
@@ -163,6 +166,19 @@ extension _BlockNoteTools on BlockEditorState {
       cell: address.$2,
       selection: TextSelection.collapsed(offset: adjustedCaret),
     );
+    unawaited(_promptFootnote(definition.id, label));
+  }
+
+  /// Asks for the footnote's text right away, instead of leaving an empty
+  /// definition at the end of the note to find later.
+  Future<void> _promptFootnote(String id, String label) async {
+    final value = await _prompt(title: 'Footnote', initial: '');
+    final block = _block(id);
+    final text = value?.trim() ?? '';
+    if (!mounted || block == null || text.isEmpty) return;
+    // Part of the same edit as the reference: one undo removes both.
+    _blocks[_indexes[id]!] = block.copy(source: '[^$label]: $text');
+    _structureChanged();
   }
 
   void _insertNoteLinks(List<(String, String)> notes) {
@@ -225,11 +241,33 @@ extension _BlockNoteTools on BlockEditorState {
 
   void _indentList(bool outdent) {
     if (widget.readOnly) return;
+    if (_selected.length > 1) {
+      _indentSelected(outdent: outdent);
+      return;
+    }
     final block =
         _activeBlock ?? (_selected.isEmpty ? null : _block(_selected.first));
     if (block == null || !block.type.isList) return;
     _changeIndent(block, outdent: outdent);
     _activeField?.focus.requestFocus();
+  }
+
+  /// Indents or outdents every selected block that can indent, in one
+  /// undo step. Returns whether anything changed.
+  bool _indentSelected({required bool outdent}) {
+    final changed = <Block>[];
+    for (final block in _blocks) {
+      if (!_selected.contains(block.id) || !block.type.canIndent) continue;
+      final indent = (block.indent + (outdent ? -1 : 1)).clamp(0, 6);
+      if (indent != block.indent) changed.add(block.copy(indent: indent));
+    }
+    if (changed.isEmpty) return false;
+    _remember();
+    for (final block in changed) {
+      _blocks[_indexes[block.id]!] = block;
+    }
+    _structureChanged();
+    return true;
   }
 
   void _changeIndent(Block block, {required bool outdent}) {

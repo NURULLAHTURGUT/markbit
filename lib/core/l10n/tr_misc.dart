@@ -1,5 +1,7 @@
 /// Turkish shared labels and service messages.
 const Map<String, String> trMisc = {
+  'View: Source': 'Görünüm: Kaynak',
+  'Insert template…': 'Şablon ekle…',
   'Loading…': 'Yükleniyor…',
   'Back': 'Geri',
   'Refresh': 'Yenile',
@@ -378,6 +380,7 @@ const Map<String, String> trMisc = {
   'Previous tab': 'Önceki sekme',
   'Search notes and content, or type > for commands':
       'Notlarda ve içerikte ara ya da komutlar için > yazın',
+  'Search commands…': 'Komutlarda ara…',
   'Double-click to copy the LaTeX source':
       'LaTeX kaynağını kopyalamak için çift tıklayın',
   'Footnotes': 'Dipnotlar',
@@ -718,4 +721,9 @@ const Map<String, String> trMisc = {
   'Or paste any emoji': 'Ya da istediğin bir emojiyi yapıştır',
   '1–2 letters': '1–2 harf',
   'Clear search': 'Aramayı temizle',
+  'Move block up': 'Bloğu yukarı taşı',
+  'Move block down': 'Bloğu aşağı taşı',
+  'Duplicate block': 'Bloğu çoğalt',
+  'List': 'Liste',
+  'Code': 'Kod',
 };

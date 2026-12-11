@@ -12,6 +12,8 @@ class AppSearchField extends StatelessWidget {
     required this.onChanged,
     this.controller,
     this.focusNode,
+    this.autofocus = false,
+    this.onSubmitted,
     this.trailing,
     this.primary = false,
   });
@@ -20,6 +22,8 @@ class AppSearchField extends StatelessWidget {
   final ValueChanged<String> onChanged;
   final TextEditingController? controller;
   final FocusNode? focusNode;
+  final bool autofocus;
+  final ValueChanged<String>? onSubmitted;
   final Widget? trailing;
   final bool primary;
 
@@ -30,7 +34,9 @@ class AppSearchField extends StatelessWidget {
       child: TextField(
         controller: controller,
         focusNode: focusNode,
+        autofocus: autofocus,
         onChanged: onChanged,
+        onSubmitted: onSubmitted,
         style: const TextStyle(fontSize: Fs.small),
         decoration: InputDecoration(
           prefixIcon: const Icon(LucideIcons.search, size: Density.icon),

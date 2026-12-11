@@ -12,10 +12,12 @@ import '../../application/providers.dart';
 import '../../application/ui_providers.dart';
 import '../../core/theme/app_palette.dart';
 import '../../core/theme/tokens.dart';
+import '../../core/util/platform_info.dart';
 import '../../data/models/app_settings.dart';
 import '../../data/models/note.dart';
 import '../settings/settings_dialog.dart';
 import '../templates/templates_dialog.dart';
+import '../notelist/bulk_note_actions.dart';
 import '../dialogs/import_dialog.dart';
 import '../../application/persistence_coordinator.dart';
 import '../../application/note_vault.dart';
@@ -60,20 +62,30 @@ class _Entry {
   final bool note;
 }
 
-Future<void> showCommandPalette(BuildContext context) {
+/// Controls which entries the palette opens with.
+enum CommandPaletteMode { all, commands, notes }
+
+Future<void> showCommandPalette(
+  BuildContext context, {
+  CommandPaletteMode mode = CommandPaletteMode.all,
+}) {
   return showAppDialog<void>(
     context: context,
     palette: true,
     barrierColor: Colors.black.withValues(alpha: 0.2),
     builder: (context) => Padding(
       padding: EdgeInsets.only(top: MediaQuery.sizeOf(context).height * .12),
-      child: const Align(alignment: Alignment.topCenter, child: _Palette()),
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: _Palette(mode: mode),
+      ),
     ),
   );
 }
 
 class _Palette extends ConsumerStatefulWidget {
-  const _Palette();
+  const _Palette({required this.mode});
+  final CommandPaletteMode mode;
 
   @override
   ConsumerState<_Palette> createState() => _PaletteState();
@@ -205,10 +217,55 @@ class _PaletteState extends ConsumerState<_Palette> {
         title: context.tr('Note templates\u2026'),
         icon: LucideIcons.layoutTemplate,
         action: () {
+          final host = Navigator.of(context).context;
           close();
-          showTemplatesDialog(ctx);
+          showTemplatesDialog(host);
         },
       ),
+      if (ref.read(templateTargetProvider) != null)
+        _Entry(
+          title: context.tr('Insert template…'),
+          icon: LucideIcons.fileInput,
+          action: () {
+            final host = Navigator.of(context).context;
+            close();
+            showTemplatesDialog(host, insertOnly: true);
+          },
+        ),
+      if (!PlatformInfo.isMobile && ref.read(openNoteIdProvider) != null)
+        _Entry(
+          title: context.tr('Open side by side'),
+          icon: LucideIcons.columns2,
+          action: () async {
+            final host = Navigator.of(context).context;
+            final title = context.tr('Open side by side');
+            final current = container.read(openNoteIdProvider);
+            final library = container.read(libraryProvider);
+            final selected = container.read(noteSelectionProvider).ids;
+            final open = container.read(openNoteProvider.notifier);
+            close();
+            if (selected.length == 1 &&
+                selected.single != current &&
+                library.notes[selected.single]?.trashed == false) {
+              open.openSideBySide(selected.single);
+              return;
+            }
+            final notes =
+                library.notes.values
+                    .where((note) => !note.trashed && note.id != current)
+                    .toList()
+                  ..sort((a, b) => a.displayTitle.compareTo(b.displayTitle));
+            final picked = await showSearchablePicker<String>(
+              host,
+              title: title,
+              options: [
+                for (final note in notes)
+                  PickerOption(note.id, note.displayTitle),
+              ],
+            );
+            if (picked != null && host.mounted) open.openSideBySide(picked);
+          },
+        ),
       for (final layout in WorkspaceLayout.values)
         _Entry(
           title: context.tr('Layout: {name}', {
@@ -471,7 +528,7 @@ class _PaletteState extends ConsumerState<_Palette> {
         title: forNote(
           context.tr(note.starred ? 'Remove from starred' : 'Add to starred'),
         ),
-        icon: note.starred ? LucideIcons.star : LucideIcons.star,
+        icon: note.starred ? LucideIcons.starOff : LucideIcons.star,
         action: () {
           close();
           library.toggleStar(note.id);
@@ -479,7 +536,7 @@ class _PaletteState extends ConsumerState<_Palette> {
       ),
       _Entry(
         title: forNote(context.tr(note.pinned ? 'Unpin' : 'Pin to top')),
-        icon: note.pinned ? LucideIcons.pin : LucideIcons.pin,
+        icon: note.pinned ? LucideIcons.pinOff : LucideIcons.pin,
         action: () {
           close();
           library.togglePin(note.id);
@@ -601,14 +658,17 @@ class _PaletteState extends ConsumerState<_Palette> {
 
   List<_Entry> _results(BuildContext ctx) {
     final raw = _controller.text;
-    final commandsOnly = raw.startsWith('>');
-    final q = (commandsOnly ? raw.substring(1) : raw).trim();
+    final hasPrefix = raw.startsWith('>');
+    final commandsOnly =
+        widget.mode == CommandPaletteMode.commands || hasPrefix;
+    final q = (hasPrefix ? raw.substring(1) : raw).trim();
 
-    final commands = [
-      ..._noteCommands(),
-      ..._commands(ctx),
-    ].where((c) => _fuzzy(c.title, q)).toList();
-    if (commandsOnly) return commands;
+    if (commandsOnly) {
+      return [
+        ..._noteCommands(),
+        ..._commands(ctx),
+      ].where((c) => _fuzzy(c.title, q)).toList();
+    }
 
     final lib = ref.read(libraryProvider);
     final recent = ref.read(recentNotesProvider);
@@ -620,6 +680,11 @@ class _PaletteState extends ConsumerState<_Palette> {
       _noteKey = (q, lib, recent);
       _noteRows = _noteEntries(q, lib, recent);
     }
+    if (widget.mode == CommandPaletteMode.notes) return _noteRows;
+    final commands = [
+      ..._noteCommands(),
+      ..._commands(ctx),
+    ].where((c) => _fuzzy(c.title, q)).toList();
     return [..._noteRows, ...commands];
   }
 
@@ -664,6 +729,10 @@ class _PaletteState extends ConsumerState<_Palette> {
 
     final noteEntries = notes.take(q.isEmpty ? 6 : 12).map((n) {
       final words = query.hasTerms ? query.highlightWords(n) : const <String>{};
+      final matchRange =
+          words.isEmpty || n.isLocked || n.kind == NoteKind.canvas
+          ? null
+          : firstMatchRange(n.body, words);
       final inBody = words.isEmpty || n.isLocked
           ? null
           : snippetAround(n.readableBody, words, max: 90);
@@ -682,6 +751,11 @@ class _PaletteState extends ConsumerState<_Palette> {
         note: true,
         action: () {
           Navigator.of(context).pop();
+          if (matchRange != null) {
+            container
+                .read(libraryProvider.notifier)
+                .queueReveal(n.id, matchRange.$1, matchRange.$2);
+          }
           container.read(openNoteProvider.notifier).open(n.id);
         },
       );
@@ -792,7 +866,9 @@ class _PaletteState extends ConsumerState<_Palette> {
                         ),
                         decoration: InputDecoration.collapsed(
                           hintText: context.tr(
-                            'Search notes and content, or type > for commands',
+                            widget.mode == CommandPaletteMode.commands
+                                ? 'Search commands\u2026'
+                                : 'Search notes and content, or type > for commands',
                           ),
                           filled: false,
                           hintStyle: TextStyle(

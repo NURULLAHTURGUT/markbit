@@ -158,13 +158,64 @@ void main() {
     await _openMenu(tester, find.byType(TextField).first);
     await tester.tap(find.text('Insert'));
     await tester.pumpAndSettle();
-    expect(find.text('Chart'), findsOneWidget);
     expect(find.text('Attach file'), findsNothing);
+    await tester.tap(find.text('Diagram'));
+    await tester.pumpAndSettle();
+    expect(find.text('Chart'), findsOneWidget);
+    expect(find.text('Flowchart'), findsOneWidget);
 
     await tester.tap(find.text('Chart'));
     await tester.pumpAndSettle();
     expect(find.byKey(_menuKey), findsNothing);
     expect(inserted, [VisualKind.chart]);
+  });
+
+  testWidgets('Paragraph groups block types into nested submenus', (
+    tester,
+  ) async {
+    final body = SyntaxController(text: 'Paragraph', palette: Palettes.dark);
+    await _pumpEditor(tester, body);
+    await _openMenu(tester, find.byType(TextField).first);
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(_menuKey),
+        matching: find.text('Paragraph'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final submenu = find.byKey(_submenuKey);
+    for (final label in ['Text', 'Heading', 'List', 'Quote', 'Code']) {
+      expect(
+        find.descendant(of: submenu, matching: find.text(label)),
+        findsOneWidget,
+      );
+    }
+    expect(find.text('Heading 1'), findsNothing);
+    expect(find.text('Image'), findsNothing);
+
+    await tester.tap(find.descendant(of: submenu, matching: find.text('List')));
+    await tester.pumpAndSettle();
+    expect(find.text('Numbered list'), findsOneWidget);
+    await tester.tap(
+      find.descendant(of: submenu, matching: find.text('Heading')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Numbered list'), findsNothing);
+    final third = find.byKey(const ValueKey('block-context-submenu-2'));
+    expect(third, findsOneWidget);
+    // The third level sits beside the second one, never on top of it.
+    final second = tester.getRect(submenu);
+    final nested = tester.getRect(third);
+    expect(
+      nested.left >= second.right - 8 || nested.right <= second.left + 8,
+      isTrue,
+    );
+
+    await tester.tap(find.text('Heading 2'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(_menuKey), findsNothing);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(body.text, '## Paragraph');
   });
 
   testWidgets('Table commands apply only from a table cell', (tester) async {
@@ -204,18 +255,18 @@ void main() {
       bottomRightEditorSize: const Size(340, 120),
     );
     await _openMenu(tester, find.byType(TextField).first);
-    await tester.tap(
-      find.descendant(
-        of: find.byKey(_menuKey),
-        matching: find.text('Paragraph'),
-      ),
+    final insert = find.descendant(
+      of: find.byKey(_menuKey),
+      matching: find.text('Insert'),
     );
+    final row = tester.getRect(insert);
+    await tester.tap(insert);
     await tester.pumpAndSettle();
 
     final main = tester.getRect(find.byKey(_menuKey));
     final submenu = tester.getRect(find.byKey(_submenuKey));
     expect(submenu.left, lessThan(main.left));
-    expect(submenu.top, lessThan(main.top));
+    expect(submenu.top, lessThan(row.top - 8));
     expect(
       (Offset.zero & const Size(900, 700)).contains(submenu.topLeft),
       isTrue,

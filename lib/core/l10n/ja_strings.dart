@@ -2,6 +2,8 @@
 // key falls back to English (see app_strings.dart).
 
 const Map<String, String> jaStrings = {
+  'View: Source': '表示: ソース',
+  'Insert template…': 'テンプレートを挿入…',
   'Ask about this note': 'このノートについて質問',
   '{done}/{total} done': '{done}/{total} 完了',
   'In progress': '進行中',
@@ -10,6 +12,10 @@ const Map<String, String> jaStrings = {
   'Tasks done': '完了したタスク',
   'Backlinks': 'バックリンク',
   'No backlinks': 'バックリンクはありません',
+  '1 backlink': '1 件のバックリンク',
+  '{n} backlinks': '{n} 件のバックリンク',
+  'Outgoing links': '発リンク',
+  'No outgoing links': '発リンクはありません',
   'Commands': 'コマンド',
   'Navigate': '移動',
   'Select': '選択',
@@ -759,6 +765,7 @@ const Map<String, String> jaStrings = {
   'Previous tab': '前のタブ',
   'Search notes and content, or type > for commands':
       'ノートと内容を検索、または > を入力してコマンド',
+  'Search commands…': 'コマンドを検索…',
   'Double-click to copy the LaTeX source': 'ダブルクリックで LaTeX ソースをコピー',
   'Footnotes': '脚注',
   'Back to the reference': '参照元に戻る',
@@ -1469,6 +1476,7 @@ const Map<String, String> jaStrings = {
   'Type \'/\' for commands': '「/」でコマンド',
   'To-do': 'ToDo',
   'List': 'リスト',
+  'Code': 'コード',
   'Empty quote': '空の引用',
   'Add block': 'ブロックを追加',
   'Block actions': 'ブロックの操作',
@@ -1955,4 +1963,7 @@ const Map<String, String> jaStrings = {
   'Ask about this note. @ adds a note or connector, / runs a command':
       'このノートについて質問。@ でノートかコネクタを追加、/ でコマンドを実行',
   'Clear search': '検索をクリア',
+  'Move block up': 'ブロックを上へ移動',
+  'Move block down': 'ブロックを下へ移動',
+  'Duplicate block': 'ブロックを複製',
 };

@@ -553,7 +553,12 @@ void main() {
         baseOffset: start,
         extentOffset: start + 7,
       );
-      await tester.tap(find.byTooltip('Bold'));
+      // The tooltip names the shortcut too: "Bold (Ctrl+B)".
+      await tester.tap(
+        find.byWidgetPredicate(
+          (w) => w is Tooltip && (w.message?.startsWith('Bold (') ?? false),
+        ),
+      );
       await tester.pumpAndSettle();
       expect(textField.controller!.text, contains('**Line 12**'));
       expect(textField.focusNode!.hasFocus, isTrue);

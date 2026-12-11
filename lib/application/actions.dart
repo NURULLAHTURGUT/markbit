@@ -19,12 +19,13 @@ Note createNoteInContext(
   final nav = c.read(navFilterProvider);
   final lib = c.read(libraryProvider.notifier);
   final lang = Languages.find(language);
+  final tagId = nav.kind == NavKind.tag ? nav.id : null;
 
   final note = lib.createNote(
     kind: kind,
     language: kind == NoteKind.code ? (lang?.id ?? 'python') : null,
     notebookId: nav.kind == NavKind.notebook ? nav.id : null,
-    tagIds: nav.kind == NavKind.tag && nav.id != null ? [nav.id!] : const [],
+    tagIds: tagId != null && !tagId.startsWith('path:') ? [tagId] : const [],
     status: nav.kind == NavKind.status
         ? (nav.status ?? NoteStatus.none)
         : NoteStatus.none,

@@ -38,26 +38,44 @@ extension _BlockKeyboard on BlockEditorState {
     final controller = field?.controller;
     const handled = KeyEventResult.handled;
     const ignored = KeyEventResult.ignored;
+    final selectAll = mod && key == LogicalKeyboardKey.keyA;
+    if (!selectAll &&
+        key != LogicalKeyboardKey.controlLeft &&
+        key != LogicalKeyboardKey.controlRight &&
+        key != LogicalKeyboardKey.metaLeft &&
+        key != LogicalKeyboardKey.metaRight) {
+      _emptySelectAllField = null;
+    }
     if (controller?.value.isComposingRangeValid == true &&
         !controller!.value.composing.isCollapsed) {
       return ignored;
     }
     if (mod &&
         (key == LogicalKeyboardKey.keyZ || key == LogicalKeyboardKey.keyY)) {
+      _clearSpan();
       _restore(redo: shift || key == LogicalKeyboardKey.keyY);
       return handled;
     }
+    if (_span != null) return _spanKeys(event);
     if (_suggestions.open && !mod && _suggestionKey(key)) return handled;
     if (key == LogicalKeyboardKey.escape && _selected.isNotEmpty) {
       _clearSelection();
       return handled;
     }
-    if (mod && key == LogicalKeyboardKey.keyA) {
+    if (selectAll) {
+      if (event is KeyRepeatEvent) return handled;
       final selection = controller?.selection;
       if (_selected.isNotEmpty ||
           selection == null ||
-          selection.start == 0 && selection.end == controller!.text.length) {
+          (controller!.text.isEmpty
+              ? _emptySelectAllField == field
+              : selection.start == 0 &&
+                    selection.end == controller.text.length)) {
         _selectAll();
+        return handled;
+      }
+      if (controller.text.isEmpty) {
+        _emptySelectAllField = field;
         return handled;
       }
       return ignored;
@@ -67,10 +85,51 @@ extension _BlockKeyboard on BlockEditorState {
       return _copy(cut: key == LogicalKeyboardKey.keyX) ? handled : ignored;
     }
     if (mod && key == LogicalKeyboardKey.keyV) {
-      unawaited(_pasteClipboard());
+      // Ctrl+Shift+V pastes the clipboard as plain text, without Markdown.
+      unawaited(shift ? _pastePlain() : _pasteClipboard());
+      return handled;
+    }
+    bool pressed(AppShortcut action) =>
+        (widget.shortcuts[action] ?? action.defaultCombo).accepts(
+          event,
+          keyboard,
+        );
+    final moveUp = pressed(AppShortcut.moveBlockUp);
+    if (moveUp || pressed(AppShortcut.moveBlockDown)) {
+      _moveBlocks(up: moveUp);
+      return handled;
+    }
+    if (pressed(AppShortcut.duplicateBlock)) {
+      _duplicateBlocks();
       return handled;
     }
     if (_selected.isNotEmpty) {
+      if (key == LogicalKeyboardKey.tab && !mod && !alt) {
+        _indentSelected(outdent: shift);
+        return handled;
+      }
+      // The menu key or Shift+F10 opens the block actions from the keyboard.
+      if ((key == LogicalKeyboardKey.contextMenu ||
+              key == LogicalKeyboardKey.f10 && shift) &&
+          _selected.length == 1) {
+        final selected = _block(_selected.single);
+        final row = _rowKeys[_selected.single]?.currentContext;
+        if (selected != null && row != null) {
+          unawaited(_showBlockMenu(selected, row));
+          return handled;
+        }
+      }
+      // Enter opens a selected source block (math, diagrams, footnotes).
+      if ((key == LogicalKeyboardKey.enter ||
+              key == LogicalKeyboardKey.numpadEnter) &&
+          !mod &&
+          _selected.length == 1) {
+        final selected = _block(_selected.single);
+        if (selected?.type == BlockType.raw) {
+          unawaited(_editRaw(selected!));
+          return handled;
+        }
+      }
       if (key == LogicalKeyboardKey.backspace ||
           key == LogicalKeyboardKey.delete) {
         _removeSelected();
@@ -107,11 +166,6 @@ extension _BlockKeyboard on BlockEditorState {
       }
     }
     if (field == null || block == null || !field.focus.hasFocus) return ignored;
-    bool pressed(AppShortcut action) =>
-        (widget.shortcuts[action] ?? action.defaultCombo).accepts(
-          event,
-          keyboard,
-        );
     if (pressed(AppShortcut.suggestions)) {
       _showManualSuggestions(field);
       return handled;
@@ -167,6 +221,33 @@ extension _BlockKeyboard on BlockEditorState {
         _moveCell(backwards: shift);
         return handled;
       }
+      // Escape leaves the table, as it leaves a code block.
+      if (key == LogicalKeyboardKey.escape) {
+        _leaveCode(block);
+        return handled;
+      }
+      if (!shift &&
+          (key == LogicalKeyboardKey.arrowUp ||
+              key == LogicalKeyboardKey.arrowDown)) {
+        final up = key == LogicalKeyboardKey.arrowUp;
+        final c = field.controller;
+        final edit = field.editable;
+        if (edit == null || !edit.hasSize || !c.selection.isValid) {
+          return ignored;
+        }
+        final here = edit.getLocalRectForCaret(
+          TextPosition(
+            offset: c.selection.extentOffset,
+            affinity: c.selection.affinity,
+          ),
+        );
+        final edge = edit.getLocalRectForCaret(
+          TextPosition(offset: up ? 0 : c.text.length),
+        );
+        if ((here.top - edge.top).abs() >= 1) return ignored;
+        _moveCellRow(up: up, caretX: edit.localToGlobal(here.topLeft).dx);
+        return handled;
+      }
       return ignored;
     }
     final c = field.controller;
@@ -175,7 +256,16 @@ extension _BlockKeyboard on BlockEditorState {
     final caret = selection.extentOffset;
     if (key == LogicalKeyboardKey.tab) {
       if (block.type.isCodeLike) {
-        c.replace(selection.start, selection.end, RichText('  '));
+        final length = c.text.length;
+        MarkdownCommands.indent(c, outdent: shift);
+        if (shift && selection.isCollapsed) {
+          c.selection = TextSelection.collapsed(
+            offset: (caret - (length - c.text.length)).clamp(
+              c.selection.start,
+              c.text.length,
+            ),
+          );
+        }
         return handled;
       }
       if (block.type.canIndent) {
@@ -187,7 +277,27 @@ extension _BlockKeyboard on BlockEditorState {
     final enter =
         key == LogicalKeyboardKey.enter ||
         key == LogicalKeyboardKey.numpadEnter;
+    if (enter && block.type.isCodeLike) {
+      final start = selection.start == 0
+          ? 0
+          : c.text.lastIndexOf('\n', selection.start - 1) + 1;
+      final indent = RegExp(r'[ \t]*').matchAsPrefix(c.text, start)![0]!;
+      c.replace(selection.start, selection.end, RichText('\n$indent'));
+      return handled;
+    }
     if (enter && !block.type.isCodeLike) {
+      // Enter on an empty last line of a callout leaves it, as on an empty
+      // list item, instead of adding lines forever.
+      if (!shift &&
+          block.type == BlockType.quote &&
+          selection.isCollapsed &&
+          selection.end == c.text.length &&
+          c.text.endsWith('\n') &&
+          CalloutHeader.parse(c.text.split('\n').first) != null) {
+        c.replace(c.text.length - 1, c.text.length, RichText(''));
+        _leaveCode(_block(block.id) ?? block);
+        return handled;
+      }
       if (shift ||
           (block.type == BlockType.quote &&
               CalloutHeader.parse(c.text.split('\n').first) != null)) {
@@ -218,6 +328,38 @@ extension _BlockKeyboard on BlockEditorState {
       }
       return handled;
     }
+    // Shift+arrow past the block's edge extends the selection into the
+    // next block instead of stopping at the edge.
+    if (shift &&
+        <LogicalKeyboardKey>{
+          LogicalKeyboardKey.arrowUp,
+          LogicalKeyboardKey.arrowDown,
+          LogicalKeyboardKey.arrowLeft,
+          LogicalKeyboardKey.arrowRight,
+        }.contains(key)) {
+      final down =
+          key == LogicalKeyboardKey.arrowDown ||
+          key == LogicalKeyboardKey.arrowRight;
+      final vertical =
+          key == LogicalKeyboardKey.arrowUp ||
+          key == LogicalKeyboardKey.arrowDown;
+      final extent = selection.extentOffset;
+      var atEdge = extent == (down ? c.text.length : 0);
+      final edit = field.editable;
+      if (!atEdge && vertical && edit != null && edit.hasSize) {
+        final here = edit.getLocalRectForCaret(
+          TextPosition(offset: extent, affinity: selection.affinity),
+        );
+        final edge = edit.getLocalRectForCaret(
+          TextPosition(offset: down ? c.text.length : 0),
+        );
+        atEdge = (here.top - edge.top).abs() < 1;
+      }
+      if (atEdge &&
+          _startSpan(block, selection, down: down, vertical: vertical)) {
+        return handled;
+      }
+    }
     if (shift || !selection.isCollapsed) return ignored;
     if (key == LogicalKeyboardKey.backspace && caret == 0) {
       return _backspace(block) ? handled : ignored;
@@ -227,6 +369,12 @@ extension _BlockKeyboard on BlockEditorState {
     }
     if (key == LogicalKeyboardKey.escape && block.type.isCodeLike) {
       _leaveCode(block);
+      return handled;
+    }
+    // Escape selects the block, as in Notion: then Alt+↑/↓ moves it,
+    // Ctrl+D duplicates it and the menu key opens its actions.
+    if (key == LogicalKeyboardKey.escape && _active?.$2 == null) {
+      _selectOnly(block.id);
       return handled;
     }
 
@@ -270,7 +418,14 @@ extension _BlockKeyboard on BlockEditorState {
           );
           return handled;
         }
-        if (!up && block.type.isCodeLike) {
+        // Up on the first line of the note goes to the title.
+        final exitTop = widget.onExitTop;
+        if (up && next < 0 && exitTop != null) {
+          exitTop();
+          return handled;
+        }
+        // At the end of the note, Down leaves a code block or a callout.
+        if (!up && (block.type.isCodeLike || block.type == BlockType.quote)) {
           _leaveCode(block);
           return handled;
         }
@@ -367,6 +522,11 @@ extension _BlockKeyboard on BlockEditorState {
   }
 
   bool _copy({required bool cut}) {
+    if (_span != null) {
+      _copySpan();
+      if (cut && !widget.readOnly) _deleteSpan();
+      return true;
+    }
     if (_selected.isNotEmpty) {
       final selected = _blocks
           .where((block) => _selected.contains(block.id))
@@ -429,11 +589,53 @@ extension _BlockKeyboard on BlockEditorState {
     if (data?.text case final text?) _pasteText(text);
   }
 
+  /// Pastes the clipboard text as typed characters: Markdown is kept
+  /// literally instead of becoming formatting or new blocks.
+  Future<void> _pastePlain() async {
+    final field = _activeField;
+    final original = field?.controller.value;
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = data?.text;
+    if (!mounted ||
+        widget.readOnly ||
+        field == null ||
+        _activeField != field ||
+        field.controller.value != original ||
+        text == null ||
+        text.isEmpty) {
+      return;
+    }
+    final c = field.controller;
+    final selection = c.selection.isValid
+        ? c.selection
+        : TextSelection.collapsed(offset: c.text.length);
+    c.replace(selection.start, selection.end, RichText(text));
+    field.focus.requestFocus();
+  }
+
+  static final _url = RegExp(
+    r'^(?:https?://|mailto:)\S+$',
+    caseSensitive: false,
+  );
+
   void _pasteText(String text) {
     if (widget.readOnly || text.isEmpty) return;
     final controller = _activeField?.controller;
     final block = _activeBlock;
     final selection = controller?.selection;
+    // A web address pasted over selected words links them, as in most
+    // editors, instead of replacing the words with the address.
+    if (_selected.isEmpty &&
+        controller != null &&
+        block != null &&
+        !block.type.isCodeLike &&
+        selection != null &&
+        selection.isValid &&
+        !selection.isCollapsed &&
+        _url.hasMatch(text.trim())) {
+      controller.setMark(MarkType.link, href: text.trim(), range: selection);
+      return;
+    }
     if (_selected.isNotEmpty) {
       _remember();
       final index = _indexes[_selected.first]!;
@@ -455,6 +657,14 @@ extension _BlockKeyboard on BlockEditorState {
         !selection.isValid ||
         block == null) {
       _insertBlocks(parseBlocks(text));
+      return;
+    }
+    // A range copied from a spreadsheet fills the cells from the caret on,
+    // growing the table where it needs more rows or columns.
+    if (_active?.$2 case final cell?
+        when block.table != null &&
+            (text.contains('\t') || _linesInPaste.hasMatch(text.trim()))) {
+      _pasteGrid(block, cell, text);
       return;
     }
     if (block.type.isCodeLike ||
@@ -489,6 +699,100 @@ extension _BlockKeyboard on BlockEditorState {
     _blocks.replaceRange(at, at + 1, next);
     _structureChanged();
     _focusBlock(inserted.last.id);
+  }
+
+  /// The selected blocks, or the block with the caret, in document order.
+  List<int> get _targetIndexes {
+    final ids = _selected.isNotEmpty ? _selected : {?_active?.$1};
+    return [for (final id in ids) ?_indexes[id]]..sort();
+  }
+
+  /// Moves the selected blocks (or the caret's block) one place up or down,
+  /// keeping the selection or the caret on them.
+  void _moveBlocks({required bool up}) {
+    final indexes = _targetIndexes;
+    if (widget.readOnly || indexes.isEmpty) return;
+    final first = indexes.first;
+    final last = indexes.last;
+    final active = _active;
+    final selection = _activeField?.controller.selection;
+    // Moving the neighbour across keeps every moved block's identity.
+    if (up) {
+      if (first == 0) return;
+      _move(_blocks[first - 1].id, last + 1);
+    } else {
+      if (last + 1 >= _blocks.length) return;
+      _move(_blocks[last + 1].id, first);
+    }
+    if (_selected.isEmpty && active != null) {
+      _focusBlock(active.$1, cell: active.$2, selection: selection);
+    }
+  }
+
+  void _duplicateBlocks() {
+    final indexes = _targetIndexes;
+    if (widget.readOnly || indexes.isEmpty) return;
+    if (_selected.isEmpty) {
+      _duplicate(_blocks[indexes.single]);
+      return;
+    }
+    _remember();
+    final copies = [
+      for (var i = indexes.first; i <= indexes.last; i++)
+        _blocks[i].copy(
+          id: Block().id,
+          gap: '',
+          moved: true,
+          dirty: _blocks[i].dirty,
+        ),
+    ];
+    _blocks.insertAll(indexes.last + 1, copies);
+    _structureChanged();
+    _selectRange(copies.first.id, copies.last.id);
+  }
+
+  void _pasteGrid(Block block, _Cell cell, String text) {
+    final values = [
+      for (final line
+          in text.replaceAll(RegExp(r'[\r\n]+$'), '').split(RegExp(r'\r?\n')))
+        line.split('\t'),
+    ];
+    final table = block.table!;
+    final width = [
+      table.aligns.length,
+      for (final row in values) cell.$2 + row.length,
+    ].reduce((a, b) => a > b ? a : b);
+    final height = [
+      table.rows.length,
+      cell.$1 + values.length,
+    ].reduce((a, b) => a > b ? a : b);
+    final rows = [
+      for (var r = 0; r < height; r++)
+        [
+          for (var c = 0; c < width; c++)
+            r < table.rows.length && c < table.rows[r].length
+                ? table.rows[r][c]
+                : RichText(''),
+        ],
+    ];
+    for (final (i, row) in values.indexed) {
+      for (final (j, value) in row.indexed) {
+        rows[cell.$1 + i][cell.$2 + j] = parseInline(value.trim());
+      }
+    }
+    _replaceBlock(
+      block.copy(
+        table: TableData(rows, [
+          ...table.aligns,
+          for (var c = table.aligns.length; c < width; c++) TableAlign.none,
+        ]),
+      ),
+    );
+    _focusBlock(
+      block.id,
+      cell: (cell.$1 + values.length - 1, cell.$2 + values.last.length - 1),
+      selection: const TextSelection.collapsed(offset: 0),
+    );
   }
 
   static final _linesInPaste = RegExp(r'[\r\n]');

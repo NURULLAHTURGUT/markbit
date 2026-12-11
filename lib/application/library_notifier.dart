@@ -20,7 +20,14 @@ import '../data/repository/library_repository.dart';
 import '../data/repository/chat_store.dart';
 import '../data/seed.dart';
 
-typedef NoteReference = ({Note note, String excerpt});
+typedef NoteReference = ({Note note, String excerpt, int start, int end});
+
+typedef PendingReveal = ({int start, int end, bool requestFocus});
+
+final _markbitNoteLink = RegExp(
+  r'markbit://note/([\w-]+)',
+  caseSensitive: false,
+);
 
 final _nonProse = RegExp(
   r'^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[ \t]*\r?$|(?![\s\S]))'
@@ -214,9 +221,81 @@ class Library {
         yield (
           note: source,
           excerpt: _referenceExcerpt(source.body, match, label: label),
+          start: match.start,
+          end: match.end,
         );
       }
     }
+  }
+
+  /// How many notes link to [note]; the same notes [backlinkReferencesTo]
+  /// lists. Saving a note makes a new library, so this runs after every
+  /// save: each source's answer is remembered per note instance and only
+  /// notes that changed since the last count are searched again.
+  int backlinkCount(Note note) {
+    if (note.kind == NoteKind.canvas) return 0;
+    final title = note.title.trim();
+    var cache = _backlinkCounts.remove(note.id);
+    if (cache == null || cache.title != title) {
+      cache = (title: title, sources: <String, (Note, bool)>{});
+    }
+    // Most recently used last; a few open notes are enough to remember.
+    _backlinkCounts[note.id] = cache;
+    while (_backlinkCounts.length > 24) {
+      _backlinkCounts.remove(_backlinkCounts.keys.first);
+    }
+    final sources = cache.sources;
+    RegExp? link;
+    var count = 0;
+    var seen = 0;
+    for (final source in notes.values) {
+      if (!_referenceSource(source, note)) continue;
+      seen++;
+      final known = sources[source.id];
+      final bool links;
+      if (known != null && identical(known.$1, source)) {
+        links = known.$2;
+      } else {
+        links = (link ??= _backlinkPattern(note)).hasMatch(source.body);
+        sources[source.id] = (source, links);
+      }
+      if (links) count++;
+    }
+    if (sources.length > seen) {
+      sources.removeWhere(
+        (id, entry) =>
+            !identical(notes[id], entry.$1) ||
+            !_referenceSource(entry.$1, note),
+      );
+    }
+    return count;
+  }
+
+  static final _backlinkCounts =
+      <String, ({String title, Map<String, (Note, bool)> sources})>{};
+
+  /// Non-trashed notes that [note] (or [body]) links to via wiki links or
+  /// `markbit://note/` links, in order of first appearance.
+  List<Note> outgoingLinksFrom(Note note, {String? body}) {
+    if (note.kind == NoteKind.canvas) return const [];
+    final source = body ?? note.body;
+    final seen = <String>{note.id};
+    final result = <Note>[];
+    void addById(String? id) {
+      if (id == null || !seen.add(id)) return;
+      final target = notes[id];
+      if (target != null && !target.trashed && target.kind != NoteKind.canvas) {
+        result.add(target);
+      }
+    }
+
+    for (final target in extractWikiLinks(source)) {
+      addById(findNoteIdByTitle(target));
+    }
+    for (final match in _markbitNoteLink.allMatches(source)) {
+      addById(match.group(1));
+    }
+    return result;
   }
 
   /// Markdown sources containing the title in prose and no link to [note].
@@ -229,7 +308,12 @@ class Library {
         continue;
       }
       if (_firstUnlinkedMention(source.body, mention, link) case final match?) {
-        yield (note: source, excerpt: _referenceExcerpt(source.body, match));
+        yield (
+          note: source,
+          excerpt: _referenceExcerpt(source.body, match),
+          start: match.start,
+          end: match.end,
+        );
       }
     }
   }
@@ -250,6 +334,7 @@ class Library {
 class LibraryNotifier extends Notifier<Library> {
   @override
   Library build() {
+    ref.onDispose(pendingCursorSignal.dispose);
     final snap = ref.watch(initialLibraryProvider);
     // Blank notes saved by earlier versions hold nothing; drop them (and their
     // files) instead of listing "Untitled" notes forever.
@@ -329,9 +414,27 @@ class LibraryNotifier extends Notifier<Library> {
     return note;
   }
 
-  /// Where `{{cursor}}` was in a note just created from a template; the
-  /// editor places the caret there once and removes the entry.
-  final Map<String, int> pendingCursor = {};
+  /// Pending cursor or passage reveal for a note (from template `{{cursor}}`,
+  /// command-palette search hits, or backlink/mention jumps); the editor
+  /// consumes the entry once.
+  final Map<String, PendingReveal> pendingCursor = {};
+
+  /// Notifies already-mounted editors when [queueReveal] adds a pending reveal.
+  final ValueNotifier<int> pendingCursorSignal = ValueNotifier<int>(0);
+
+  void queueReveal(
+    String noteId,
+    int start,
+    int end, {
+    bool requestFocus = false,
+  }) {
+    pendingCursor[noteId] = (
+      start: start,
+      end: end,
+      requestFocus: requestFocus,
+    );
+    pendingCursorSignal.value++;
+  }
 
   Note? createFromTemplate(NoteTemplate t, {String? notebookId}) {
     final notebook =
@@ -355,7 +458,13 @@ class LibraryNotifier extends Notifier<Library> {
       images: t.images,
       attachments: t.attachments,
     );
-    if (body.cursor != null) pendingCursor[note.id] = body.cursor!;
+    if (body.cursor != null) {
+      pendingCursor[note.id] = (
+        start: body.cursor!,
+        end: body.cursor!,
+        requestFocus: true,
+      );
+    }
     return note;
   }
 

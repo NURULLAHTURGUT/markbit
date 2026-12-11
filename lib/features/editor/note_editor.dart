@@ -2,18 +2,25 @@ import '../../core/theme/markbit_icons.dart';
 import '../../core/widgets/segmented_control.dart';
 import '../../core/widgets/app_menu_item.dart';
 import '../../core/widgets/window_frame.dart';
+
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+
 import 'dart:io';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:pasteboard/pasteboard.dart';
 import 'package:desktop_drop/desktop_drop.dart';
+
+import '../../data/html_paste.dart';
 import '../../data/note_attachment_service.dart';
 import 'attachment_panel.dart';
 import '../../data/note_images.dart';
 import '../../core/util/ids.dart';
 import 'image_size_dialog.dart';
 import 'note_tabs.dart';
+
 import 'dart:async';
+
 import 'package:scroll_to_index/scroll_to_index.dart';
 
 import 'package:flutter/foundation.dart';
@@ -33,9 +40,9 @@ import '../../core/l10n/app_strings.dart';
 import '../../core/theme/app_palette.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/util/platform_info.dart';
-import '../../core/util/time_ago.dart';
 import '../../core/widgets/app_dialog.dart';
 import '../../core/widgets/app_icon_button.dart';
+import '../../core/widgets/kit/pressable.dart';
 import '../../core/widgets/resize_handle.dart';
 import '../../data/note_image_service.dart';
 import '../../data/pdf_export_service.dart';
@@ -43,6 +50,7 @@ import '../../data/models/app_settings.dart';
 import '../../data/models/note.dart';
 import '../../domain/languages.dart';
 import '../../domain/markdown_utils.dart';
+import '../../domain/template_variables.dart';
 import '../../domain/visual_block.dart';
 import '../ai/ai_panel.dart';
 import '../canvas/canvas_note.dart';
@@ -198,15 +206,10 @@ class EditorPane extends ConsumerWidget {
                 edge: sideBySide,
               );
               return sideBySide
-                  ? Row(
-                      children: [
-                        Expanded(child: main),
-                        VerticalDivider(
-                          width: 1,
-                          color: context.palette.border,
-                        ),
-                        Expanded(child: second),
-                      ],
+                  ? _ResizableEditorSplit(
+                      notePair: true,
+                      first: main,
+                      second: second,
                     )
                   : Column(
                       children: [
@@ -219,6 +222,70 @@ class EditorPane extends ConsumerWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _ResizableEditorSplit extends ConsumerStatefulWidget {
+  const _ResizableEditorSplit({
+    required this.first,
+    required this.second,
+    this.notePair = false,
+  });
+
+  final Widget first;
+  final Widget second;
+  final bool notePair;
+
+  @override
+  ConsumerState<_ResizableEditorSplit> createState() =>
+      _ResizableEditorSplitState();
+}
+
+class _ResizableEditorSplitState extends ConsumerState<_ResizableEditorSplit> {
+  double? _dragRatio;
+
+  @override
+  Widget build(BuildContext context) {
+    final savedRatio = ref.watch(
+      settingsProvider.select(
+        (s) => widget.notePair ? s.noteSplitRatio : s.sourceSplitRatio,
+      ),
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // ResizeHandle uses seven pixels for its hit area.
+        final available = constraints.maxWidth - 7;
+        final minRatio = ((widget.notePair ? 360 : 240) / available).clamp(
+          0.0,
+          .5,
+        );
+        double clamp(double ratio) => ratio.clamp(minRatio, 1 - minRatio);
+        final ratio = clamp(_dragRatio ?? savedRatio);
+        return Row(
+          children: [
+            SizedBox(width: available * ratio, child: widget.first),
+            ResizeHandle(
+              onDrag: (delta) => setState(() {
+                _dragRatio = clamp((_dragRatio ?? ratio) + delta / available);
+              }),
+              onEnd: () {
+                final resized = _dragRatio;
+                if (resized == null) return;
+                ref
+                    .read(settingsProvider.notifier)
+                    .update(
+                      (s) => widget.notePair
+                          ? s.copyWith(noteSplitRatio: resized)
+                          : s.copyWith(sourceSplitRatio: resized),
+                    );
+                setState(() => _dragRatio = null);
+              },
+            ),
+            Expanded(child: widget.second),
+          ],
+        );
+      },
     );
   }
 }
@@ -397,6 +464,7 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
   late final FocusNode _bodyFocus = FocusNode();
   final _live = BlockEditorHandle();
   final _liveScroll = AutoScrollController();
+  final _liveToolbarKey = GlobalKey();
 
   bool get _inLive =>
       ref.read(noteUiProvider(widget.noteId)).mode == ViewMode.live &&
@@ -404,20 +472,60 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
 
   void _focusBody() {
     if (_inLive) {
-      _live.focusBody();
+      if (_body?.text.isNotEmpty ?? false) {
+        _live.jumpTo(const TextRange.collapsed(0));
+      } else {
+        _live.focusBody();
+      }
     } else {
+      if (_body case final body?) {
+        body.selection = const TextSelection.collapsed(offset: 0);
+      }
       _bodyFocus.requestFocus();
     }
   }
 
+  void _focusTitleEnd() {
+    _title.selection = TextSelection.collapsed(offset: _title.text.length);
+    _titleFocus.requestFocus();
+  }
+
   final ScrollController _editScroll = ScrollController();
   final AutoScrollController _previewScroll = AutoScrollController();
+  bool _syncingSplitScroll = false;
+
+  void _syncSplitScroll(ScrollController from, ScrollController to) {
+    if (_syncingSplitScroll ||
+        from.positions.length != 1 ||
+        to.positions.length != 1) {
+      return;
+    }
+    final source = from.position;
+    final target = to.position;
+    if (!source.hasContentDimensions || !target.hasContentDimensions) return;
+    final sourceRange = source.maxScrollExtent - source.minScrollExtent;
+    final targetRange = target.maxScrollExtent - target.minScrollExtent;
+    if (sourceRange <= 0 || targetRange <= 0) return;
+    final fraction = ((source.pixels - source.minScrollExtent) / sourceRange)
+        .clamp(0, 1);
+    final offset = target.minScrollExtent + fraction * targetRange;
+    if ((target.pixels - offset).abs() < .5) return;
+    _syncingSplitScroll = true;
+    try {
+      target.jumpTo(offset);
+    } finally {
+      _syncingSplitScroll = false;
+    }
+  }
+
   final EditorMetrics _metrics = EditorMetrics();
   final GlobalKey _mainPaneKey = GlobalKey();
   final GlobalKey _sourceEditorKey = GlobalKey();
   final _previewPaneKey = GlobalKey<MarkdownPreviewState>();
   final _previewHeadingLine = ValueNotifier<int?>(null);
   final _outlineUsesPreview = ValueNotifier(false);
+  final _outlineTapGroup = Object();
+  bool _pendingRevealActive = false;
   late final Listenable _headingScrollChanges = Listenable.merge([
     _editScroll,
     _liveScroll,
@@ -468,12 +576,14 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
     _previewText = ValueNotifier(note.body);
     _liveScroll.addListener(_syncCoverCollapse);
     _editScroll.addListener(() {
-      _outlineUsesPreview.value = false;
+      if (!_syncingSplitScroll) _outlineUsesPreview.value = false;
       _syncCoverCollapse();
+      _syncSplitScroll(_editScroll, _previewScroll);
     });
     _previewScroll.addListener(() {
-      _outlineUsesPreview.value = true;
+      if (!_syncingSplitScroll) _outlineUsesPreview.value = true;
       _syncCoverCollapse();
+      _syncSplitScroll(_previewScroll, _editScroll);
     });
     _bodyFocus.addListener(() {
       if (_bodyFocus.hasFocus) {
@@ -497,6 +607,11 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
       noteReloadProvider.select((m) => m[widget.noteId]),
       (_, _) => _reloadFromLibrary(),
     );
+    ref.listenManual(templateInsertionProvider, (_, request) {
+      if (request != null && request.noteId == widget.noteId) {
+        _insertTemplate(request);
+      }
+    });
     ref.listenManual(
       noteUiProvider(widget.noteId).select((state) => state.mode),
       (previous, next) {
@@ -561,22 +676,47 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
         if (mounted) _titleFocus.requestFocus();
       });
     }
-    // A template's {{cursor}} decides where typing starts.
-    final cursor = _library.pendingCursor.remove(widget.noteId);
-    if (cursor != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        final body = _body;
-        if (!mounted || body == null) return;
-        body.selection = TextSelection.collapsed(
-          offset: cursor.clamp(0, body.text.length),
-        );
-        if (_inLive) {
-          _live.jumpTo(TextRange.collapsed(cursor.clamp(0, body.text.length)));
-        } else {
-          _bodyFocus.requestFocus();
+    _library.pendingCursorSignal.addListener(_consumePendingCursor);
+    _consumePendingCursor();
+  }
+
+  void _consumePendingCursor() {
+    final pending = _library.pendingCursor.remove(widget.noteId);
+    if (pending == null) return;
+    _pendingRevealActive = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _pendingRevealActive = false;
+      final body = _body;
+      if (!mounted || body == null) return;
+      final length = body.text.length;
+      final start = pending.start.clamp(0, length);
+      final end = pending.end.clamp(start, length);
+      final range = TextRange(start: start, end: end);
+      final mode = ref.read(noteUiProvider(widget.noteId)).mode;
+      final isCode =
+          ref.read(noteProvider(widget.noteId))?.kind == NoteKind.code;
+      final line = '\n'.allMatches(body.text.substring(0, start)).length;
+
+      body.selection = TextSelection(baseOffset: start, extentOffset: end);
+
+      if (mode == ViewMode.live && !isCode) {
+        _live.jumpTo(range, requestFocus: pending.requestFocus);
+      } else {
+        if (mode == ViewMode.edit || mode == ViewMode.split || isCode) {
+          if (_editScroll.hasClients) {
+            final y = _metrics.offsetOfLine(line) - 24;
+            _editScroll.jumpTo(
+              y.clamp(0, _editScroll.position.maxScrollExtent),
+            );
+          }
+          if (pending.requestFocus) _bodyFocus.requestFocus();
         }
-      });
-    }
+        if ((mode == ViewMode.preview || mode == ViewMode.split) && !isCode) {
+          _previewPaneKey.currentState?.jumpToLine(line);
+        }
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   String? _languageId(Note note) => Languages.find(note.language)?.id ?? 'text';
@@ -587,18 +727,70 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
     final p = context.palette;
     final note = ref.read(noteProvider(widget.noteId))!;
     if (_body == null) {
-      _body = SyntaxController(
-        text: _lastSavedBody,
-        palette: p,
-        language: note.kind == NoteKind.code ? _languageId(note) : null,
-      )..addListener(() => _outlineUsesPreview.value = false);
+      _body =
+          SyntaxController(
+              text: _lastSavedBody,
+              palette: p,
+              language: note.kind == NoteKind.code ? _languageId(note) : null,
+            )
+            ..selection = TextSelection.collapsed(offset: _lastSavedBody.length)
+            ..addListener(() => _outlineUsesPreview.value = false);
+      _restoreViewMemory();
     } else {
       _body!.palette = p;
     }
   }
 
+  /// Remembers where the user was in Source and Preview, so switching to
+  /// another tab and back returns to the same place.
+  @override
+  void deactivate() {
+    final body = _body;
+    if (body != null) {
+      double? offset(ScrollController scroll) =>
+          scroll.hasClients ? scroll.offset : null;
+      _viewMemory.remove(widget.noteId);
+      _viewMemory[widget.noteId] = (
+        text: body.text,
+        selection: body.selection,
+        edit: offset(_editScroll),
+        preview: offset(_previewScroll),
+      );
+      while (_viewMemory.length > 12) {
+        _viewMemory.remove(_viewMemory.keys.first);
+      }
+    }
+    super.deactivate();
+  }
+
+  void _restoreViewMemory() {
+    final memory = _viewMemory.remove(widget.noteId);
+    final body = _body;
+    if (memory == null ||
+        body == null ||
+        memory.text != body.text ||
+        _pendingRevealActive) {
+      return;
+    }
+    if (memory.selection.isValid && memory.selection.end <= body.text.length) {
+      body.selection = memory.selection;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      for (final (scroll, offset) in [
+        (_editScroll, memory.edit),
+        (_previewScroll, memory.preview),
+      ]) {
+        if (offset != null && scroll.hasClients) {
+          scroll.jumpTo(offset.clamp(0, scroll.position.maxScrollExtent));
+        }
+      }
+    });
+  }
+
   @override
   void dispose() {
+    _library.pendingCursorSignal.removeListener(_consumePendingCursor);
     _aiDragWidth.dispose();
     _disposing = true;
     _persistence.unregisterEditor(this);
@@ -770,36 +962,51 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
     final original = _body!.text, selection = _body!.selection;
     try {
       final bytes = await Pasteboard.image;
+      if (!mounted) return;
       if (bytes != null) {
         if (ref.read(noteProvider(widget.noteId))?.kind == NoteKind.code) {
-          if (mounted) {
-            showToast(
-              context,
-              context.tr('Paste images into a Markdown note.'),
-            );
-          }
+          showToast(context, context.tr('Paste images into a Markdown note.'));
           return;
         }
         final uri = await NoteImageService.embed(bytes);
-        if (!mounted ||
-            _body!.text != original ||
-            _body!.selection != selection) {
+        if (!mounted) return;
+        final insertAt = _assetInsertAt(original, selection);
+        if (insertAt == null) {
+          showToast(context, context.tr('Could not open this image.'));
           return;
         }
-        _addImage('Clipboard.png', uri);
+        _addImage('Clipboard.png', uri, insertAt);
         return;
       }
       final data = await Clipboard.getData(Clipboard.kTextPlain);
+      final plain = data?.text;
+      // Web pages and documents also put HTML on the clipboard; its
+      // headings, lists, links and emphasis become Markdown.
+      final rich =
+          plain == null ||
+              _webAddress.hasMatch(plain.trim()) ||
+              ref.read(noteProvider(widget.noteId))?.kind !=
+                  NoteKind.markdown ||
+              (_inLive && (_live.blockType?.isCodeLike ?? false))
+          ? null
+          : await _clipboardMarkdown();
       if (!mounted ||
           _body!.text != original ||
           _body!.selection != selection ||
-          data?.text == null) {
+          plain == null) {
         return;
       }
+      final text = rich ?? plain;
+      _adoptAssets(text);
       if (_inLive) {
-        _live.paste(data!.text!);
+        _live.paste(text);
+      } else if (!selection.isCollapsed && _webAddress.hasMatch(text.trim())) {
+        // A web address pasted over selected words links them.
+        final words = original.substring(selection.start, selection.end);
+        MarkdownCommands.insert(_body!, '[$words](${text.trim()})');
+        _onChanged();
       } else {
-        MarkdownCommands.insert(_body!, data!.text!);
+        MarkdownCommands.insert(_body!, text);
         _onChanged();
       }
     } catch (e) {
@@ -807,16 +1014,93 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
     }
   }
 
-  TextSelection get _assetSelection {
-    final selection = _inLive ? _live.assetSelection : _body!.selection;
+  static final _webAddress = RegExp(
+    r'^(?:https?://|mailto:)\S+$',
+    caseSensitive: false,
+  );
+
+  /// The clipboard's HTML as Markdown, or null when there is none worth
+  /// keeping or it can not be read.
+  Future<String?> _clipboardMarkdown() async {
+    try {
+      final html = await Pasteboard.html;
+      return html == null ? null : clipboardHtmlToMarkdown(html);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static final _imageRef = RegExp(r'\]\(attachment:([^)\s]+)');
+  static final _fileRef = RegExp(r'markbit://attachment/([^)\s]+)');
+
+  /// Text copied from another note can point at that note's images and
+  /// files. Copies the ones this note lacks, so the pasted links still work.
+  void _adoptAssets(String text) {
+    final n = ref.read(noteProvider(widget.noteId));
+    if (n == null || n.trashed) return;
+    final imageIds = {for (final m in _imageRef.allMatches(text)) m[1]!}
+      ..removeAll(n.images.keys);
+    final fileIds = {for (final m in _fileRef.allMatches(text)) m[1]!}
+      ..removeAll(n.attachments.keys);
+    if (imageIds.isEmpty && fileIds.isEmpty) return;
+    final images = <String, String>{};
+    final files = <String, NoteAttachment>{};
+    for (final other in ref.read(libraryProvider).notes.values) {
+      for (final id in imageIds) {
+        if (other.images[id] case final uri?) images.putIfAbsent(id, () => uri);
+      }
+      for (final id in fileIds) {
+        if (other.attachments[id] case final file?) {
+          files.putIfAbsent(id, () => file);
+        }
+      }
+    }
+    int size(Iterable<NoteAttachment> files) =>
+        files.fold(0, (sum, file) => sum + file.size);
+    if (size(n.attachments.values) + size(files.values) > 50 * 1024 * 1024) {
+      files.clear();
+      if (fileIds.isNotEmpty && mounted) {
+        showToast(
+          context,
+          context.tr('Attachments in a note can total up to 50 MB.'),
+        );
+      }
+    }
+    if (images.isEmpty && files.isEmpty) return;
+    _library.updateContent(
+      n.id,
+      images: {...n.images, ...images},
+      attachments: {...n.attachments, ...files},
+    );
+  }
+
+  TextSelection _assetSelection({bool replaceEmpty = false}) {
+    final selection = _inLive
+        ? _live.assetSelection(replaceEmpty: replaceEmpty)
+        : _body!.selection;
     return selection.isValid ? selection : _body!.selection;
   }
 
-  void _addImage(String name, String uri) {
+  TextSelection? _assetInsertAt(String original, TextSelection selection) {
+    if (ref.read(noteProvider(widget.noteId))?.trashed != false) return null;
+    final live = _inLive;
+    final current = _assetSelection();
+    if (live || _body!.text == original && _body!.selection == selection) {
+      return current;
+    }
+    if (!current.isValid ||
+        ref.read(noteUiProvider(widget.noteId)).mode == ViewMode.preview) {
+      return null;
+    }
+    // Typing or moving the caret while reading a file keeps newer text intact.
+    return TextSelection.collapsed(offset: current.extentOffset);
+  }
+
+  void _addImage(String name, String uri, TextSelection selection) {
     final n = ref.read(noteProvider(widget.noteId));
     if (n == null || n.trashed) return;
     final id = newId();
-    _body!.selection = _assetSelection;
+    _body!.selection = selection;
     MarkdownCommands.insert(
       _body!,
       '\n\n![${name.replaceAll(RegExp(r'[\[\]\r\n]'), '_')}](attachment:$id)\n\n',
@@ -832,17 +1116,14 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
   }
 
   Future<void> _attachFiles([List<String>? paths]) async {
-    if (_pickingImage ||
-        ref.read(noteProvider(widget.noteId))?.trashed != false) {
-      return;
-    }
+    final note = ref.read(noteProvider(widget.noteId));
+    if (_pickingImage || _body == null || note == null || note.trashed) return;
     _pickingImage = true;
     _live.flush();
     final original = _body!.text, selection = _body!.selection;
-    final insertAt = _assetSelection;
     try {
       paths ??= [for (final f in await FilePicker.pickFiles()) ?f.path];
-      if (paths.isEmpty) return;
+      if (!mounted || paths.isEmpty) return;
       if (paths.length > 6) {
         throw const FormatException('Choose up to 6 files at a time.');
       }
@@ -855,7 +1136,7 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
             .split(RegExp(r'[/\\]'))
             .last
             .replaceAll(RegExp(r'[\[\]\r\n]'), '_');
-        if (ref.read(noteProvider(widget.noteId))?.kind != NoteKind.code &&
+        if (note.kind != NoteKind.code &&
             RegExp(
               r'\.(png|jpg|jpeg|webp|gif)$',
               caseSensitive: false,
@@ -871,10 +1152,10 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
           snippets.add('[$name](markbit://attachment/$id)');
         }
       }
-      if (!mounted ||
-          _body!.text != original ||
-          _body!.selection != selection ||
-          ref.read(noteProvider(widget.noteId))?.trashed != false) {
+      if (!mounted) return;
+      final insertAt = _assetInsertAt(original, selection);
+      if (insertAt == null) {
+        showToast(context, context.tr('Could not attach files.'));
         return;
       }
       final n = ref.read(noteProvider(widget.noteId))!;
@@ -912,7 +1193,7 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
     }
   }
 
-  Future<void> _insertImage() async {
+  Future<void> _insertImage([bool Function()? prepare]) async {
     if (_pickingImage ||
         _body == null ||
         ref.read(noteProvider(widget.noteId))?.trashed != false) {
@@ -920,8 +1201,10 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
     }
     _pickingImage = true;
     final controller = _body!;
+    _live.flush();
     final original = controller.text;
-    final selection = _assetSelection;
+    final live = _inLive;
+    var selection = _assetSelection(replaceEmpty: true);
     try {
       final image = await ref.read(noteImagePickerProvider)(
         context.tr('Choose image'),
@@ -931,7 +1214,15 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
           ref.read(noteProvider(widget.noteId))?.trashed != false) {
         return;
       }
-      if (controller.text != original) {
+      final options = await showImageSizeDialog(context);
+      if (options == null ||
+          !mounted ||
+          ref.read(noteProvider(widget.noteId))?.trashed != false) {
+        return;
+      }
+      _live.flush();
+      if (controller.text != original ||
+          prepare != null && (!_inLive || !prepare())) {
         showToast(
           context,
           context.tr(
@@ -940,18 +1231,12 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
         );
         return;
       }
-      final options = await showImageSizeDialog(context);
-      if (options == null ||
-          !mounted ||
-          controller.text != original ||
-          ref.read(noteProvider(widget.noteId))?.trashed != false) {
-        return;
-      }
+      if (prepare != null) selection = _assetSelection(replaceEmpty: true);
       final id = newId();
       final note = ref.read(noteProvider(widget.noteId))!;
       controller.selection = selection;
-      final label = selection.isValid && !selection.isCollapsed
-          ? original.substring(selection.start, selection.end)
+      final label = !live && selection.isValid && !selection.isCollapsed
+          ? controller.text.substring(selection.start, selection.end)
           : image.name;
       MarkdownCommands.insert(
         controller,
@@ -989,7 +1274,7 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
     _pickingImage = true;
     final controller = _body!;
     final original = controller.text;
-    final selection = _assetSelection;
+    final selection = _assetSelection();
     try {
       final picked = await ref.read(noteImagesPickerProvider)(
         context.tr('Add images side by side'),
@@ -1131,6 +1416,67 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
     );
     _onChanged();
     showToast(context, context.tr('Inserted into note'));
+  }
+
+  void _insertTemplate(TemplateInsertion request) {
+    final note = ref.read(noteProvider(widget.noteId));
+    final body = _body;
+    if (note == null || note.trashed || body == null) return;
+    final library = ref.read(libraryProvider);
+    final notebook = library.notebook(note.notebookId) ?? library.inbox;
+    final expanded = expandTemplate(
+      request.template.body,
+      TemplateContext(
+        now: DateTime.now(),
+        title: _title.text,
+        notebook: notebook.isInbox ? context.tr('General') : notebook.name,
+        language: AppStrings.current.locale.languageCode,
+      ),
+    );
+    if (expanded.text.isEmpty) return;
+    if (_inLive) {
+      _live.flush();
+      final before = body.text;
+      final selection = body.selection;
+      _live.paste(expanded.text);
+      _live.flush();
+      if (expanded.cursor case final cursor? when body.text != before) {
+        // Paste can normalize Markdown. Move the caret when the inserted
+        // source survived serialization, and otherwise keep paste's caret.
+        final after = body.text;
+        final from = selection.isValid ? selection.start : before.length;
+        var prefix = 0;
+        while (prefix < from &&
+            prefix < after.length &&
+            before.codeUnitAt(prefix) == after.codeUnitAt(prefix)) {
+          prefix++;
+        }
+        var suffix = 0;
+        while (suffix < before.length - from &&
+            suffix < after.length - prefix &&
+            before.codeUnitAt(before.length - 1 - suffix) ==
+                after.codeUnitAt(after.length - 1 - suffix)) {
+          suffix++;
+        }
+        final changedEnd = after.length - suffix;
+        final exact = after.indexOf(expanded.text, prefix);
+        if (exact >= 0 && exact < changedEnd) {
+          _live.jumpTo(TextRange.collapsed(exact + cursor));
+        } else {
+          final trimmed = expanded.text.trim();
+          final start = after.indexOf(trimmed, prefix);
+          if (trimmed.isNotEmpty && start >= 0 && start < changedEnd) {
+            final leading = expanded.text.indexOf(trimmed);
+            final offset = (cursor - leading).clamp(0, trimmed.length);
+            _live.jumpTo(TextRange.collapsed(start + offset));
+          }
+        }
+      }
+      return;
+    }
+    MarkdownCommands.insert(body, expanded.text, cursor: expanded.cursor);
+    _bodyFocus.requestFocus();
+    _onChanged(rebuild: false);
   }
 
   Future<void> _insertVisual(VisualKind kind) async {
@@ -1348,6 +1694,9 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
                   isCode: isCode,
                   mode: mode,
                   canSplit: canSplit,
+                  body: _previewText,
+                  outlineTapGroup: _outlineTapGroup,
+                  onOpenNote: _openInPane,
                   onFlush: _flush,
                   onRun: _runAtCursor,
                   showRun:
@@ -1366,6 +1715,11 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
                 if (note.trashed) _TrashBanner(noteId: widget.noteId),
                 if (searching)
                   FindReplaceBar(
+                    focusRequest: ref.watch(
+                      noteUiProvider(
+                        widget.noteId,
+                      ).select((s) => s.findRequest),
+                    ),
                     blocks: mode == ViewMode.live && !isCode ? _live : null,
                     controller: _body!,
                     replace: ref.watch(
@@ -1396,6 +1750,10 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
                     activeHeading: (headings) =>
                         _activeOutlineLine(effective, headings),
                     pinned: outlineOn,
+                    tapRegionGroupId: _outlineTapGroup,
+                    onDismiss: () => ref
+                        .read(noteUiProvider(widget.noteId).notifier)
+                        .outline(false),
                     onJump: (line) => _jumpToOutlineHeading(line, effective),
                     child: _buildBody(
                       context,
@@ -1668,13 +2026,21 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
       controller: body,
       focusNode: _bodyFocus,
       live: live,
+      shortcuts: ref.watch(shortcutsProvider),
       onChanged: (_) => _onChanged(),
       onInsertImage: _insertImage,
       onAttachFile: _attachFiles,
       onInsertGallery: _insertGallery,
       onInsertVisual: _insertVisual,
       pickNoteLinks: () async {
-        final ids = await pickNotes(context, exclude: note.id);
+        final ids = await pickNotes(
+          context,
+          exclude: note.id,
+          title: context.tr('Link to note'),
+          showSubtitle: false,
+          confirmLabel: context.tr('Insert'),
+          icon: LucideIcons.link,
+        );
         if (ids == null || ids.isEmpty || !mounted) return null;
         final notes = ref.read(libraryProvider).notes;
         return [
@@ -1719,6 +2085,7 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
             : context.tr('Write in Markdown\u2026'),
         onChanged: (_) => _onChanged(rebuild: false),
         onRun: _runAtCursor,
+        onMoveUpFromTop: _focusTitleEnd,
         shortcuts: ref.watch(shortcutsProvider),
       ),
     );
@@ -1750,70 +2117,94 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
 
     final liveToolbar = formatToolbar(live: _live);
 
+    // Once the title and toolbar scroll away, a copy of the toolbar stays
+    // pinned above the text.
     Widget live() => dropTarget(
-      BlockEditor(
-        header: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            ..._documentHeader(note, scrolling: true),
-            if (!note.trashed) TextFieldTapRegion(child: liveToolbar),
-          ],
+      _PinnedToolbar(
+        scroll: _liveScroll,
+        anchor: _liveToolbarKey,
+        toolbar: note.trashed ? null : formatToolbar(live: _live),
+        editor: BlockEditor(
+          header: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ..._documentHeader(note, scrolling: true),
+              if (!note.trashed)
+                KeyedSubtree(
+                  key: _liveToolbarKey,
+                  child: TextFieldTapRegion(child: liveToolbar),
+                ),
+            ],
+          ),
+          controller: body,
+          handle: _live,
+          renderer: MarkdownRenderer(
+            noteId: widget.noteId,
+            images: note.images,
+            attachments: note.attachments,
+            onEditImage: note.trashed ? null : _resizeImage,
+            resolveNoteId: resolveNote,
+            onOpenNote: _openInPane,
+            onCreateNote: createLinkedNote,
+            onRun: _run,
+            onEditVisual: note.trashed ? null : _editVisual,
+            onToggleTask: note.trashed ? null : toggleTask,
+          ),
+          readOnly: note.trashed,
+          fontSize: settings.editorFontSize,
+          onChanged: () => _onChanged(rebuild: false),
+          onPendingChange: () => _onChanged(rebuild: false),
+          onPaste: _paste,
+          onCreateWikiNote: (title) {
+            final library = ref.read(libraryProvider);
+            if (library.findNoteIdByTitle(title) != null) return;
+            ref
+                .read(libraryProvider.notifier)
+                .createNote(title: title, notebookId: note.notebookId);
+          },
+          completionNotes: () {
+            final library = ref.read(libraryProvider);
+            return library.notes.values
+                .where(
+                  (n) =>
+                      !n.trashed &&
+                      n.kind != NoteKind.canvas &&
+                      n.title.trim().isNotEmpty,
+                )
+                .map(
+                  (n) => (
+                    id: n.id,
+                    title: n.title.trim(),
+                    place: library.notebookPath(n.notebookId),
+                  ),
+                );
+          },
+          onRunAtCursor: _runAtCursor,
+          runnerBusy: runnerBusy,
+          onInsertImage: _insertImage,
+          menuActions: BlockMenuActions(
+            onTextColor: () => liveToolbar.pickTextColor(context),
+            onFontSize: () =>
+                liveToolbar.pickTypography(context, family: false),
+            onFontFamily: () =>
+                liveToolbar.pickTypography(context, family: true),
+            onInsertTable: () => liveToolbar.insertTable(context),
+            onLinkNote: () => liveToolbar.insertNoteLink(context),
+            onInsertGallery: _insertGallery,
+            onAttachFile: _attachFiles,
+            onInsertVisual: _insertVisual,
+            onFind: () => ref
+                .read(noteUiProvider(note.id).notifier)
+                .showFind(replace: false),
+            onReplace: () => ref
+                .read(noteUiProvider(note.id).notifier)
+                .showFind(replace: true),
+          ),
+          scrollController: _liveScroll,
+          shortcuts: ref.watch(shortcutsProvider),
+          sessionKey: widget.noteId,
+          onExitTop: _focusTitleEnd,
         ),
-        controller: body,
-        handle: _live,
-        renderer: MarkdownRenderer(
-          noteId: widget.noteId,
-          images: note.images,
-          attachments: note.attachments,
-          onEditImage: note.trashed ? null : _resizeImage,
-          resolveNoteId: resolveNote,
-          onOpenNote: _openInPane,
-          onCreateNote: createLinkedNote,
-          onRun: _run,
-          onEditVisual: note.trashed ? null : _editVisual,
-          onToggleTask: note.trashed ? null : toggleTask,
-        ),
-        readOnly: note.trashed,
-        fontSize: settings.editorFontSize,
-        onChanged: () => _onChanged(rebuild: false),
-        onPendingChange: () => _onChanged(rebuild: false),
-        onPaste: _paste,
-        onCreateWikiNote: (title) {
-          final library = ref.read(libraryProvider);
-          if (library.findNoteIdByTitle(title) != null) return;
-          ref
-              .read(libraryProvider.notifier)
-              .createNote(title: title, notebookId: note.notebookId);
-        },
-        completionNoteTitles: () => ref
-            .read(libraryProvider)
-            .notes
-            .values
-            .where(
-              (n) =>
-                  !n.trashed &&
-                  n.kind != NoteKind.canvas &&
-                  n.title.trim().isNotEmpty,
-            )
-            .map((n) => n.title.trim()),
-        onRunAtCursor: _runAtCursor,
-        runnerBusy: runnerBusy,
-        onInsertImage: _insertImage,
-        menuActions: BlockMenuActions(
-          onTextColor: () => liveToolbar.pickTextColor(context),
-          onFontSize: () => liveToolbar.pickTypography(context, family: false),
-          onFontFamily: () => liveToolbar.pickTypography(context, family: true),
-          onInsertTable: () => liveToolbar.insertTable(context),
-          onLinkNote: () => liveToolbar.insertNoteLink(context),
-          onInsertGallery: _insertGallery,
-          onAttachFile: _attachFiles,
-          onInsertVisual: _insertVisual,
-          onFind: () => _showNoteFind(ref, note.id, mode: ViewMode.live),
-          onReplace: () =>
-              _showNoteFind(ref, note.id, mode: ViewMode.live, replace: true),
-        ),
-        scrollController: _liveScroll,
-        shortcuts: ref.watch(shortcutsProvider),
       ),
     );
 
@@ -1824,12 +2215,9 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
         ViewMode.live => live(),
         ViewMode.edit => _DocumentColumn(child: source()),
         ViewMode.preview => preview,
-        ViewMode.split => Row(
-          children: [
-            Expanded(child: source()),
-            VerticalDivider(width: 1, color: p.separator),
-            Expanded(child: preview),
-          ],
+        ViewMode.split => _ResizableEditorSplit(
+          first: source(),
+          second: preview,
         ),
       },
     );
@@ -1856,17 +2244,6 @@ const double _minSplitWidth = 640;
 
 // ------------------------------------------------------------------ header
 
-void _showNoteFind(
-  WidgetRef ref,
-  String noteId, {
-  required ViewMode mode,
-  bool replace = false,
-}) {
-  final ui = ref.read(noteUiProvider(noteId).notifier);
-  if (mode != ViewMode.live) ui.mode(ViewMode.edit);
-  ui.search(true, replace: replace);
-}
-
 class _Header extends ConsumerWidget {
   const _Header({
     this.secondary = false,
@@ -1876,6 +2253,9 @@ class _Header extends ConsumerWidget {
     required this.isCode,
     required this.mode,
     required this.canSplit,
+    required this.body,
+    required this.outlineTapGroup,
+    required this.onOpenNote,
     required this.onFlush,
     required this.onRun,
     required this.showRun,
@@ -1891,6 +2271,9 @@ class _Header extends ConsumerWidget {
   final bool isCode;
   final ViewMode mode;
   final bool canSplit;
+  final ValueListenable<String> body;
+  final Object outlineTapGroup;
+  final ValueChanged<String> onOpenNote;
   final VoidCallback onFlush;
   final VoidCallback onRun;
   final bool showRun;
@@ -1902,6 +2285,7 @@ class _Header extends ConsumerWidget {
     final p = context.palette;
     final nav = ref.watch(openNoteProvider);
     final ai = ref.watch(noteUiProvider(note.id).select((s) => s.ai));
+    final outline = ref.watch(noteUiProvider(note.id).select((s) => s.outline));
     final running = ref.watch(
       noteRunnerProvider(note.id).select((s) => s.isBusy),
     );
@@ -2003,6 +2387,29 @@ class _Header extends ConsumerWidget {
                               onPressed: running ? null : onRun,
                             ),
                           ),
+                        if (!mobile && !compact && !isCode)
+                          ValueListenableBuilder<String>(
+                            valueListenable: body,
+                            builder: (context, text, _) =>
+                                extractHeadings(text).length >= 2
+                                ? TapRegion(
+                                    groupId: outlineTapGroup,
+                                    child: _HeaderToggle(
+                                      key: const ValueKey('outline-toggle'),
+                                      icon: LucideIcons.list,
+                                      tooltip: context.tr(
+                                        'Toggle pinned contents',
+                                      ),
+                                      selected: outline,
+                                      onPressed: () => ref
+                                          .read(
+                                            noteUiProvider(note.id).notifier,
+                                          )
+                                          .toggleOutline(),
+                                    ),
+                                  )
+                                : const SizedBox.shrink(),
+                          ),
                         if (!mobile)
                           _HeaderToggle(
                             icon: MarkbitIcons.ai,
@@ -2080,12 +2487,9 @@ class _Header extends ConsumerWidget {
                                 onExport();
                               case 'find':
                               case 'replace':
-                                _showNoteFind(
-                                  ref,
-                                  note.id,
-                                  mode: mode,
-                                  replace: v == 'replace',
-                                );
+                                ref
+                                    .read(noteUiProvider(note.id).notifier)
+                                    .showFind(replace: v == 'replace');
                               case 'history':
                                 onFlush();
                                 await showNoteHistory(context, ref, note.id);
@@ -2236,7 +2640,9 @@ class _Header extends ConsumerWidget {
                             ],
                             _item(
                               'pin',
-                              note.pinned ? LucideIcons.pin : LucideIcons.pin,
+                              note.pinned
+                                  ? LucideIcons.pinOff
+                                  : LucideIcons.pin,
                               note.pinned
                                   ? ctx.tr('Unpin')
                                   : ctx.tr('Pin to top'),
@@ -2245,7 +2651,7 @@ class _Header extends ConsumerWidget {
                             _item(
                               'star',
                               note.starred
-                                  ? LucideIcons.star
+                                  ? LucideIcons.starOff
                                   : LucideIcons.star,
                               note.starred
                                   ? ctx.tr('Remove from starred')
@@ -2353,7 +2759,13 @@ class _Header extends ConsumerWidget {
       children: [
         Icon(icon, size: 18, color: color ?? p.textMuted),
         const SizedBox(width: 10),
-        Text(label, style: TextStyle(color: color)),
+        Flexible(
+          child: Text(
+            label,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: color),
+          ),
+        ),
       ],
     ),
   );
@@ -2365,37 +2777,19 @@ class _Header extends ConsumerWidget {
         icon: LucideIcons.info,
         title: ctx.tr('Note info'),
         subtitle: note.displayTitle,
-        width: 440,
-        content: Container(
-          padding: const EdgeInsets.symmetric(
-            horizontal: Sp.md,
-            vertical: Sp.xs,
-          ),
-          decoration: Squircle.decoration(Rad.lg, color: ctx.palette.card),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _infoRow(
-                ctx,
-                ctx.tr('Created'),
-                '${note.createdAt.toLocal()}'.split('.').first,
-              ),
-              _infoRow(
-                ctx,
-                ctx.tr('Updated'),
-                '${timeAgo(note.updatedAt)} (${note.updatedAt.toLocal()})'
-                    .replaceAll(RegExp(r'\.\d+'), ''),
-              ),
-              _infoRow(ctx, ctx.tr('Words'), '${wordCount(body)}'),
-              _infoRow(ctx, ctx.tr('Characters'), '${body.length}'),
-              _infoRow(
-                ctx,
-                ctx.tr('Lines'),
-                '${'\n'.allMatches(body).length + 1}',
-              ),
-              _infoRow(ctx, 'ID', note.id),
-            ],
+        width: 400,
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 460),
+          child: SizedBox(
+            width: double.maxFinite,
+            child: NoteInfo(
+              note: note,
+              body: body,
+              onOpenNote: (id) {
+                Navigator.pop(ctx);
+                onOpenNote(id);
+              },
+            ),
           ),
         ),
         actions: [
@@ -2407,35 +2801,6 @@ class _Header extends ConsumerWidget {
       ),
     );
   }
-
-  Widget _infoRow(BuildContext context, String k, String v) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: Sp.sm),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SizedBox(
-          width: 100,
-          child: Text(
-            k,
-            style: TextStyle(
-              color: context.palette.textMuted,
-              fontSize: Fs.small,
-            ),
-          ),
-        ),
-        Expanded(
-          child: SelectableText(
-            v,
-            style: TextStyle(
-              color: context.palette.text,
-              fontSize: Fs.small,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-        ),
-      ],
-    ),
-  );
 }
 
 class _RunChip extends StatelessWidget {
@@ -2525,6 +2890,7 @@ class _HeaderLayout extends MultiChildLayoutDelegate {
 
 class _HeaderToggle extends StatelessWidget {
   const _HeaderToggle({
+    super.key,
     required this.icon,
     required this.tooltip,
     required this.selected,
@@ -2665,7 +3031,7 @@ class _TrashBanner extends ConsumerWidget {
   }
 }
 
-class _StatusBar extends StatefulWidget {
+class _StatusBar extends ConsumerStatefulWidget {
   const _StatusBar({
     required this.note,
     required this.onOpenNote,
@@ -2681,10 +3047,10 @@ class _StatusBar extends StatefulWidget {
   final String? language;
 
   @override
-  State<_StatusBar> createState() => _StatusBarState();
+  ConsumerState<_StatusBar> createState() => _StatusBarState();
 }
 
-class _StatusBarState extends State<_StatusBar> {
+class _StatusBarState extends ConsumerState<_StatusBar> {
   String? _countedText;
   int _words = 0;
   List<int> _starts = [0];
@@ -2692,6 +3058,9 @@ class _StatusBarState extends State<_StatusBar> {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
+    final backlinkCount = ref.watch(
+      libraryProvider.select((lib) => lib.backlinkCount(widget.note)),
+    );
     final style = TextStyle(
       color: p.textFaint,
       fontSize: Fs.micro,
@@ -2774,13 +3143,27 @@ class _StatusBarState extends State<_StatusBar> {
                 const SizedBox(width: Sp.sm),
                 EditorPopover(
                   width: 300,
+                  maxHeight: 420,
                   preferAbove: true,
-                  anchor: (toggle) => AppIconButton(
-                    icon: LucideIcons.info,
-                    tooltip: context.tr('Note info'),
-                    size: Density.iconSm,
-                    boxSize: 24,
-                    onPressed: toggle,
+                  anchor: (toggle) => Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (backlinkCount > 0 && constraints.maxWidth >= 260) ...[
+                        _BacklinksChip(
+                          count: backlinkCount,
+                          style: style,
+                          onTap: toggle,
+                        ),
+                        const SizedBox(width: Sp.xs),
+                      ],
+                      AppIconButton(
+                        icon: LucideIcons.info,
+                        tooltip: context.tr('Note info'),
+                        size: Density.iconSm,
+                        boxSize: 24,
+                        onPressed: toggle,
+                      ),
+                    ],
                   ),
                   content: (close) => NoteInfo(
                     note: widget.note,
@@ -2795,6 +3178,47 @@ class _StatusBarState extends State<_StatusBar> {
             ),
           );
         },
+      ),
+    );
+  }
+}
+
+/// Subtle status-bar chip showing how many notes link to the current note.
+class _BacklinksChip extends StatelessWidget {
+  const _BacklinksChip({
+    required this.count,
+    required this.style,
+    required this.onTap,
+  });
+
+  final int count;
+  final TextStyle style;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final label = count == 1
+        ? context.tr('1 backlink')
+        : context.tr('{n} backlinks', {'n': count});
+    return AppPressable(
+      key: const ValueKey('status-backlinks-chip'),
+      semanticLabel: label,
+      onTap: onTap,
+      builder: (context, state) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: Sp.xs + 2, vertical: 2),
+        decoration: BoxDecoration(
+          color: state.hover || state.focused ? p.menuHover : p.fill,
+          borderRadius: BorderRadius.circular(Rad.sm),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: Sp.xs,
+          children: [
+            Icon(LucideIcons.arrowUpLeft, size: 11, color: p.textMuted),
+            Text(label, style: style.copyWith(color: p.textMuted)),
+          ],
+        ),
       ),
     );
   }
@@ -2819,10 +3243,10 @@ class _SaveState extends ConsumerWidget {
             persistence.hasFailed(key)
             ? (LucideIcons.circleAlert, p.danger, context.tr('Not saved'))
             : persistence.isPending(key)
-            ? (LucideIcons.refreshCw, p.textFaint, context.tr('Saving\u2026'))
+            ? (LucideIcons.refreshCw, p.textMuted, context.tr('Saving\u2026'))
             : dirty.value
             ? (Icons.circle, p.warning, context.tr('Unsaved changes'))
-            : (LucideIcons.check, p.textFaint, context.tr('Saved'));
+            : (LucideIcons.check, p.textMuted, context.tr('Saved'));
         final content = Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -2843,24 +3267,132 @@ class _SaveState extends ConsumerWidget {
           ],
         );
         if (!persistence.hasFailed(key)) {
-          return Semantics(liveRegion: true, child: content);
+          return content;
         }
-        return Tooltip(
-          message: context.tr('Retry saving'),
-          child: InkWell(
-            mouseCursor: WidgetStateMouseCursor.clickable,
-            borderRadius: BorderRadius.circular(Rad.sm),
-            onTap: () async {
-              try {
-                await persistence.flush();
-              } catch (_) {
-                // The status stays "Not saved" and the error banner explains.
-              }
-            },
-            child: content,
+        return Semantics(
+          liveRegion: true,
+          child: Tooltip(
+            message: context.tr('Retry saving'),
+            child: InkWell(
+              mouseCursor: WidgetStateMouseCursor.clickable,
+              borderRadius: BorderRadius.circular(Rad.sm),
+              onTap: () async {
+                try {
+                  await persistence.flush();
+                } catch (_) {
+                  // The status stays "Not saved" and the error banner explains.
+                }
+              },
+              child: content,
+            ),
           ),
         );
       },
     );
   }
 }
+
+/// Shows [toolbar] pinned over the top of [editor] once the in-document
+/// toolbar marked by [anchor] has scrolled out of view.
+class _PinnedToolbar extends StatefulWidget {
+  const _PinnedToolbar({
+    required this.scroll,
+    required this.anchor,
+    required this.toolbar,
+    required this.editor,
+  });
+
+  final ScrollController scroll;
+  final GlobalKey anchor;
+  final Widget? toolbar;
+  final Widget editor;
+
+  @override
+  State<_PinnedToolbar> createState() => _PinnedToolbarState();
+}
+
+class _PinnedToolbarState extends State<_PinnedToolbar> {
+  bool _shown = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.scroll.addListener(_sync);
+  }
+
+  @override
+  void didUpdateWidget(_PinnedToolbar old) {
+    super.didUpdateWidget(old);
+    if (old.scroll != widget.scroll) {
+      old.scroll.removeListener(_sync);
+      widget.scroll.addListener(_sync);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.scroll.removeListener(_sync);
+    super.dispose();
+  }
+
+  bool _scheduled = false;
+
+  // Scroll notifications arrive before layout, so measure after the frame.
+  void _sync() {
+    if (_scheduled) return;
+    _scheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scheduled = false;
+      _measure();
+    });
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
+  void _measure() {
+    if (!mounted) return;
+    final area = context.findRenderObject();
+    if (area is! RenderBox || !area.hasSize) return;
+    final anchor = widget.anchor.currentContext?.findRenderObject();
+    final bool shown;
+    if (anchor is RenderBox && anchor.attached && anchor.hasSize) {
+      final bottom = anchor.localToGlobal(Offset(0, anchor.size.height)).dy;
+      shown = bottom <= area.localToGlobal(Offset.zero).dy + .5;
+    } else {
+      // The list dropped the header after it scrolled far away.
+      shown = widget.scroll.hasClients && widget.scroll.offset > 0;
+    }
+    if (shown != _shown) setState(() => _shown = shown);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final toolbar = widget.toolbar;
+    return Stack(
+      children: [
+        Positioned.fill(child: widget.editor),
+        if (toolbar != null && _shown)
+          Positioned(
+            key: const ValueKey('pinned-format-toolbar'),
+            top: 0,
+            left: 0,
+            right: 0,
+            child: ColoredBox(
+              color: context.palette.editorBg,
+              child: TextFieldTapRegion(child: toolbar),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// Where the user was in a note's Source and Preview views.
+typedef _ViewMemoryEntry = ({
+  String text,
+  TextSelection selection,
+  double? edit,
+  double? preview,
+});
+
+/// Recently closed notes, oldest first.
+final _viewMemory = <String, _ViewMemoryEntry>{};

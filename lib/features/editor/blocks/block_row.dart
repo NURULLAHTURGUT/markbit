@@ -85,7 +85,12 @@ class _BlockRowState extends State<_BlockRow> {
             ListenableBuilder(
               listenable: editor._selectionChanges,
               builder: (context, content) {
-                final selected = editor._selected.contains(block.id);
+                // Blocks without their own text inside a cross-block text
+                // selection are shaded whole.
+                final selected =
+                    editor._selected.contains(block.id) ||
+                    (type == BlockType.table || !type.hasText) &&
+                        editor._inSpan(block.id);
                 return DecoratedBox(
                   decoration: BoxDecoration(
                     color: selected ? p.accent.withValues(alpha: .12) : null,
@@ -109,9 +114,18 @@ class _BlockRowState extends State<_BlockRow> {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    SizedBox(
-                      width: 44,
-                      child: _hover && !readOnly ? _gutter(context) : null,
+                    // Also shown while the block is selected, so keyboard
+                    // users see which block the block shortcuts act on.
+                    ListenableBuilder(
+                      listenable: editor._selectionChanges,
+                      builder: (context, _) => SizedBox(
+                        width: 44,
+                        child:
+                            !readOnly &&
+                                (_hover || editor._selected.contains(block.id))
+                            ? _gutter(context)
+                            : null,
+                      ),
                     ),
                     if (block.indent > 0) SizedBox(width: block.indent * Sp.lg),
                     if (type.isList) _marker(context),
@@ -428,7 +442,9 @@ class _BlockRowState extends State<_BlockRow> {
               hintText: field.focus.hasFocus && hint != null
                   ? context.tr(hint)
                   : null,
-              hintStyle: style.copyWith(color: p.textFaint),
+              // Muted rather than faint: the hint must stay readable on the
+              // light theme's white page (WCAG AA for small text).
+              hintStyle: style.copyWith(color: p.textMuted),
             ),
           ),
         ),
@@ -439,6 +455,26 @@ class _BlockRowState extends State<_BlockRow> {
   Widget _table(BuildContext context) {
     final table = block.table ?? TableData.empty();
     final p = context.palette;
+    // Wide tables keep readable columns and scroll sideways instead of
+    // squeezing every column into the note width.
+    const minColumn = 120.0;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = table.aligns.length * minColumn;
+        final grid = _tableGrid(context, table, p);
+        if (!constraints.hasBoundedWidth || width <= constraints.maxWidth) {
+          return grid;
+        }
+        return SingleChildScrollView(
+          key: ValueKey('live-table-scroll-${block.id}'),
+          scrollDirection: Axis.horizontal,
+          child: SizedBox(width: width, child: grid),
+        );
+      },
+    );
+  }
+
+  Widget _tableGrid(BuildContext context, TableData table, AppPalette p) {
     return Table(
       defaultVerticalAlignment: TableCellVerticalAlignment.middle,
       border: TableBorder.all(
@@ -539,9 +575,14 @@ class _BlockRowState extends State<_BlockRow> {
                 onLanguage: readOnly || html
                     ? null
                     : (chosen) => editor._chooseLanguage(block.id, chosen),
-                onCopy: () => Clipboard.setData(
-                  ClipboardData(text: editor._block(block.id)!.text.text),
-                ),
+                onCopy: () async {
+                  await Clipboard.setData(
+                    ClipboardData(text: editor._block(block.id)!.text.text),
+                  );
+                  if (context.mounted) {
+                    showToast(context, context.tr('Code copied'));
+                  }
+                },
                 wrap: wrap,
                 onToggleWrap: () => setState(() {
                   if (wrap) {
@@ -708,16 +749,27 @@ class _BlockRowState extends State<_BlockRow> {
             ),
           ),
         ),
-        if (_hover)
-          Positioned(
-            top: 0,
-            right: 0,
-            child: _textButton(
-              context,
-              'Edit source',
-              () => editor._editRaw(block),
-            ),
-          ),
+        // Shown on hover and while selected, so it is reachable from the
+        // keyboard too (Enter on a selected block opens it as well).
+        ListenableBuilder(
+          listenable: editor._selectionChanges,
+          // Fenced blocks (charts, diagrams, math) bring their own edit
+          // button in that corner, so selection alone does not show it.
+          builder: (context, _) =>
+              _hover ||
+                  editor._selected.contains(block.id) &&
+                      !(block.source ?? '').trimLeft().startsWith('```')
+              ? Positioned(
+                  top: 0,
+                  right: 0,
+                  child: _textButton(
+                    context,
+                    'Edit source',
+                    () => editor._editRaw(block),
+                  ),
+                )
+              : const SizedBox.shrink(),
+        ),
       ],
     );
   }

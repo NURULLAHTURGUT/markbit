@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:ui' as ui;
+import 'package:flutter/gestures.dart';
 
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
@@ -8,6 +9,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:markbit/core/theme/app_palette.dart';
 import 'package:markbit/core/theme/app_theme.dart';
+import 'package:markbit/core/widgets/kit/pressable.dart';
 import 'package:markbit/core/widgets/kit/toggles.dart';
 import 'package:markbit/data/models/app_settings.dart';
 import 'package:markbit/data/note_images.dart';
@@ -38,6 +40,8 @@ class _Editor {
     WidgetTester tester, {
     bool readOnly = false,
     bool findReplace = false,
+    void Function([bool Function()? prepare])? onInsertImage,
+    ValueChanged<String>? onOpenNote,
   }) async {
     addTearDown(() async {
       await tester.pumpWidget(const SizedBox.shrink());
@@ -79,8 +83,10 @@ class _Editor {
                   handle: handle,
                   scrollController: scroll,
                   renderer: MarkdownRenderer(
-                    resolveNoteId: (_) => null,
-                    onOpenNote: (_) {},
+                    resolveNoteId: onOpenNote == null
+                        ? (_) => null
+                        : (id) => id,
+                    onOpenNote: onOpenNote ?? (_) {},
                     onCreateNote: (_) {},
                     onRun: (_, _) {},
                   ),
@@ -88,6 +94,7 @@ class _Editor {
                   readOnly: readOnly,
                   fontSize: 15,
                   onChanged: () => changes++,
+                  onInsertImage: onInsertImage,
                 ),
               ),
             ],
@@ -550,6 +557,226 @@ void main() {
     expect(editor.active.text, '');
     expect(editor.handle.target!.type, BlockType.heading2);
   });
+
+  testWidgets('empty blocks need two presses of Ctrl+A to select the note', (
+    tester,
+  ) async {
+    final editor = _Editor('Before\n\n&nbsp;\n\nAfter');
+    await editor.mount(tester);
+    await editor.activate(tester, '');
+
+    await _ctrl(tester, LogicalKeyboardKey.keyA);
+    expect(editor.focused, findsOneWidget);
+    await tester.enterText(editor.focused, 'Local edit');
+    await _settle(tester);
+    expect(editor.body.text, 'Before\n\nLocal edit\n\nAfter');
+
+    await tester.enterText(editor.focused, '');
+    await _ctrl(tester, LogicalKeyboardKey.keyA);
+    await _ctrl(tester, LogicalKeyboardKey.keyA);
+    await _press(tester, LogicalKeyboardKey.delete);
+    expect(editor.field('Before'), findsNothing);
+    expect(editor.field('After'), findsNothing);
+  });
+
+  testWidgets('table header row actions are unavailable and preserve labels', (
+    tester,
+  ) async {
+    const original = '| Column A | Column B |\n| --- | --- |\n| x | y |';
+    final editor = _Editor(original);
+    await editor.mount(tester);
+    await editor.activate(tester, 'Column A');
+    await _settle(tester);
+    expect(editor.handle.canTableAction(TableOp.deleteRow), isFalse);
+    expect(editor.handle.canTableAction(TableOp.rowAbove), isFalse);
+    expect(
+      tester
+          .widget<AppPressable>(
+            find.widgetWithText(AppPressable, '\u2212 Row').first,
+          )
+          .onTap,
+      isNull,
+    );
+    editor.handle.tableAction(TableOp.rowAbove);
+    editor.handle.tableAction(TableOp.deleteRow);
+    expect(editor.body.text, original);
+
+    await editor.activate(tester, 'x');
+    expect(editor.handle.canTableAction(TableOp.rowAbove), isTrue);
+    expect(editor.handle.canTableAction(TableOp.deleteRow), isTrue);
+    editor.handle.tableAction(TableOp.deleteRow);
+    await _settle(tester);
+    expect(MarkdownTable.at(editor.body.text, 0)!.rows, [
+      ['Column A', 'Column B'],
+    ]);
+  });
+
+  test('source table commands leave the header row unchanged', () {
+    const text = '| A | B |\n| --- | --- |\n| x | y |';
+    final controller = TextEditingController(text: text)
+      ..selection = const TextSelection.collapsed(offset: 2);
+    addTearDown(controller.dispose);
+    expect(TableCommands.apply(controller, TableOp.rowAbove), isFalse);
+    expect(TableCommands.apply(controller, TableOp.deleteRow), isFalse);
+    expect(controller.text, text);
+  });
+
+  testWidgets(
+    'Live code indents selections, outdents and continues whitespace',
+    (tester) async {
+      final editor = _Editor(
+        '\x60\x60\x60dart\n  first\n  second\n\x60\x60\x60',
+      );
+      await editor.mount(tester);
+      await editor.activate(tester, '  first\n  second');
+      editor.active.selection = const TextSelection(
+        baseOffset: 2,
+        extentOffset: 16,
+      );
+      await _press(tester, LogicalKeyboardKey.tab);
+      expect(editor.active.text, '    first\n    second');
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await _press(tester, LogicalKeyboardKey.tab);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      expect(editor.active.text, '  first\n  second');
+      editor.active.selection = const TextSelection.collapsed(offset: 7);
+      await _press(tester, LogicalKeyboardKey.enter);
+      expect(editor.active.text, '  first\n  \n  second');
+      expect(editor.active.selection.baseOffset, 10);
+    },
+  );
+
+  testWidgets('Live copy code reports clipboard success', (tester) async {
+    final editor = _Editor('\x60\x60\x60dart\nexample\n\x60\x60\x60');
+    String? copied;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied = call.arguments['text'] as String;
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    await editor.mount(tester);
+    await tester.tap(find.byTooltip('Copy code'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(copied, 'example');
+    expect(find.text('Code copied'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('editing a wikilink updates its target and preserves its alias', (
+    tester,
+  ) async {
+    final editor = _Editor('[[Old target|Display label]]');
+    await editor.mount(tester);
+    await editor.activate(tester, 'Display label', at: 3);
+    editor.handle.link();
+    await tester.pumpAndSettle();
+    expect(editor.field('Old target'), findsOneWidget);
+    await tester.enterText(editor.field('Old target'), 'New target');
+    await _click(tester, 'Save');
+    expect(editor.body.text, '[[New target|Display label]]');
+  });
+
+  testWidgets('the link action remains reachable after crossing plain text', (
+    tester,
+  ) async {
+    final opened = <String>[];
+    final editor = _Editor('[[Target]] followed by ordinary text');
+    await editor.mount(tester, onOpenNote: opened.add);
+    await editor.activate(tester, 'Target followed by ordinary text');
+    final field = tester
+        .state<EditableTextState>(
+          find.descendant(
+            of: editor.focused,
+            matching: find.byType(EditableText),
+          ),
+        )
+        .renderEditable;
+    final linkBox = field
+        .getBoxesForSelection(
+          const TextSelection(baseOffset: 0, extentOffset: 6),
+        )
+        .first
+        .toRect();
+    final hover = field.localToGlobal(linkBox.center);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: hover);
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(hover + const Offset(1, 0));
+    await tester.pump();
+    final action = find.text('Open link');
+    expect(action, findsOneWidget);
+    final target = tester.getCenter(action);
+    await mouse.moveTo(Offset((hover.dx + target.dx) / 2, hover.dy));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(action, findsOneWidget);
+    await mouse.moveTo(target);
+    await tester.pump(const Duration(milliseconds: 550));
+    await tester.tap(action);
+    await tester.pumpAndSettle();
+    expect(opened, ['Target']);
+  });
+
+  testWidgets('slash aliases work mid-line and show an empty result', (
+    tester,
+  ) async {
+    final editor = _Editor('');
+    await editor.mount(tester, onInsertImage: ([prepare]) {});
+    final field = find.byType(TextField);
+    for (final (alias, label) in [
+      ('h1', 'Heading 1'),
+      ('h2', 'Heading 2'),
+      ('ul', 'Bulleted list'),
+      ('ol', 'Numbered list'),
+      ('todo', 'To-do list'),
+      ('task', 'To-do list'),
+      ('hr', 'Divider'),
+      ('img', 'Image'),
+      ('quote', 'Quote'),
+      ('code', 'Code block'),
+      ('table', 'Table'),
+    ]) {
+      await tester.enterText(field, 'Prefix /$alias');
+      await tester.pump();
+      expect(find.text(label), findsOneWidget, reason: '/$alias');
+    }
+    await tester.enterText(field, 'Prefix /zzzzzz');
+    await tester.pump();
+    expect(find.text('No results'), findsOneWidget);
+    await tester.enterText(field, 'Prefix /hr');
+    await _press(tester, LogicalKeyboardKey.enter);
+    expect(editor.body.text, 'Prefix \n\n---');
+  });
+
+  testWidgets(
+    'block type picker preserves text when inserting Table or Divider',
+    (tester) async {
+      final editor = _Editor('Keep **this** text');
+      await editor.mount(tester);
+      await editor.activate(tester, 'Keep this text');
+      await tester.tap(find.byTooltip('Block type'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Table').last);
+      await tester.pumpAndSettle();
+      await _click(tester, 'Table');
+      expect(editor.body.text, startsWith('Keep **this** text\n\n|'));
+
+      await editor.activate(tester, 'Keep this text');
+      await _settle(tester);
+      await tester.tap(find.byTooltip('Block type'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Divider').last);
+      await tester.pumpAndSettle();
+      await _click(tester, 'Divider');
+      expect(editor.body.text, startsWith('Keep **this** text\n\n---\n\n|'));
+    },
+  );
 
   testWidgets('find replaces visible text and preserves covering marks', (
     tester,

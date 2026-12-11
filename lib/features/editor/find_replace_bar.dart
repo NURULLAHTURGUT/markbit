@@ -2,6 +2,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
 import '../../core/l10n/app_strings.dart';
 import '../../core/theme/app_palette.dart';
 import 'find_pattern.dart';
@@ -39,9 +40,11 @@ class FindReplaceBar extends StatefulWidget {
     required this.onChanged,
     required this.onClose,
     this.blocks,
+    this.focusRequest = 0,
   });
   final SyntaxController controller;
   final BlockEditorHandle? blocks;
+  final int focusRequest;
   final bool replace;
   final bool readOnly;
   final ValueChanged<TextRange> onNavigate;
@@ -108,6 +111,13 @@ class _FindReplaceBarState extends State<FindReplaceBar> {
   @override
   void didUpdateWidget(FindReplaceBar oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusRequest != widget.focusRequest) {
+      _focus.requestFocus();
+      _query.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: _query.text.length,
+      );
+    }
     if (oldWidget.blocks != widget.blocks) {
       oldWidget.blocks?.documentChanges.removeListener(_search);
       widget.blocks?.documentChanges.addListener(_search);
@@ -194,8 +204,11 @@ class _FindReplaceBarState extends State<FindReplaceBar> {
       blocks.documentChanges.removeListener(_search);
       WidgetsBinding.instance.addPostFrameCallback((_) => blocks.clearSearch());
     }
-    widget.controller.searchQuery = '';
-    widget.controller.setSearchMode(wholeWord: false, regex: false);
+    final controller = widget.controller;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      controller.searchQuery = '';
+      controller.setSearchMode(wholeWord: false, regex: false);
+    });
     _query.dispose();
     _replacement.dispose();
     _focus.dispose();
@@ -236,36 +249,10 @@ class _FindReplaceBarState extends State<FindReplaceBar> {
       child: Column(
         children: [
           LayoutBuilder(
-            // Whole word and regex join the row when there is room for them.
-            builder: (context, constraints) => Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    autofocus: true,
-                    focusNode: _focus,
-                    controller: _query,
-                    onChanged: (_) {
-                      _index = 0;
-                      _search();
-                      if (_matchCount != 0) _navigate(0);
-                    },
-                    onSubmitted: (_) => _navigate(1),
-                    style: _invalid
-                        ? TextStyle(color: context.palette.danger)
-                        : null,
-                    decoration: InputDecoration(
-                      hintText: context.tr('Find in note'),
-                      isDense: true,
-                    ),
-                  ),
-                ),
-                _toggle(
-                  'Match case',
-                  _case,
-                  const Text('Aa'),
-                  () => _case = !_case,
-                ),
-                if (constraints.maxWidth >= 400) ...[
+            builder: (context, constraints) {
+              final narrow = constraints.maxWidth < 400;
+              final options = [
+                if (!narrow || _word)
                   _toggle(
                     'Whole word',
                     _word,
@@ -273,6 +260,7 @@ class _FindReplaceBarState extends State<FindReplaceBar> {
                     () => _word = !_word,
                     compact: true,
                   ),
+                if (!narrow || _regex)
                   _toggle(
                     'Regular expression',
                     _regex,
@@ -280,35 +268,72 @@ class _FindReplaceBarState extends State<FindReplaceBar> {
                     () => _regex = !_regex,
                     compact: true,
                   ),
-                ],
-                Tooltip(
-                  message: _invalid
-                      ? context.tr('Invalid regular expression')
-                      : '',
-                  child: Text(
-                    '${_matchCount == 0 ? 0 : _index + 1}/$_matchCount',
+              ];
+              return Column(
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          autofocus: true,
+                          focusNode: _focus,
+                          controller: _query,
+                          onChanged: (_) {
+                            _index = 0;
+                            _search();
+                            if (_matchCount != 0) _navigate(0);
+                          },
+                          onSubmitted: (_) => _navigate(1),
+                          style: _invalid
+                              ? TextStyle(color: context.palette.danger)
+                              : null,
+                          decoration: InputDecoration(
+                            hintText: context.tr('Find in note'),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                      _toggle(
+                        'Match case',
+                        _case,
+                        const Text('Aa'),
+                        () => _case = !_case,
+                      ),
+                      if (!narrow) ...options,
+                      Tooltip(
+                        message: _invalid
+                            ? context.tr('Invalid regular expression')
+                            : '',
+                        child: Text(
+                          '${_matchCount == 0 ? 0 : _index + 1}/$_matchCount',
+                        ),
+                      ),
+                      IconButton(
+                        mouseCursor: WidgetStateMouseCursor.clickable,
+                        tooltip: context.tr('Previous match'),
+                        onPressed: _matchCount == 0
+                            ? null
+                            : () => _navigate(-1),
+                        icon: const Icon(LucideIcons.chevronUp),
+                      ),
+                      IconButton(
+                        mouseCursor: WidgetStateMouseCursor.clickable,
+                        tooltip: context.tr('Next match'),
+                        onPressed: _matchCount == 0 ? null : () => _navigate(1),
+                        icon: const Icon(LucideIcons.chevronDown),
+                      ),
+                      IconButton(
+                        mouseCursor: WidgetStateMouseCursor.clickable,
+                        tooltip: context.tr('Close'),
+                        onPressed: widget.onClose,
+                        icon: const Icon(LucideIcons.x),
+                      ),
+                    ],
                   ),
-                ),
-                IconButton(
-                  mouseCursor: WidgetStateMouseCursor.clickable,
-                  tooltip: context.tr('Previous match'),
-                  onPressed: _matchCount == 0 ? null : () => _navigate(-1),
-                  icon: const Icon(LucideIcons.chevronUp),
-                ),
-                IconButton(
-                  mouseCursor: WidgetStateMouseCursor.clickable,
-                  tooltip: context.tr('Next match'),
-                  onPressed: _matchCount == 0 ? null : () => _navigate(1),
-                  icon: const Icon(LucideIcons.chevronDown),
-                ),
-                IconButton(
-                  mouseCursor: WidgetStateMouseCursor.clickable,
-                  tooltip: context.tr('Close'),
-                  onPressed: widget.onClose,
-                  icon: const Icon(LucideIcons.x),
-                ),
-              ],
-            ),
+                  if (narrow && options.isNotEmpty) Row(children: options),
+                ],
+              );
+            },
           ),
           if (widget.replace && !widget.readOnly) ...[
             const SizedBox(height: 6),

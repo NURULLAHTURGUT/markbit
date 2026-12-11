@@ -18,6 +18,20 @@ class _LinkField extends StatefulWidget {
 class _LinkFieldState extends State<_LinkField> {
   Mark? _hovered;
   final _linkAction = GlobalKey();
+  Timer? _hideLink;
+
+  void _scheduleHide() {
+    if (_hovered == null || _hideLink?.isActive == true) return;
+    _hideLink = Timer(const Duration(milliseconds: 500), () {
+      setState(() => _hovered = null);
+    });
+  }
+
+  @override
+  void dispose() {
+    _hideLink?.cancel();
+    super.dispose();
+  }
 
   Mark? _at(Offset point) {
     if (widget.field.controller.marks.every((m) => m.type != MarkType.link)) {
@@ -52,9 +66,7 @@ class _LinkFieldState extends State<_LinkField> {
     cursor: _hovered == null
         ? SystemMouseCursors.text
         : SystemMouseCursors.click,
-    onExit: (_) {
-      if (_hovered != null) setState(() => _hovered = null);
-    },
+    onExit: (_) => _scheduleHide(),
     onHover: (event) {
       final action = _linkAction.currentContext?.findRenderObject();
       if (action is RenderBox &&
@@ -62,9 +74,15 @@ class _LinkFieldState extends State<_LinkField> {
           (Offset.zero & action.size).contains(
             action.globalToLocal(event.position),
           )) {
+        _hideLink?.cancel();
         return;
       }
       final hovered = _at(event.position);
+      if (hovered == null) {
+        _scheduleHide();
+        return;
+      }
+      _hideLink?.cancel();
       if (!identical(hovered, _hovered)) setState(() => _hovered = hovered);
     },
     child: Listener(

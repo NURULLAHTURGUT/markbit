@@ -148,6 +148,30 @@ class MarkdownPreviewState extends State<MarkdownPreview> {
     if (index >= 0) await _jumpToHeading(index);
   }
 
+  /// Scrolls to the preview segment closest to source [line].
+  Future<void> jumpToLine(int line) async {
+    if (!_scroll.hasClients || _scroll.isAutoScrolling) return;
+    final list = segments;
+    if (list.isEmpty) return;
+    var target = 0;
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].startLine <= line) {
+        target = i;
+      } else {
+        break;
+      }
+    }
+    await _scroll.scrollToIndex(
+      target,
+      preferPosition: AutoScrollPosition.middle,
+      duration: const Duration(milliseconds: 1),
+    );
+    if (mounted) {
+      _scheduleActiveHeading();
+      WidgetsBinding.instance.ensureVisualUpdate();
+    }
+  }
+
   Future<void> _jumpToHeading(int index) async {
     if (!_scroll.hasClients || _scroll.isAutoScrolling) return;
     final heading = _headings[index];

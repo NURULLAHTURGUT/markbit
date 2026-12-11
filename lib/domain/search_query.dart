@@ -431,6 +431,30 @@ List<(int, int)> highlightRanges(String text, Iterable<String> words) {
   return merged;
 }
 
+/// Character range `(start, end)` of the first occurrence of one of [words]
+/// in [body], or null when none occurs.
+(int, int)? firstMatchRange(String body, Iterable<String> words) {
+  if (words.isEmpty || body.isEmpty) return null;
+  var lineStart = 0;
+  for (final raw in body.split('\n')) {
+    final folded = foldSearch(raw);
+    if (folded.length == raw.length) {
+      final hit = words
+          .map((w) => (w, folded.indexOf(w)))
+          .where((e) => e.$2 >= 0)
+          .fold<(String, int)?>(
+            null,
+            (best, e) => best == null || e.$2 < best.$2 ? e : best,
+          );
+      if (hit != null) {
+        return (lineStart + hit.$2, lineStart + hit.$2 + hit.$1.length);
+      }
+    }
+    lineStart += raw.length + 1;
+  }
+  return null;
+}
+
 /// A short plain-text excerpt of [body] around the first occurrence of one
 /// of [words], or null when none occurs.
 String? snippetAround(String body, Iterable<String> words, {int max = 150}) {

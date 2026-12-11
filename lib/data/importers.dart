@@ -357,6 +357,18 @@ String enmlToMarkdown(String enml, String Function(String hash) media) {
       .trim();
 }
 
+/// Markdown for an XHTML element tree: headings, lists, quotes, code,
+/// tables, links and emphasis. Used for HTML pasted from other apps.
+String xhtmlToMarkdown(XmlElement root) {
+  final out = StringBuffer();
+  _Enml((_) => '', out).block(root, 0);
+  return out
+      .toString()
+      .replaceAll(RegExp(r'[ \t]+\n'), '\n')
+      .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+      .trim();
+}
+
 class _Enml {
   _Enml(this.media, this.out);
   final String Function(String hash) media;

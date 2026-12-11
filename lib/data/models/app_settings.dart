@@ -43,6 +43,8 @@ class AppSettings {
     this.sortAscending = false,
     this.sidebarWidth = 248,
     this.listWidth = 300,
+    this.sourceSplitRatio = .5,
+    this.noteSplitRatio = .5,
     this.executionMode = ExecutionMode.auto,
     // Empty: code is never sent to a remote service until the user enters
     // their own Piston-compatible server.
@@ -101,6 +103,8 @@ class AppSettings {
   final bool sortAscending;
   final double sidebarWidth;
   final double listWidth;
+  final double sourceSplitRatio;
+  final double noteSplitRatio;
   final ExecutionMode executionMode;
   final String remoteEndpoint;
   final int runTimeoutSeconds;
@@ -130,6 +134,8 @@ class AppSettings {
     bool? sortAscending,
     double? sidebarWidth,
     double? listWidth,
+    double? sourceSplitRatio,
+    double? noteSplitRatio,
     ExecutionMode? executionMode,
     String? remoteEndpoint,
     int? runTimeoutSeconds,
@@ -159,6 +165,8 @@ class AppSettings {
       sortAscending: sortAscending ?? this.sortAscending,
       sidebarWidth: sidebarWidth ?? this.sidebarWidth,
       listWidth: listWidth ?? this.listWidth,
+      sourceSplitRatio: sourceSplitRatio ?? this.sourceSplitRatio,
+      noteSplitRatio: noteSplitRatio ?? this.noteSplitRatio,
       executionMode: executionMode ?? this.executionMode,
       remoteEndpoint: remoteEndpoint ?? this.remoteEndpoint,
       runTimeoutSeconds: runTimeoutSeconds ?? this.runTimeoutSeconds,
@@ -191,6 +199,8 @@ class AppSettings {
     'sortAscending': sortAscending,
     'sidebarWidth': sidebarWidth,
     'listWidth': listWidth,
+    'sourceSplitRatio': sourceSplitRatio,
+    'noteSplitRatio': noteSplitRatio,
     'executionMode': executionMode.name,
     'remoteEndpoint': remoteEndpoint,
     'runTimeoutSeconds': runTimeoutSeconds,
@@ -253,6 +263,10 @@ class AppSettings {
       sortAscending: (j['sortAscending'] as bool?) ?? d.sortAscending,
       sidebarWidth: (j['sidebarWidth'] as num?)?.toDouble() ?? d.sidebarWidth,
       listWidth: (j['listWidth'] as num?)?.toDouble() ?? d.listWidth,
+      sourceSplitRatio:
+          (j['sourceSplitRatio'] as num?)?.toDouble() ?? d.sourceSplitRatio,
+      noteSplitRatio:
+          (j['noteSplitRatio'] as num?)?.toDouble() ?? d.noteSplitRatio,
       executionMode: pick(
         ExecutionMode.values,
         j['executionMode'] as String?,

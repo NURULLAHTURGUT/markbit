@@ -32,9 +32,13 @@ import 'package:markbit/data/repository/chat_store.dart';
 import 'package:markbit/data/backup_service.dart';
 import 'package:markbit/data/models/app_settings.dart';
 import 'package:markbit/data/note_attachment_service.dart';
+import 'package:markbit/data/note_image_service.dart';
 import 'package:markbit/domain/markdown_utils.dart';
 import 'package:markbit/domain/note_tasks.dart';
 import 'package:markbit/features/editor/note_editor.dart';
+import 'package:markbit/features/editor/blocks/block_editor.dart';
+import 'package:markbit/features/editor/find_replace_bar.dart';
+import 'package:markbit/features/editor/note_meta_bar.dart';
 import 'package:markbit/features/settings/settings_dialog.dart';
 import 'package:markbit/features/sidebar/sidebar.dart';
 import 'package:markbit/features/dialogs/task_dashboard.dart';
@@ -73,6 +77,8 @@ void main() {
   late FileLibraryRepository repo;
   late ProviderContainer c;
   late CaptureAi ai;
+  late Completer<NoteImage?> imagePicker;
+  late int imagePickerRequests;
   Future<void> drain(WidgetTester tester) async {
     await tester.pump(const Duration(seconds: 1));
     var complete = false;
@@ -91,12 +97,18 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     FlutterSecureStorage.setMockInitialValues({});
     ai = CaptureAi();
+    imagePicker = Completer<NoteImage?>();
+    imagePickerRequests = 0;
     prefs = await SharedPreferences.getInstance();
     repo = await FileLibraryRepository.open(root: root);
     c = ProviderContainer(
       overrides: [
         aiClientFactoryProvider.overrideWithValue((_, _) => ai),
         aiModelsProvider.overrideWith((ref) async => []),
+        noteImagePickerProvider.overrideWithValue((_) {
+          imagePickerRequests++;
+          return imagePicker.future;
+        }),
         sharedPrefsProvider.overrideWithValue(prefs),
         libraryRepositoryProvider.overrideWithValue(repo),
         initialLibraryProvider.overrideWithValue(
@@ -411,6 +423,181 @@ void main() {
     expect(find.text('New code note (JavaScript)'), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('Ctrl+F keeps Split, searches Live from Preview, and refocuses', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1400, 850));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    c.read(openNoteProvider.notifier).open('one');
+    final ui = c.read(noteUiProvider('one').notifier)..mode(ViewMode.split);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(container: c, child: const MarkbitApp()),
+    );
+    await tester.pumpAndSettle();
+    Future<void> ctrlF() async {
+      final modifier = Platform.isMacOS
+          ? LogicalKeyboardKey.metaLeft
+          : LogicalKeyboardKey.controlLeft;
+      await tester.sendKeyDownEvent(modifier);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.sendKeyUpEvent(modifier);
+      await tester.pumpAndSettle();
+    }
+
+    await ctrlF();
+    expect(c.read(noteUiProvider('one')).mode, ViewMode.split);
+    final bar = find.byType(FindReplaceBar);
+    expect(tester.widget<FindReplaceBar>(bar).blocks, isNull);
+    final query = find.descendant(of: bar, matching: find.byType(TextField));
+    await tester.enterText(query, 'Text');
+    await tester.pumpAndSettle();
+    expect(find.text('1/1'), findsOneWidget);
+
+    final field = tester.widget<TextField>(query);
+    field.focusNode!.unfocus();
+    field.controller!.selection = const TextSelection.collapsed(offset: 1);
+    await tester.pump();
+    await ctrlF();
+    expect(field.focusNode!.hasFocus, isTrue);
+    expect(
+      field.controller!.selection,
+      const TextSelection(baseOffset: 0, extentOffset: 4),
+    );
+
+    ui.search(false);
+    ui.mode(ViewMode.preview);
+    await tester.pumpAndSettle();
+    await ctrlF();
+    expect(c.read(noteUiProvider('one')).mode, ViewMode.live);
+    expect(tester.widget<FindReplaceBar>(bar).blocks, isNotNull);
+    await drain(tester);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'sidebar filters a visible list and metadata opens a hidden list',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1400, 850));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      c.read(libraryProvider.notifier).toggleTag('one', 'tag');
+      c.read(openNoteProvider.notifier).open('one');
+      final list = c.read(noteListVisibleProvider.notifier)..set(true);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(container: c, child: const MarkbitApp()),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(Sidebar),
+          matching: find.text('Starred'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(c.read(navFilterProvider).kind, NavKind.starred);
+      expect(c.read(notesOverviewProvider), isFalse);
+      expect(find.byType(NoteEditor), findsOneWidget);
+
+      final chip = find.descendant(
+        of: find.byType(NoteMetaBar),
+        matching: find.text('Project'),
+      );
+      await tester.tap(chip);
+      await tester.pumpAndSettle();
+      expect(c.read(navFilterProvider).id, 'tag');
+      expect(c.read(notesOverviewProvider), isFalse);
+
+      list.set(false);
+      await tester.pumpAndSettle();
+      await tester.tap(chip);
+      await tester.pumpAndSettle();
+      expect(c.read(notesOverviewProvider), isTrue);
+      expect(find.byType(NoteEditor), findsNothing);
+      await drain(tester);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('tag picker Enter toggles a match and creates only on Create', (
+    tester,
+  ) async {
+    final lib = c.read(libraryProvider.notifier);
+    final work = lib.createTag('work');
+    final workshop = lib.createTag('workshop');
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: c,
+        child: MaterialApp(
+          theme: AppTheme.build(Palettes.dark),
+          home: const Scaffold(
+            body: Center(child: TagPickerDialog(noteId: 'one')),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final field = find.byType(TextField);
+    await tester.enterText(field, 'wo');
+    await tester.pump();
+    Future<void> submit() async {
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+    }
+
+    await submit();
+    expect(c.read(noteProvider('one'))!.tagIds, [work.id]);
+    expect(c.read(libraryProvider).tagByName('wo'), isNull);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    await submit();
+    expect(c.read(noteProvider('one'))!.tagIds, [work.id, workshop.id]);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+    await submit();
+    expect(c.read(noteProvider('one'))!.tagIds, [workshop.id]);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+    await submit();
+    final created = c.read(libraryProvider).tagByName('wo')!;
+    expect(c.read(noteProvider('one'))!.tagIds, contains(created.id));
+    await drain(tester);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('trashed notes disable notebook, status and tag editing', (
+    tester,
+  ) async {
+    c.read(libraryProvider.notifier)
+      ..toggleTag('one', 'tag')
+      ..trash('one');
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: c,
+        child: MaterialApp(
+          theme: AppTheme.build(Palettes.dark),
+          home: const Scaffold(body: NoteMetaBar(noteId: 'one')),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<PopupMenuButton<NoteStatus>>(
+            find.byType(PopupMenuButton<NoteStatus>),
+          )
+          .enabled,
+      isFalse,
+    );
+    for (final label in ['General', 'Tag']) {
+      expect(
+        tester.widget<InkWell>(find.widgetWithText(InkWell, label)).onTap,
+        isNull,
+      );
+    }
+    expect(find.byTooltip('Remove tag'), findsNothing);
+    await drain(tester);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('save failure uses the top notification and retry still saves', (
@@ -825,22 +1012,190 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 1));
   });
-  testWidgets('clipboard image becomes a short portable attachment link', (
+  testWidgets('switching tabs keeps Live undo history and the caret', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    c
+        .read(libraryProvider.notifier)
+        .updateContent('one', body: 'First\n\nSecond');
+    final nav = c.read(openNoteProvider.notifier)..open('one');
+    c.read(viewModeProvider.notifier).set(ViewMode.live);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: c,
+        child: MaterialApp(
+          theme: AppTheme.build(Palettes.dark),
+          home: const Scaffold(body: EditorPane()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(TextField, 'Second'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Second'),
+      'Second edited',
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpAndSettle();
+    expect(
+      c.read(libraryProvider).notes['one']!.body,
+      'First\n\nSecond edited',
+    );
+
+    nav.open('two');
+    await tester.pumpAndSettle();
+    nav.open('one');
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    final focused = tester
+        .widgetList<TextField>(find.byType(TextField))
+        .where((w) => w.focusNode?.hasFocus ?? false);
+    expect(focused.single.controller!.text, 'Second edited');
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpAndSettle();
+    expect(c.read(libraryProvider).notes['one']!.body, 'First\n\nSecond');
+    await drain(tester);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 1));
+  });
+  testWidgets('Live pins the format toolbar once it scrolls away', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    c
+        .read(libraryProvider.notifier)
+        .updateContent(
+          'one',
+          body: List.generate(80, (i) => 'Line $i').join('\n\n'),
+        );
+    c.read(openNoteProvider.notifier).open('one');
+    c.read(viewModeProvider.notifier).set(ViewMode.live);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: c,
+        child: MaterialApp(
+          theme: AppTheme.build(Palettes.dark),
+          home: const Scaffold(body: EditorPane()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    const pinned = ValueKey('pinned-format-toolbar');
+    expect(find.byKey(pinned), findsNothing);
+
+    final list = tester.state<ScrollableState>(
+      find
+          .descendant(
+            of: find.descendant(
+              of: find.byType(BlockEditor),
+              matching: find.byType(ListView),
+            ),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    list.position.jumpTo(1500);
+    await tester.pumpAndSettle();
+    expect(find.byKey(pinned), findsOneWidget);
+
+    list.position.jumpTo(0);
+    await tester.pumpAndSettle();
+    expect(find.byKey(pinned), findsNothing);
+    await drain(tester);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 1));
+  });
+  testWidgets('pasting another note\'s images and files keeps them working', (
+    tester,
+  ) async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('pasteboard'),
+          (call) async => null,
+        );
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(const MethodChannel('pasteboard'), null),
+    );
+    const file = NoteAttachment(name: 'a.txt', data: 'YWJj', size: 3);
+    c
+        .read(libraryProvider.notifier)
+        .updateContent(
+          'two',
+          images: {'pic': 'data:image/png;base64,AAAA'},
+          attachments: {'doc': file},
+        );
+    c.read(openNoteProvider.notifier).open('one');
+    c.read(viewModeProvider.notifier).set(ViewMode.edit);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: c,
+        child: MaterialApp(
+          theme: AppTheme.build(Palettes.dark),
+          home: const Scaffold(body: EditorPane()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final field = find.byWidgetPredicate(
+      (w) => w is TextField && w.maxLines == null,
+    );
+    await tester.tap(field);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          SystemChannels.platform,
+          (call) async => call.method == 'Clipboard.getData'
+              ? {
+                  'text':
+                      '![p](attachment:pic) [a.txt](markbit://attachment/doc)',
+                }
+              : null,
+        );
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    final one = c.read(libraryProvider).notes['one']!;
+    expect(one.images['pic'], 'data:image/png;base64,AAAA');
+    expect(one.attachments['doc']?.name, 'a.txt');
+    await drain(tester);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 1));
+  });
+  testWidgets('clipboard image inserts at the caret after typing during paste', (
     tester,
   ) async {
     const png =
         'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC';
     final image = File('${root.path}/clipboard.png');
     await tester.runAsync(() => image.writeAsBytes(base64Decode(png)));
+    final reading = Completer<Object?>();
+    var requestedImage = false;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
           const MethodChannel('pasteboard'),
           // Like the plugin: a temporary file on Windows, bytes elsewhere.
-          (call) async => call.method != 'image'
-              ? null
-              : Platform.isWindows
-              ? image.path
-              : base64Decode(png),
+          (call) async {
+            if (call.method != 'image') return null;
+            requestedImage = true;
+            return reading.future;
+          },
         );
     addTearDown(
       () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -858,12 +1213,17 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(
-      find.byWidgetPredicate((w) => w is TextField && w.maxLines == null),
+    final field = find.byWidgetPredicate(
+      (w) => w is TextField && w.maxLines == null,
     );
+    await tester.tap(field);
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    expect(requestedImage, isTrue);
+    await tester.enterText(field, 'Text typed during paste');
+    reading.complete(Platform.isWindows ? image.path : base64Decode(png));
     for (
       var i = 0;
       i < 100 && c.read(libraryProvider).notes['one']!.images.isEmpty;
@@ -876,6 +1236,7 @@ void main() {
     }
     final n = c.read(libraryProvider).notes['one']!;
     expect(n.images, hasLength(1));
+    expect(n.body, startsWith('Text typed during paste\n\n!['));
     expect(n.body, contains('attachment:'));
     expect(n.body, isNot(contains('base64')));
     expect(n.body.length, lessThan(120));
@@ -883,7 +1244,9 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 1));
   });
-  testWidgets('dropped PDF is attached with a short link', (tester) async {
+  testWidgets('dropped PDF inserts a short link after edits during the read', (
+    tester,
+  ) async {
     final file = File('${root.path}/manual.pdf');
     await tester.runAsync(() => file.writeAsBytes([1, 2, 3]));
     c.read(openNoteProvider.notifier).open('one');
@@ -898,6 +1261,9 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    final field = tester.widget<TextField>(
+      find.byWidgetPredicate((w) => w is TextField && w.maxLines == null),
+    );
     final target = tester.widget<DropTarget>(find.byType(DropTarget));
     target.onDragDone!(
       DropDoneDetails(
@@ -905,6 +1271,10 @@ void main() {
         localPosition: Offset.zero,
         globalPosition: Offset.zero,
       ),
+    );
+    field.controller!.value = const TextEditingValue(
+      text: 'Edited during the read',
+      selection: TextSelection.collapsed(offset: 22),
     );
     for (
       var i = 0;
@@ -918,12 +1288,98 @@ void main() {
     }
     final n = c.read(libraryProvider).notes['one']!;
     expect(n.attachments.values.single.name, 'manual.pdf');
+    expect(n.body, startsWith('Edited during the read\n\n['));
     expect(n.body, contains('markbit://attachment/'));
     expect(tester.takeException(), isNull);
     await drain(tester);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 1));
   });
+  testWidgets(
+    'Live image picker preserves existing text and cancelled slash commands',
+    (tester) async {
+      const image = NoteImage(
+        'picked.png',
+        'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC',
+      );
+      imagePicker = Completer<NoteImage?>();
+      c.read(openNoteProvider.notifier).open('one');
+      c.read(noteUiProvider('one').notifier).mode(ViewMode.live);
+      await tester.binding.setSurfaceSize(const Size(1400, 850));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        UncontrolledProviderScope(container: c, child: const MarkbitApp()),
+      );
+      await tester.pumpAndSettle();
+      final field = find.descendant(
+        of: find.byType(BlockEditor),
+        matching: find.byWidgetPredicate(
+          (w) => w is TextField && w.controller!.text.startsWith('Text'),
+        ),
+      );
+      await tester.tap(field);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Block type'));
+      await tester.pumpAndSettle();
+      final imageType = find.byWidgetPredicate(
+        (w) => w is PopupMenuItem<BlockType> && w.value == BlockType.image,
+      );
+      await tester.ensureVisible(imageType);
+      await tester.pumpAndSettle();
+      await tester.tap(imageType);
+      await tester.pumpAndSettle();
+      expect(imagePickerRequests, 1);
+      imagePicker.complete(image);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Apply'));
+      await tester.pumpAndSettle();
+      expect(
+        c.read(noteProvider('one'))!.body,
+        startsWith('Text\n\n![picked.png]'),
+      );
+
+      Future<void> openSlashImage([String text = 'Text /img']) async {
+        imagePicker = Completer<NoteImage?>();
+        await tester.enterText(field, text);
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+      }
+
+      await openSlashImage();
+      expect(imagePickerRequests, 2);
+      imagePicker.complete(null);
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+      expect(c.read(noteProvider('one'))!.body, startsWith('Text /img'));
+
+      await tester.enterText(field, 'Text');
+      await openSlashImage();
+      expect(imagePickerRequests, 3);
+      imagePicker.complete(image);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Apply'));
+      await tester.pumpAndSettle();
+      final saved = c.read(noteProvider('one'))!;
+      expect(saved.body, startsWith('Text \n\n![picked.png]'));
+      expect(saved.body, isNot(contains('/img')));
+      expect(saved.images, hasLength(2));
+
+      await openSlashImage('/img');
+      expect(imagePickerRequests, 4);
+      imagePicker.complete(image);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Apply'));
+      await tester.pumpAndSettle();
+      final converted = c.read(noteProvider('one'))!;
+      expect(converted.body.trimLeft(), startsWith('![picked.png]'));
+      expect(converted.body, isNot(contains('&nbsp;')));
+      expect(converted.images, hasLength(3));
+      await drain(tester);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets('short window keeps covered notes from overflowing the split', (
     tester,
   ) async {

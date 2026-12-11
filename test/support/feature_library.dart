@@ -5,14 +5,20 @@ import 'package:markbit/data/models/note.dart';
 import 'package:markbit/data/repository/library_repository.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-Future<ProviderContainer> featureLibrary(List<Note> notes) async {
+Future<ProviderContainer> featureLibrary(
+  List<Note> notes, {
+  List<Notebook> notebooks = const [
+    Notebook(id: 'inbox', name: 'Inbox', isInbox: true),
+  ],
+  List<NoteTemplate> templates = const [],
+}) async {
   SharedPreferences.setMockInitialValues({});
   final prefs = await SharedPreferences.getInstance();
   final snapshot = LibrarySnapshot(
     notes: notes,
-    notebooks: const [Notebook(id: 'inbox', name: 'Inbox', isInbox: true)],
+    notebooks: notebooks,
     tags: const [],
-    templates: const [],
+    templates: templates,
     isFresh: false,
   );
   return ProviderContainer(

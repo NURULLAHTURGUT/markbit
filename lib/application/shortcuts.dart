@@ -207,6 +207,7 @@ enum AppShortcut {
   viewEditor('View: Live'),
   viewSplit('View: Split'),
   viewPreview('View: Preview'),
+  viewSource('View: Source'),
   previousNote('Previous note'),
   nextNote('Next note'),
   nextTab('Next tab'),
@@ -221,7 +222,10 @@ enum AppShortcut {
   insertLink('Insert or edit link'),
   toggleTask('Toggle task'),
   runCode('Run code block'),
-  suggestions('Show Markdown suggestions');
+  suggestions('Show Markdown suggestions'),
+  moveBlockUp('Move block up'),
+  moveBlockDown('Move block down'),
+  duplicateBlock('Duplicate block');
 
   const AppShortcut(this.label);
   final String label;
@@ -242,6 +246,9 @@ enum AppShortcut {
     AppShortcut.toggleTask,
     AppShortcut.runCode,
     AppShortcut.suggestions,
+    AppShortcut.moveBlockUp,
+    AppShortcut.moveBlockDown,
+    AppShortcut.duplicateBlock,
   }.contains(this);
 
   KeyCombo get defaultCombo => switch (this) {
@@ -258,6 +265,7 @@ enum AppShortcut {
     viewEditor => KeyCombo.mod(LogicalKeyboardKey.digit1),
     viewSplit => KeyCombo.mod(LogicalKeyboardKey.digit2),
     viewPreview => KeyCombo.mod(LogicalKeyboardKey.digit3),
+    viewSource => KeyCombo.mod(LogicalKeyboardKey.digit4),
     previousNote => const KeyCombo(LogicalKeyboardKey.arrowLeft, alt: true),
     nextNote => const KeyCombo(LogicalKeyboardKey.arrowRight, alt: true),
     nextTab => const KeyCombo(LogicalKeyboardKey.tab, control: true),
@@ -280,6 +288,9 @@ enum AppShortcut {
     runCode => KeyCombo.mod(LogicalKeyboardKey.enter),
     // Ctrl+Space everywhere: on macOS, Cmd+Space opens Spotlight.
     suggestions => const KeyCombo(LogicalKeyboardKey.space, control: true),
+    moveBlockUp => const KeyCombo(LogicalKeyboardKey.arrowUp, alt: true),
+    moveBlockDown => const KeyCombo(LogicalKeyboardKey.arrowDown, alt: true),
+    duplicateBlock => KeyCombo.mod(LogicalKeyboardKey.keyD),
   };
 }
 

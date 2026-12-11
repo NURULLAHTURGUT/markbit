@@ -1,9 +1,13 @@
 import '../../core/widgets/app_menu_item.dart';
+
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+
 import '../../core/l10n/app_strings.dart';
+
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter/services.dart';
 
 import '../../application/library_notifier.dart';
 import '../../application/providers.dart';
@@ -53,6 +57,16 @@ class NoteMetaBar extends ConsumerWidget {
     final notifier = ref.read(libraryProvider.notifier);
     final notebook = lib.notebook(note.notebookId);
     final status = statusVisual(note.status, p);
+    void browse(NavFilter filter) {
+      ref.read(navFilterProvider.notifier).select(filter);
+      final compact = MediaQuery.sizeOf(context).width < Breakpoints.compact;
+      if (compact ||
+          !ref.read(noteListVisibleProvider) ||
+          ref.read(focusModeProvider)) {
+        ref.read(notesOverviewProvider.notifier).set(true);
+      }
+      if (compact) Navigator.maybePop(context);
+    }
 
     // Parent notebooks, outermost first, for the breadcrumb.
     final chain = <Notebook>[];
@@ -81,7 +95,11 @@ class NoteMetaBar extends ConsumerWidget {
           icon: LucideIcons.plus,
         ),
       );
-      if (id == null || !context.mounted) return;
+      if (id == null ||
+          !context.mounted ||
+          ref.read(noteProvider(noteId))?.trashed != false) {
+        return;
+      }
       if (id == '__new__') {
         final name = await promptText(
           context,
@@ -89,7 +107,9 @@ class NoteMetaBar extends ConsumerWidget {
           hint: context.tr('Notebook name'),
           confirmLabel: context.tr('Create'),
         );
-        if (name != null) {
+        if (name != null &&
+            context.mounted &&
+            ref.read(noteProvider(noteId))?.trashed == false) {
           final nb = notifier.createNotebook(name);
           notifier.setNotebook(noteId, nb.id);
         }
@@ -107,9 +127,7 @@ class NoteMetaBar extends ConsumerWidget {
           _MetaButton(
             icon: LucideIcons.folder,
             label: nb.name,
-            onTap: () => ref
-                .read(navFilterProvider.notifier)
-                .select(NavFilter.notebook(nb.id)),
+            onTap: () => browse(NavFilter.notebook(nb.id)),
           ),
         _MetaButton(
           label: notebook == null
@@ -120,12 +138,17 @@ class NoteMetaBar extends ConsumerWidget {
           icon: notebook?.isInbox == true
               ? LucideIcons.inbox
               : LucideIcons.folder,
-          onTap: pickNotebook,
+          onTap: note.trashed ? null : pickNotebook,
         ),
         PopupMenuButton<NoteStatus>(
+          enabled: !note.trashed,
           borderRadius: BorderRadius.circular(Rad.md),
           tooltip: context.tr('Status'),
-          onSelected: (s) => notifier.setStatus(noteId, s),
+          onSelected: (s) {
+            if (ref.read(noteProvider(noteId))?.trashed == false) {
+              notifier.setStatus(noteId, s);
+            }
+          },
           itemBuilder: (_) => [
             for (final s in NoteStatus.values)
               AppMenuItem<NoteStatus>(
@@ -192,20 +215,22 @@ class NoteMetaBar extends ConsumerWidget {
               icon: tag.icon,
               property: true,
               // Like the notebook path: shows the notes with this tag.
-              onTap: () => ref
-                  .read(navFilterProvider.notifier)
-                  .select(NavFilter.tag(id)),
-              onRemove: () => notifier.toggleTag(noteId, id),
+              onTap: () => browse(NavFilter.tag(id)),
+              onRemove: note.trashed
+                  ? null
+                  : () => notifier.toggleTag(noteId, id),
             ),
         _MetaButton(
           icon: LucideIcons.plus,
           label: note.tagIds.isEmpty
               ? context.tr('Add Tags')
               : context.tr('Tag'),
-          onTap: () => showAppDialog<void>(
-            context: context,
-            builder: (_) => TagPickerDialog(noteId: noteId),
-          ),
+          onTap: note.trashed
+              ? null
+              : () => showAppDialog<void>(
+                  context: context,
+                  builder: (_) => TagPickerDialog(noteId: noteId),
+                ),
         ),
       ],
     );
@@ -266,18 +291,22 @@ class TagPickerDialog extends ConsumerStatefulWidget {
 
 class _TagPickerDialogState extends ConsumerState<TagPickerDialog> {
   final _controller = TextEditingController();
+  final _scroll = ScrollController();
+  final _highlightedRow = GlobalKey();
   String _query = '';
+  int _highlight = 0;
 
   @override
   void dispose() {
     _controller.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
-  void _submit() {
+  void _create() {
     final name = _query.trim();
-    if (name.isEmpty) {
-      Navigator.pop(context);
+    if (name.isEmpty ||
+        ref.read(noteProvider(widget.noteId))?.trashed != false) {
       return;
     }
     final notifier = ref.read(libraryProvider.notifier);
@@ -288,7 +317,20 @@ class _TagPickerDialogState extends ConsumerState<TagPickerDialog> {
       notifier.toggleTag(widget.noteId, tag.id);
     }
     _controller.clear();
-    setState(() => _query = '');
+    _setQuery('');
+  }
+
+  void _setQuery(String value) {
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+    setState(() {
+      _query = value;
+      _highlight = 0;
+    });
+  }
+
+  void _toggleTag(String id) {
+    if (ref.read(noteProvider(widget.noteId))?.trashed != false) return;
+    ref.read(libraryProvider.notifier).toggleTag(widget.noteId, id);
   }
 
   @override
@@ -298,10 +340,38 @@ class _TagPickerDialogState extends ConsumerState<TagPickerDialog> {
     final lib = ref.read(libraryProvider);
     final note = ref.watch(noteProvider(widget.noteId));
     final q = _query.trim().toLowerCase();
-    final matches = lib.tags
-        .where((t) => q.isEmpty || t.name.toLowerCase().contains(q))
-        .toList();
-    final exact = lib.tagByName(_query.trim()) != null;
+    final exact = lib.tagByName(_query.trim());
+    final matches = [
+      ?exact,
+      for (final tag in lib.tags)
+        if (tag.id != exact?.id && tag.name.toLowerCase().contains(q)) tag,
+    ];
+    final canCreate = q.isNotEmpty && exact == null;
+    final canEdit = note?.trashed == false;
+    final count = matches.length + (canCreate ? 1 : 0);
+    final highlight = count == 0 ? 0 : _highlight.clamp(0, count - 1);
+    void move(int delta) {
+      if (count == 0) return;
+      final next = (highlight + delta) % count;
+      setState(() => _highlight = next);
+      if (_scroll.hasClients) {
+        if (next == 0) {
+          _scroll.jumpTo(0);
+        } else if (next == count - 1) {
+          _scroll.jumpTo(_scroll.position.maxScrollExtent);
+        }
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_highlightedRow.currentContext case final row?) {
+          Scrollable.ensureVisible(
+            row,
+            alignmentPolicy: delta < 0
+                ? ScrollPositionAlignmentPolicy.keepVisibleAtStart
+                : ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+          );
+        }
+      });
+    }
 
     return AppDialog(
       icon: LucideIcons.tag,
@@ -313,33 +383,42 @@ class _TagPickerDialogState extends ConsumerState<TagPickerDialog> {
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          TextField(
-            controller: _controller,
-            autofocus: true,
-            decoration: InputDecoration(
-              hintText: context.tr('Search or create a tag'),
-              prefixIcon: Icon(
-                LucideIcons.search,
-                size: 18,
-                color: p.textMuted,
+          CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.arrowUp): () => move(-1),
+              const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
+                  move(1),
+            },
+            child: TextField(
+              controller: _controller,
+              autofocus: true,
+              enabled: canEdit,
+              decoration: InputDecoration(
+                hintText: context.tr('Search or create a tag'),
+                prefixIcon: Icon(
+                  LucideIcons.search,
+                  size: 18,
+                  color: p.textMuted,
+                ),
               ),
+              onChanged: _setQuery,
+              onEditingComplete: _controller.clearComposing,
+              onSubmitted: (_) {
+                if (highlight < matches.length) {
+                  _toggleTag(matches[highlight].id);
+                } else if (canCreate) {
+                  _create();
+                } else {
+                  Navigator.pop(context);
+                }
+              },
             ),
-            onChanged: (v) => setState(() => _query = v),
-            onSubmitted: (_) => _submit(),
           ),
           const SizedBox(height: Sp.sm),
           Expanded(
             child: ListView(
+              controller: _scroll,
               children: [
-                if (_query.trim().isNotEmpty && !exact)
-                  DialogListItem(
-                    leading: Icon(LucideIcons.circlePlus, color: p.accent),
-                    title: Text(
-                      context.tr('Create "{name}"', {'name': _query.trim()}),
-                    ),
-                    titleStyle: TextStyle(color: p.accent),
-                    onTap: _submit,
-                  ),
                 if (matches.isEmpty && _query.trim().isEmpty)
                   SizedBox(
                     height: 200,
@@ -348,12 +427,13 @@ class _TagPickerDialogState extends ConsumerState<TagPickerDialog> {
                       message: context.tr('Search or create a tag'),
                     ),
                   ),
-                for (final t in matches)
+                for (final (index, t) in matches.indexed)
                   Builder(
                     builder: (context) {
                       final on = note?.tagIds.contains(t.id) ?? false;
                       return DialogListItem(
-                        selected: on,
+                        key: index == highlight ? _highlightedRow : null,
+                        selected: canEdit && index == highlight,
                         leading: TagGlyph(
                           spec: t.icon,
                           color: Color(t.colorValue),
@@ -365,16 +445,24 @@ class _TagPickerDialogState extends ConsumerState<TagPickerDialog> {
                           height: 20,
                           child: AppCheckbox(
                             value: on,
-                            onChanged: (_) => ref
-                                .read(libraryProvider.notifier)
-                                .toggleTag(widget.noteId, t.id),
+                            onChanged: canEdit ? (_) => _toggleTag(t.id) : null,
                           ),
                         ),
-                        onTap: () => ref
-                            .read(libraryProvider.notifier)
-                            .toggleTag(widget.noteId, t.id),
+                        onTap: canEdit ? () => _toggleTag(t.id) : null,
                       );
                     },
+                  ),
+                if (canCreate)
+                  DialogListItem(
+                    key: highlight == matches.length ? _highlightedRow : null,
+                    selected: canEdit && highlight == matches.length,
+                    leading: Icon(LucideIcons.circlePlus, color: p.accent),
+                    title: Text(
+                      context.tr('Create "{name}"', {'name': _query.trim()}),
+                    ),
+                    titleStyle: TextStyle(color: p.accent),
+                    trailing: const SizedBox.shrink(),
+                    onTap: canEdit ? _create : null,
                   ),
               ],
             ),

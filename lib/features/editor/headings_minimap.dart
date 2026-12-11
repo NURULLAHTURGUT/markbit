@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/l10n/app_strings.dart';
 import '../../core/theme/app_palette.dart';
@@ -19,6 +20,8 @@ class HeadingsMinimap extends StatefulWidget {
     required this.scrollChanges,
     required this.activeHeading,
     required this.pinned,
+    this.onDismiss,
+    this.tapRegionGroupId,
     required this.onJump,
     required this.child,
   });
@@ -28,6 +31,8 @@ class HeadingsMinimap extends StatefulWidget {
   final Listenable scrollChanges;
   final int? Function(List<Heading>) activeHeading;
   final bool pinned;
+  final VoidCallback? onDismiss;
+  final Object? tapRegionGroupId;
   final ValueChanged<int> onJump;
   final Widget child;
 
@@ -42,15 +47,23 @@ class _HeadingsMinimapState extends State<HeadingsMinimap> {
   static const _cardGap = Sp.xs;
   static const _maximumDashes = 40;
 
+  /// Below this pane width, the 280px pinned card overlaps the centered text
+  /// column, so Esc or clicking outside dismisses it.
+  static const _noOverlapMinWidth = 1360.0;
+
   final _rows = ScrollController();
   final _active = ValueNotifier<int?>(null);
+  final _defaultTapGroup = Object();
   List<Heading> _headings = const [];
   String? _parsed;
   bool _scheduled = false;
   bool _retainCard = false;
+  bool _overlaps = false;
   int? _openingLine;
   Timer? _timer;
   double? _pointerY;
+
+  Object get _tapGroup => widget.tapRegionGroupId ?? _defaultTapGroup;
 
   /// Pointer position over the rail, for the dock-style magnification.
   final _hoverY = ValueNotifier<double?>(null);
@@ -59,6 +72,7 @@ class _HeadingsMinimapState extends State<HeadingsMinimap> {
   void initState() {
     super.initState();
     widget.scrollChanges.addListener(_scheduleActive);
+    HardwareKeyboard.instance.addHandler(_handleKey);
     _retainCard = widget.pinned;
   }
 
@@ -82,12 +96,27 @@ class _HeadingsMinimapState extends State<HeadingsMinimap> {
 
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_handleKey);
     widget.scrollChanges.removeListener(_scheduleActive);
     _timer?.cancel();
     _active.dispose();
     _hoverY.dispose();
     _rows.dispose();
     super.dispose();
+  }
+
+  bool _handleKey(KeyEvent event) {
+    if (event is KeyDownEvent &&
+        event.logicalKey == LogicalKeyboardKey.escape &&
+        widget.pinned &&
+        _overlaps &&
+        widget.onDismiss != null &&
+        mounted &&
+        (ModalRoute.of(context)?.isCurrent ?? true)) {
+      widget.onDismiss!();
+      return true;
+    }
+    return false;
   }
 
   void _scheduleActive() {
@@ -166,6 +195,8 @@ class _HeadingsMinimapState extends State<HeadingsMinimap> {
     }
 
     final open = widget.pinned;
+    _overlaps = size.width < _noOverlapMinWidth;
+    final dismissible = open && _overlaps && widget.onDismiss != null;
     final cardHeight = (size.height * .6).clamp(
       0.0,
       _headings.length * Density.row + 2 * Rad.sm,
@@ -212,24 +243,30 @@ class _HeadingsMinimapState extends State<HeadingsMinimap> {
                       }
                     },
                     child: _retainCard
-                        ? EditorPopoverSurface(
-                            key: const ValueKey('headings-minimap-card'),
-                            radius: Rad.lg,
-                            child: ScrollConfiguration(
-                              behavior: ScrollConfiguration.of(
-                                context,
-                              ).copyWith(scrollbars: false),
-                              child: Scrollbar(
-                                controller: _rows,
-                                thickness: 3,
-                                child: ListView.builder(
+                        ? TapRegion(
+                            groupId: _tapGroup,
+                            onTapOutside: dismissible
+                                ? (_) => widget.onDismiss!()
+                                : null,
+                            child: EditorPopoverSurface(
+                              key: const ValueKey('headings-minimap-card'),
+                              radius: Rad.lg,
+                              child: ScrollConfiguration(
+                                behavior: ScrollConfiguration.of(
+                                  context,
+                                ).copyWith(scrollbars: false),
+                                child: Scrollbar(
                                   controller: _rows,
-                                  primary: false,
-                                  padding: EdgeInsets.zero,
-                                  itemExtent: Density.row,
-                                  itemCount: _headings.length,
-                                  itemBuilder: (context, index) =>
-                                      _row(context, _headings[index], active),
+                                  thickness: 3,
+                                  child: ListView.builder(
+                                    controller: _rows,
+                                    primary: false,
+                                    padding: EdgeInsets.zero,
+                                    itemExtent: Density.row,
+                                    itemCount: _headings.length,
+                                    itemBuilder: (context, index) =>
+                                        _row(context, _headings[index], active),
+                                  ),
                                 ),
                               ),
                             ),
@@ -246,30 +283,33 @@ class _HeadingsMinimapState extends State<HeadingsMinimap> {
           top: railTop,
           width: _railWidth,
           height: railHeight,
-          child: MouseRegion(
-            onEnter: (event) {
-              if (!open) _pointerY = event.localPosition.dy;
-              _hoverY.value = event.localPosition.dy;
-            },
-            onHover: (event) {
-              if (!open) _pointerY = event.localPosition.dy;
-              _hoverY.value = event.localPosition.dy;
-            },
-            onExit: (_) {
-              _hoverY.value = null;
-            },
-            child: ValueListenableBuilder<double?>(
-              valueListenable: _hoverY,
-              builder: (context, hoverY, _) => ListView(
-                padding: EdgeInsets.zero,
-                primary: false,
-                physics: railHeight < dashCount * _dashHeight
-                    ? const ClampingScrollPhysics()
-                    : const NeverScrollableScrollPhysics(),
-                children: [
-                  for (var i = 0; i < sample.length; i++)
-                    _dash(context, sample[i], i, hoverY, active),
-                ],
+          child: TapRegion(
+            groupId: _tapGroup,
+            child: MouseRegion(
+              onEnter: (event) {
+                if (!open) _pointerY = event.localPosition.dy;
+                _hoverY.value = event.localPosition.dy;
+              },
+              onHover: (event) {
+                if (!open) _pointerY = event.localPosition.dy;
+                _hoverY.value = event.localPosition.dy;
+              },
+              onExit: (_) {
+                _hoverY.value = null;
+              },
+              child: ValueListenableBuilder<double?>(
+                valueListenable: _hoverY,
+                builder: (context, hoverY, _) => ListView(
+                  padding: EdgeInsets.zero,
+                  primary: false,
+                  physics: railHeight < dashCount * _dashHeight
+                      ? const ClampingScrollPhysics()
+                      : const NeverScrollableScrollPhysics(),
+                  children: [
+                    for (var i = 0; i < sample.length; i++)
+                      _dash(context, sample[i], i, hoverY, active),
+                  ],
+                ),
               ),
             ),
           ),

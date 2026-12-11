@@ -104,15 +104,29 @@ class _BlockContextMenuState extends State<_BlockContextMenu> {
   static const _gap = 9.0;
   static const _pad = Sp.xs;
 
-  int? _open;
+  static const _maxDepth = 4;
+
+  /// Index of the open submenu row at each level, outermost first.
+  List<int> _path = const [];
   Timer? _hover;
-  final _mainScroll = ScrollController();
+  final _scrolls = List.generate(_maxDepth, (_) => ScrollController());
 
   @override
   void dispose() {
     _hover?.cancel();
-    _mainScroll.dispose();
+    for (final scroll in _scrolls) {
+      scroll.dispose();
+    }
     super.dispose();
+  }
+
+  /// Keeps the submenus open up to [level] and opens [index] below it.
+  void _openAt(int level, int? index) {
+    final next = [
+      ..._path.take(level),
+      if (index != null && level + 1 < _maxDepth) index,
+    ];
+    if (next.join('/') != _path.join('/')) setState(() => _path = next);
   }
 
   void _run(VoidCallback action) {
@@ -134,6 +148,11 @@ class _BlockContextMenuState extends State<_BlockContextMenu> {
         identical(editor.target?.controller, controller);
     String shortcut(AppShortcut action) =>
         (config.shortcuts[action] ?? action.defaultCombo).label;
+    _MenuEntry turnInto(BlockType type) => _MenuEntry(
+      context.tr(type.label),
+      icon: _blockTypeIcon(type),
+      onTap: inTable ? null : () => editor.convert(type),
+    );
     return [
       _MenuEntry(
         context.tr('Undo'),
@@ -151,7 +170,7 @@ class _BlockContextMenuState extends State<_BlockContextMenu> {
       _MenuEntry(
         context.tr('Add link'),
         icon: LucideIcons.link,
-        shortcut: '$mod+K',
+        shortcut: shortcut(AppShortcut.insertLink),
         onTap: editor.link,
       ),
       const _MenuEntry.divider(),
@@ -222,17 +241,55 @@ class _BlockContextMenuState extends State<_BlockContextMenu> {
         context.tr('Paragraph'),
         icon: LucideIcons.pilcrow,
         children: [
+          turnInto(BlockType.paragraph),
           _MenuEntry(
-            context.tr('Toggle task'),
-            icon: LucideIcons.squareCheck,
-            shortcut: shortcut(AppShortcut.toggleTask),
-            onTap: editor.toggleTask,
+            context.tr('Heading'),
+            icon: LucideIcons.heading,
+            children: [
+              for (final type in [
+                BlockType.heading1,
+                BlockType.heading2,
+                BlockType.heading3,
+                BlockType.heading4,
+                BlockType.heading5,
+                BlockType.heading6,
+              ])
+                turnInto(type),
+              const _MenuEntry.divider(),
+              _MenuEntry(
+                context.tr('Heading (cycle H1–H3)'),
+                icon: LucideIcons.repeat,
+                onTap: editor.cycleHeading,
+              ),
+            ],
           ),
           _MenuEntry(
-            context.tr('Heading (cycle H1–H3)'),
-            icon: LucideIcons.hash,
-            onTap: editor.cycleHeading,
+            context.tr('List'),
+            icon: LucideIcons.list,
+            children: [
+              turnInto(BlockType.bulleted),
+              turnInto(BlockType.numbered),
+              turnInto(BlockType.todo),
+              const _MenuEntry.divider(),
+              _MenuEntry(
+                context.tr('Toggle task'),
+                icon: LucideIcons.squareCheck,
+                shortcut: shortcut(AppShortcut.toggleTask),
+                onTap: editor.toggleTask,
+              ),
+            ],
           ),
+          turnInto(BlockType.quote),
+          _MenuEntry(
+            context.tr('Code'),
+            icon: LucideIcons.codeXml,
+            children: [
+              turnInto(BlockType.code),
+              turnInto(BlockType.html),
+              turnInto(BlockType.raw),
+            ],
+          ),
+          const _MenuEntry.divider(),
           _MenuEntry(
             context.tr('Indent'),
             icon: LucideIcons.indentIncrease,
@@ -245,16 +302,6 @@ class _BlockContextMenuState extends State<_BlockContextMenu> {
                 ? () => editor.indentList(outdent: true)
                 : null,
           ),
-          for (final type in BlockType.values)
-            if (type != BlockType.image || config.onInsertImage != null) ...[
-              if (type == BlockType.paragraph || type == BlockType.bulleted)
-                const _MenuEntry.divider(),
-              _MenuEntry(
-                context.tr(type.label),
-                icon: _blockTypeIcon(type),
-                onTap: inTable ? null : () => editor.convert(type),
-              ),
-            ],
         ],
       ),
       _MenuEntry(
@@ -285,18 +332,6 @@ class _BlockContextMenuState extends State<_BlockContextMenu> {
               icon: LucideIcons.paperclip,
               onTap: run,
             ),
-          if (actions?.onInsertVisual case final run?) ...[
-            _MenuEntry(
-              context.tr('Chart'),
-              icon: LucideIcons.chartColumn,
-              onTap: () => run(VisualKind.chart),
-            ),
-            _MenuEntry(
-              context.tr('Mind map'),
-              icon: LucideIcons.listTree,
-              onTap: () => run(VisualKind.mindmap),
-            ),
-          ],
           _MenuEntry(
             context.tr('Divider'),
             icon: LucideIcons.minus,
@@ -309,14 +344,45 @@ class _BlockContextMenuState extends State<_BlockContextMenu> {
             onTap: () => editor.insertBlock('```\n\n```'),
           ),
           _MenuEntry(
-            context.tr('Inline math'),
+            context.tr('Math'),
             icon: LucideIcons.sigma,
-            onTap: editor.inlineMath,
+            children: [
+              _MenuEntry(
+                context.tr('Inline math'),
+                icon: LucideIcons.sigma,
+                onTap: editor.inlineMath,
+              ),
+              _MenuEntry(
+                context.tr('Math block'),
+                icon: LucideIcons.squareFunction,
+                onTap: editor.mathBlock,
+              ),
+            ],
           ),
           _MenuEntry(
-            context.tr('Math block'),
-            icon: LucideIcons.squareFunction,
-            onTap: editor.mathBlock,
+            context.tr('Diagram'),
+            icon: LucideIcons.workflow,
+            children: [
+              if (actions?.onInsertVisual case final run?) ...[
+                _MenuEntry(
+                  context.tr('Chart'),
+                  icon: LucideIcons.chartColumn,
+                  onTap: () => run(VisualKind.chart),
+                ),
+                _MenuEntry(
+                  context.tr('Mind map'),
+                  icon: LucideIcons.listTree,
+                  onTap: () => run(VisualKind.mindmap),
+                ),
+                const _MenuEntry.divider(),
+              ],
+              for (final template in MermaidTemplate.values)
+                _MenuEntry(
+                  context.tr(template.label),
+                  icon: LucideIcons.workflow,
+                  onTap: () => editor.insertBlock(template.markdown),
+                ),
+            ],
           ),
           _MenuEntry(
             context.tr('Callout'),
@@ -345,27 +411,16 @@ class _BlockContextMenuState extends State<_BlockContextMenu> {
               calloutText,
             ),
           ),
+          const _MenuEntry.divider(),
           _MenuEntry(
-            context.tr('Mermaid diagram'),
-            icon: LucideIcons.workflow,
-            children: [
-              for (final template in MermaidTemplate.values)
-                _MenuEntry(
-                  context.tr(template.label),
-                  icon: LucideIcons.workflow,
-                  onTap: () => editor.insertBlock(template.markdown),
-                ),
-            ],
+            context.tr('Link to note'),
+            icon: LucideIcons.fileSymlink,
+            onTap: actions?.onLinkNote ?? () => editor.noteLinks(const []),
           ),
           _MenuEntry(
             context.tr('Footnote'),
             icon: LucideIcons.superscript,
             onTap: editor.footnote,
-          ),
-          _MenuEntry(
-            context.tr('Link to note'),
-            icon: LucideIcons.fileSymlink,
-            onTap: actions?.onLinkNote ?? () => editor.noteLinks(const []),
           ),
           _MenuEntry(
             context.tr('Insert date'),
@@ -384,7 +439,7 @@ class _BlockContextMenuState extends State<_BlockContextMenu> {
               _MenuEntry(
                 context.tr(label),
                 icon: icon,
-                onTap: () => editor.tableAction(op),
+                onTap: editor.tableActionCallback(op),
               ),
             ],
           ],
@@ -474,8 +529,13 @@ class _BlockContextMenuState extends State<_BlockContextMenu> {
 
   @override
   Widget build(BuildContext context) {
-    final entries = _entries(context);
-    final sub = _open == null ? null : entries[_open!].children;
+    final levels = [_entries(context)];
+    for (final index in _path) {
+      final parent = levels.last;
+      final children = index < parent.length ? parent[index].children : null;
+      if (children == null) break;
+      levels.add(children);
+    }
     return LayoutBuilder(
       builder: (context, constraints) {
         const margin = 8.0;
@@ -486,65 +546,76 @@ class _BlockContextMenuState extends State<_BlockContextMenu> {
           return const SizedBox.shrink();
         }
         final width = _width.clamp(0.0, availableWidth);
-        final height = _height(entries).clamp(0.0, availableHeight);
         final maxLeft = constraints.maxWidth - margin - width;
-        final left = widget.anchor.dx.clamp(margin, maxLeft);
-        final top = widget.anchor.dy.clamp(
-          margin,
-          constraints.maxHeight - margin - height,
-        );
-        final right = left + width - overlap;
-        final subLeft = (right <= maxLeft ? right : left - width + overlap)
-            .clamp(margin, maxLeft);
+        final maxBottom = constraints.maxHeight - margin;
         return TapRegion(
           onTapOutside: (_) => widget.close(),
-          child: Stack(
-            children: [
-              Positioned(
-                left: left,
-                top: top,
-                width: width,
-                height: height,
-                child: _panel(context, entries, submenu: false),
-              ),
-              if (sub != null)
-                ListenableBuilder(
-                  listenable: _mainScroll,
-                  builder: (context, _) {
-                    final subHeight = _height(sub).clamp(0.0, availableHeight);
-                    final scroll = _mainScroll.hasClients
-                        ? _mainScroll.offset
-                        : 0.0;
-                    final subTop =
-                        (top + _offsetOf(entries, _open!) - _pad - scroll)
-                            .clamp(
-                              margin,
-                              constraints.maxHeight - margin - subHeight,
-                            );
-                    return Positioned(
-                      left: subLeft,
-                      top: subTop,
-                      width: width,
-                      height: subHeight,
-                      child: _panel(context, sub, submenu: true),
-                    );
-                  },
-                ),
-            ],
+          child: ListenableBuilder(
+            listenable: Listenable.merge(_scrolls),
+            builder: (context, _) {
+              final rects = <Rect>[];
+              var toRight = true;
+              for (var level = 0; level < levels.length; level++) {
+                final height = _height(
+                  levels[level],
+                ).clamp(0.0, availableHeight);
+                if (level == 0) {
+                  rects.add(
+                    Rect.fromLTWH(
+                      widget.anchor.dx.clamp(margin, maxLeft),
+                      widget.anchor.dy.clamp(margin, maxBottom - height),
+                      width,
+                      height,
+                    ),
+                  );
+                  continue;
+                }
+                // Each submenu opens beside its parent row, keeping the
+                // direction of the previous level until the window edge.
+                final parent = rects[level - 1];
+                final right = parent.left + width - overlap;
+                final left = parent.left - width + overlap;
+                if (toRight && right > maxLeft) {
+                  toRight = false;
+                } else if (!toRight && left < margin) {
+                  toRight = true;
+                }
+                final scroll = _scrolls[level - 1];
+                final top =
+                    parent.top +
+                    _offsetOf(levels[level - 1], _path[level - 1]) -
+                    _pad -
+                    (scroll.hasClients ? scroll.offset : 0.0);
+                rects.add(
+                  Rect.fromLTWH(
+                    (toRight ? right : left).clamp(margin, maxLeft),
+                    top.clamp(margin, maxBottom - height),
+                    width,
+                    height,
+                  ),
+                );
+              }
+              return Stack(
+                children: [
+                  for (var level = 0; level < levels.length; level++)
+                    Positioned.fromRect(
+                      key: ValueKey('block-context-level-$level'),
+                      rect: rects[level],
+                      child: _panel(context, levels[level], level),
+                    ),
+                ],
+              );
+            },
           ),
         );
       },
     );
   }
 
-  Widget _panel(
-    BuildContext context,
-    List<_MenuEntry> entries, {
-    required bool submenu,
-  }) {
+  Widget _panel(BuildContext context, List<_MenuEntry> entries, int level) {
     final p = context.palette;
     return TweenAnimationBuilder<double>(
-      key: ValueKey(submenu ? 'sub-$_open' : 'main'),
+      key: ValueKey('panel-${_path.take(level).join('-')}'),
       tween: Tween(begin: 0, end: 1),
       duration: const Duration(milliseconds: 120),
       curve: Motion.out,
@@ -558,9 +629,11 @@ class _BlockContextMenuState extends State<_BlockContextMenu> {
       child: Material(
         type: MaterialType.transparency,
         child: Container(
-          key: ValueKey(
-            submenu ? 'block-context-submenu' : 'block-context-menu',
-          ),
+          key: ValueKey(switch (level) {
+            0 => 'block-context-menu',
+            1 => 'block-context-submenu',
+            _ => 'block-context-submenu-$level',
+          }),
           padding: const EdgeInsets.all(_pad),
           decoration: BoxDecoration(
             color: p.isDark
@@ -574,7 +647,7 @@ class _BlockContextMenuState extends State<_BlockContextMenu> {
             boxShadow: p.shadowDropdown,
           ),
           child: SingleChildScrollView(
-            controller: submenu ? null : _mainScroll,
+            controller: _scrolls[level],
             primary: false,
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -589,7 +662,7 @@ class _BlockContextMenuState extends State<_BlockContextMenu> {
                           ),
                           child: Container(height: 1, color: p.separator),
                         )
-                      : _row(context, entries[i], i, submenu: submenu),
+                      : _row(context, entries[i], i, level),
               ],
             ),
           ),
@@ -598,58 +671,16 @@ class _BlockContextMenuState extends State<_BlockContextMenu> {
     );
   }
 
-  Future<void> _openChoices(List<_MenuEntry> entries) async {
-    final editor = widget.editor;
-    final context = editor.context;
-    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
-    final anchor = overlay.globalToLocal(widget.anchor);
-    widget.close();
-    final action = await showMenu<VoidCallback>(
-      context: context,
-      position: RelativeRect.fromRect(
-        anchor & const Size(1, 1),
-        Offset.zero & overlay.size,
-      ),
-      items: [
-        for (final entry in entries)
-          AppMenuItem(
-            value: entry.onTap,
-            height: 36,
-            child: Row(
-              children: [
-                Icon(
-                  entry.icon,
-                  size: Density.icon,
-                  color: context.palette.iconSecondary,
-                ),
-                const SizedBox(width: Sp.sm),
-                Text(entry.label),
-              ],
-            ),
-          ),
-      ],
-    );
-    if (editor.mounted) action?.call();
-  }
-
-  Widget _row(
-    BuildContext context,
-    _MenuEntry entry,
-    int index, {
-    required bool submenu,
-  }) {
+  Widget _row(BuildContext context, _MenuEntry entry, int index, int level) {
     final p = context.palette;
     final opens = entry.children != null;
-    final open = !submenu && _open == index;
+    final open = opens && level < _path.length && _path[level] == index;
     final enabled = opens || entry.onTap != null;
     return MouseRegion(
       onEnter: (_) {
         _hover?.cancel();
-        if (submenu) return;
         _hover = Timer(const Duration(milliseconds: 90), () {
-          if (mounted && _open != (opens ? index : null)) {
-            setState(() => _open = opens ? index : null);
-          }
+          if (mounted) _openAt(level, opens ? index : null);
         });
       },
       child: AppPressable(
@@ -657,11 +688,7 @@ class _BlockContextMenuState extends State<_BlockContextMenu> {
         onTap: opens
             ? () {
                 _hover?.cancel();
-                if (submenu) {
-                  unawaited(_openChoices(entry.children!));
-                } else {
-                  setState(() => _open = index);
-                }
+                _openAt(level, index);
               }
             : entry.onTap == null
             ? null

@@ -13,15 +13,42 @@ Future<List<String>?> pickNotes(
   BuildContext context, {
   List<String> selected = const [],
   String? exclude,
+  String? title,
+  String? subtitle,
+  bool showSubtitle = true,
+  String? confirmLabel,
+  IconData icon = LucideIcons.libraryBig,
 }) => showDialog<List<String>>(
   context: context,
-  builder: (_) => NotePicker(selected: selected, exclude: exclude),
+  builder: (_) => NotePicker(
+    selected: selected,
+    exclude: exclude,
+    title: title,
+    subtitle: subtitle,
+    showSubtitle: showSubtitle,
+    confirmLabel: confirmLabel,
+    icon: icon,
+  ),
 );
 
 class NotePicker extends ConsumerStatefulWidget {
-  const NotePicker({super.key, required this.selected, this.exclude});
+  const NotePicker({
+    super.key,
+    required this.selected,
+    this.exclude,
+    this.title,
+    this.subtitle,
+    this.showSubtitle = true,
+    this.confirmLabel,
+    this.icon = LucideIcons.libraryBig,
+  });
   final List<String> selected;
   final String? exclude;
+  final String? title;
+  final String? subtitle;
+  final bool showSubtitle;
+  final String? confirmLabel;
+  final IconData icon;
   @override
   ConsumerState<NotePicker> createState() => _NotePickerState();
 }
@@ -44,9 +71,12 @@ class _NotePickerState extends ConsumerState<NotePicker> {
           ..sort((a, b) => a.displayTitle.compareTo(b.displayTitle));
     final p = context.palette;
     return AppDialog(
-      icon: LucideIcons.libraryBig,
-      title: context.tr('Choose source notes'),
-      subtitle: context.tr('Up to 8 notes. Only selected sources are sent.'),
+      icon: widget.icon,
+      title: widget.title ?? context.tr('Choose source notes'),
+      subtitle: widget.showSubtitle
+          ? (widget.subtitle ??
+                context.tr('Up to 8 notes. Only selected sources are sent.'))
+          : null,
       width: 540,
       height: 560,
       scrollable: false,
@@ -113,7 +143,7 @@ class _NotePickerState extends ConsumerState<NotePicker> {
         const DialogCancelButton(),
         FilledButton(
           onPressed: () => Navigator.pop(context, _selected.toList()),
-          child: Text(context.tr('Apply')),
+          child: Text(widget.confirmLabel ?? context.tr('Apply')),
         ),
       ],
     );

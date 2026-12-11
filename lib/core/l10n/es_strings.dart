@@ -1,5 +1,7 @@
 /// Spanish UI translations.
 const Map<String, String> esStrings = {
+  'View: Source': 'Vista: Código fuente',
+  'Insert template…': 'Insertar plantilla…',
   'AI & Code': 'IA y código',
   'Connections': 'Conexiones',
   'Maintenance': 'Mantenimiento',
@@ -24,6 +26,10 @@ const Map<String, String> esStrings = {
   'Tasks done': 'Tareas completadas',
   'Backlinks': 'Enlaces entrantes',
   'No backlinks': 'Sin enlaces entrantes',
+  '1 backlink': '1 enlace entrante',
+  '{n} backlinks': '{n} enlaces entrantes',
+  'Outgoing links': 'Enlaces salientes',
+  'No outgoing links': 'Sin enlaces salientes',
   'Commands': 'Comandos',
   'Navigate': 'Navegar',
   'Select': 'Seleccionar',
@@ -711,6 +717,7 @@ const Map<String, String> esStrings = {
   'Search models': 'Buscar modelos',
   'Search notes and content, or type > for commands':
       'Busca en notas y contenido, o escribe > para comandos',
+  'Search commands…': 'Buscar comandos…',
   'Search or create a tag': 'Buscar o crear una etiqueta',
   'Search tasks': 'Buscar tareas',
   'Search your notes': 'Buscar en tus notas',
@@ -1140,4 +1147,9 @@ const Map<String, String> esStrings = {
   'Or paste any emoji': 'O pega cualquier emoji',
   '1–2 letters': '1–2 letras',
   'Clear search': 'Borrar búsqueda',
+  'Move block up': 'Mover bloque arriba',
+  'Move block down': 'Mover bloque abajo',
+  'Duplicate block': 'Duplicar bloque',
+  'List': 'Lista',
+  'Code': 'Código',
 };

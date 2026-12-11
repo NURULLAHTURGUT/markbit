@@ -194,6 +194,15 @@ void main() {
       await tester.pumpAndSettle();
       await tester.pump(const Duration(milliseconds: 200));
       expect(body.text, 'Text[^1]\n\n[^1]: ');
+      // The footnote's text is asked for right away.
+      await tester.enterText(
+        find.byWidgetPredicate((w) => w is TextField && w.autofocus),
+        'Source',
+      );
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(body.text, 'Text[^1]\n\n[^1]: Source');
       handle.undo();
       await tester.pumpAndSettle();
       await tester.pump(const Duration(milliseconds: 200));
@@ -235,9 +244,8 @@ void main() {
       'Callout',
       'Toggle',
       'Divider',
-      'Inline math',
-      'Math block',
-      'Mermaid diagram',
+      'Math',
+      'Diagram',
       'Footnote',
       'Link to note',
       'Insert date',

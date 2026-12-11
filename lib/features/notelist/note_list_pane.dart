@@ -8,7 +8,9 @@ import '../../core/widgets/cover_image.dart';
 import '../../core/l10n/app_strings.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:scroll_to_index/scroll_to_index.dart';
 
 import '../../application/actions.dart';
 
@@ -52,12 +54,67 @@ class NoteListPane extends ConsumerStatefulWidget {
 
 class _NoteListPaneState extends ConsumerState<NoteListPane> {
   final _filter = TextEditingController();
+  final _scroll = AutoScrollController();
+  String? _highlightedId;
   bool _headerHover = false;
 
   @override
   void dispose() {
     _filter.dispose();
+    _scroll.dispose();
     super.dispose();
+  }
+
+  void _openResult(String id) {
+    setState(() => _highlightedId = null);
+    if (ref.read(noteSelectionProvider).enabled) {
+      ref.read(noteSelectionProvider.notifier).toggle(id);
+      return;
+    }
+    ref.read(openNoteProvider.notifier).open(id);
+    widget.onOpen?.call();
+  }
+
+  KeyEventResult _onFilterKey(FocusNode _, KeyEvent event) {
+    if (!ref.read(filterFocusProvider).hasPrimaryFocus ||
+        (event is! KeyDownEvent && event is! KeyRepeatEvent)) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    final down = key == LogicalKeyboardKey.arrowDown;
+    final up = key == LogicalKeyboardKey.arrowUp;
+    final highlighted = _highlightedId;
+    if (event is KeyDownEvent &&
+        (key == LogicalKeyboardKey.enter ||
+            key == LogicalKeyboardKey.numpadEnter) &&
+        highlighted != null &&
+        ref.read(visibleNotesProvider).any((note) => note.id == highlighted)) {
+      _openResult(highlighted);
+      return KeyEventResult.handled;
+    }
+    if (!up && !down) return KeyEventResult.ignored;
+    final keyboard = HardwareKeyboard.instance;
+    if (keyboard.isShiftPressed ||
+        keyboard.isControlPressed ||
+        keyboard.isAltPressed ||
+        keyboard.isMetaPressed) {
+      return KeyEventResult.ignored;
+    }
+    final search = ref.read(searchTextProvider.notifier);
+    if (search.pending) search.set(_filter.text);
+    final notes = ref.read(visibleNotesProvider);
+    if (notes.isEmpty) return KeyEventResult.ignored;
+    final current = notes.indexWhere((n) => n.id == _highlightedId);
+    if (up && current < 0) return KeyEventResult.ignored;
+    final target = (current + (down ? 1 : -1)).clamp(0, notes.length - 1);
+    final id = notes[target].id;
+    setState(() => _highlightedId = id);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _highlightedId == id && _scroll.hasClients) {
+        _scroll.scrollToIndex(target);
+      }
+    });
+    return KeyEventResult.handled;
   }
 
   void _newNote({NoteKind kind = NoteKind.markdown, String? language}) {
@@ -72,10 +129,10 @@ class _NoteListPaneState extends ConsumerState<NoteListPane> {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    ref.listen(
-      navFilterProvider,
-      (_, next) => ref.read(noteSelectionProvider.notifier).clear(),
-    );
+    ref.listen(navFilterProvider, (_, _) {
+      _highlightedId = null;
+      ref.read(noteSelectionProvider.notifier).clear();
+    });
     final selection = ref.watch(noteSelectionProvider);
     final notes = ref.watch(visibleNotesProvider);
     final rawTitle = ref.watch(navTitleProvider);
@@ -119,12 +176,15 @@ class _NoteListPaneState extends ConsumerState<NoteListPane> {
     }
 
     final selectedId = ref.watch(openNoteIdProvider);
+    final filterFocus = ref.watch(filterFocusProvider);
+    final highlightedId = filterFocus.hasFocus ? _highlightedId : null;
 
     // Keep the field in sync when the query is cleared elsewhere.
     if (query.isEmpty &&
         _filter.text.isNotEmpty &&
         !ref.read(searchTextProvider.notifier).pending) {
       _filter.clear();
+      _highlightedId = null;
     }
 
     final sections = <(String, int, int)>[];
@@ -146,26 +206,25 @@ class _NoteListPaneState extends ConsumerState<NoteListPane> {
       final tile = NoteTile(
         key: ValueKey(n.id),
         note: n,
-        selected: n.id == selectedId,
-        onTap: () {
-          if (selection.enabled) {
-            ref.read(noteSelectionProvider.notifier).toggle(n.id);
-            return;
-          }
-          ref.read(openNoteProvider.notifier).open(n.id);
-          widget.onOpen?.call();
-        },
+        selected: n.id == (highlightedId ?? selectedId),
+        onTap: () => _openResult(n.id),
       );
-      if (!selection.enabled) return tile;
-      return Row(
-        children: [
-          AppCheckbox(
-            value: selection.ids.contains(n.id),
-            onChanged: (_) =>
-                ref.read(noteSelectionProvider.notifier).toggle(n.id),
-          ),
-          Expanded(child: tile),
-        ],
+      return AutoScrollTag(
+        key: ValueKey(('scroll-to-note', n.id)),
+        controller: _scroll,
+        index: i,
+        child: selection.enabled
+            ? Row(
+                children: [
+                  AppCheckbox(
+                    value: selection.ids.contains(n.id),
+                    onChanged: (_) =>
+                        ref.read(noteSelectionProvider.notifier).toggle(n.id),
+                  ),
+                  Expanded(child: tile),
+                ],
+              )
+            : tile,
       );
     }
 
@@ -333,21 +392,30 @@ class _NoteListPaneState extends ConsumerState<NoteListPane> {
           const Divider(),
           Padding(
             padding: const EdgeInsets.fromLTRB(Sp.md, Sp.sm, Sp.md, Sp.sm),
-            child: AppSearchField(
-              hint: context.tr('Filter'),
-              controller: _filter,
-              focusNode: ref.watch(filterFocusProvider),
-              onChanged: ref.read(searchTextProvider.notifier).debounce,
-              trailing: query.isEmpty
-                  ? null
-                  : AppIconButton(
-                      icon: LucideIcons.x,
-                      tooltip: context.tr('Clear filter'),
-                      onPressed: () {
-                        _filter.clear();
-                        ref.read(searchTextProvider.notifier).set('');
-                      },
-                    ),
+            child: Focus(
+              canRequestFocus: false,
+              onFocusChange: (_) => setState(() {}),
+              onKeyEvent: _onFilterKey,
+              child: AppSearchField(
+                hint: context.tr('Filter'),
+                controller: _filter,
+                focusNode: filterFocus,
+                onChanged: (value) {
+                  setState(() => _highlightedId = null);
+                  ref.read(searchTextProvider.notifier).debounce(value);
+                },
+                trailing: query.isEmpty
+                    ? null
+                    : AppIconButton(
+                        icon: LucideIcons.x,
+                        tooltip: context.tr('Clear filter'),
+                        onPressed: () {
+                          _filter.clear();
+                          setState(() => _highlightedId = null);
+                          ref.read(searchTextProvider.notifier).set('');
+                        },
+                      ),
+              ),
             ),
           ),
           if (nav.kind == NavKind.trash && notes.isNotEmpty)
@@ -383,6 +451,7 @@ class _NoteListPaneState extends ConsumerState<NoteListPane> {
                     onNew: _newNote,
                   )
                 : CustomScrollView(
+                    controller: _scroll,
                     slivers: [
                       if (sections.isEmpty)
                         SliverPadding(
@@ -578,6 +647,7 @@ class _NoteTileState extends ConsumerState<NoteTile> {
   Future<void> _menu(Offset at) async {
     final p = context.palette;
     final n = widget.note;
+    final active = ref.read(openNoteIdProvider);
     final lib = ref.read(libraryProvider.notifier);
     final overlay =
         Overlay.of(context).context.findRenderObject()! as RenderBox;
@@ -593,7 +663,9 @@ class _NoteTileState extends ConsumerState<NoteTile> {
         children: [
           Icon(icon, size: 18, color: color ?? p.textMuted),
           const SizedBox(width: 10),
-          Text(label, style: TextStyle(color: color)),
+          Flexible(
+            child: Text(label, style: TextStyle(color: color)),
+          ),
         ],
       ),
     );
@@ -617,17 +689,23 @@ class _NoteTileState extends ConsumerState<NoteTile> {
           : [
               mi(
                 'pin',
-                n.pinned ? LucideIcons.pin : LucideIcons.pin,
+                n.pinned ? LucideIcons.pinOff : LucideIcons.pin,
                 n.pinned ? context.tr('Unpin') : context.tr('Pin to top'),
               ),
               mi(
                 'star',
-                n.starred ? LucideIcons.star : LucideIcons.star,
+                n.starred ? LucideIcons.starOff : LucideIcons.star,
                 n.starred
                     ? context.tr('Remove from starred')
                     : context.tr('Add to starred'),
               ),
               mi('duplicate', LucideIcons.copy, context.tr('Duplicate')),
+              if (!PlatformInfo.isMobile && active != null && active != n.id)
+                mi(
+                  'split',
+                  LucideIcons.columns2,
+                  context.tr('Open side by side'),
+                ),
               if (canOpenNoteWindows)
                 mi(
                   'window',
@@ -651,6 +729,8 @@ class _NoteTileState extends ConsumerState<NoteTile> {
         lib.toggleStar(n.id);
       case 'window':
         await openNoteWindow(context, ref, n.id);
+      case 'split':
+        ref.read(openNoteProvider.notifier).openSideBySide(n.id);
       case 'duplicate':
         final copy = lib.duplicate(n.id);
         if (copy != null) ref.read(openNoteProvider.notifier).open(copy.id);

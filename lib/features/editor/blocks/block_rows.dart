@@ -123,8 +123,10 @@ extension _BlockRows on BlockEditorState {
     }
     final row = _rowKeys[id]?.currentContext?.findRenderObject();
     if (row is RenderBox && row.globalToLocal(event.position).dx < 44) return;
+    _clearSpan();
     _pointerStart = id;
     _pointerOrigin = event.position;
+    _pointerOffset = _offsetAt(id, event.position);
   }
 
   void _pointerMove(PointerMoveEvent event) {
@@ -136,7 +138,37 @@ extension _BlockRows on BlockEditorState {
       return;
     }
     final id = _rowAt(event.position);
-    if (id != null && (id != start || _selected.isNotEmpty)) {
+    if (id == null) return;
+    // Dragging from text into text selects the words in between, as in a
+    // word processor; other blocks are picked up whole.
+    final from = _block(start);
+    final to = _block(id);
+    final anchorOffset = _pointerOffset;
+    if (anchorOffset != null &&
+        _selected.isEmpty &&
+        _spanEndpoint(from) &&
+        _spanEndpoint(to)) {
+      if (id != start) {
+        _setSpan((
+          anchor: start,
+          anchorOffset: anchorOffset,
+          focus: id,
+          focusOffset:
+              _offsetAt(id, event.position) ??
+              (_indexes[id]! > _indexes[start]! ? to!.text.text.length : 0),
+        ));
+      } else if (_span != null) {
+        _setSpan((
+          anchor: start,
+          anchorOffset: anchorOffset,
+          focus: start,
+          focusOffset: _offsetAt(start, event.position) ?? anchorOffset,
+        ));
+      }
+      return;
+    }
+    if (id != start || _selected.isNotEmpty) {
+      _clearSpan();
       _selectRange(start, id);
     }
   }
@@ -144,6 +176,7 @@ extension _BlockRows on BlockEditorState {
   void _resetPointer() {
     _pointerStart = null;
     _pointerOrigin = null;
+    _pointerOffset = null;
   }
 
   void _appendAfter(Block block, {required bool suggestions}) {
@@ -229,13 +262,21 @@ extension _BlockRows on BlockEditorState {
     }
   }
 
-  void _editTable(TableOp op) {
+  bool _canEditTable(TableOp op) {
     final cell = _active?.$2;
-    final block = _activeBlock;
-    final table = block?.table;
-    if (widget.readOnly || cell == null || block == null || table == null) {
-      return;
-    }
+    final table = _activeBlock?.table;
+    return !widget.readOnly &&
+        cell != null &&
+        table != null &&
+        op.allowedInRow(cell.$1) &&
+        (op != TableOp.deleteColumn || table.aligns.length > 1);
+  }
+
+  void _editTable(TableOp op) {
+    if (!_canEditTable(op)) return;
+    final cell = _active!.$2!;
+    final block = _activeBlock!;
+    final table = block.table!;
     final rows = table.rows.map(List<RichText>.of).toList();
     final aligns = List.of(table.aligns);
     var (row, column) = cell;
@@ -243,17 +284,12 @@ extension _BlockRows on BlockEditorState {
         List.generate(aligns.length, (_) => RichText(''));
     switch (op) {
       case TableOp.rowAbove:
-        if (row == 0) row = 1;
         rows.insert(row, emptyRow());
       case TableOp.rowBelow:
         rows.insert(++row, emptyRow());
       case TableOp.deleteRow:
-        if (row == 0 || rows.length == 1) {
-          rows[row] = emptyRow();
-        } else {
-          rows.removeAt(row);
-          row = row.clamp(0, rows.length - 1);
-        }
+        rows.removeAt(row);
+        row = row.clamp(0, rows.length - 1);
       case TableOp.columnLeft || TableOp.columnRight:
         if (op == TableOp.columnRight) column++;
         for (final row in rows) {
@@ -261,7 +297,6 @@ extension _BlockRows on BlockEditorState {
         }
         aligns.insert(column, TableAlign.none);
       case TableOp.deleteColumn:
-        if (aligns.length <= 1) return;
         for (final row in rows) {
           row.removeAt(column);
         }
@@ -286,7 +321,20 @@ extension _BlockRows on BlockEditorState {
     final table = block.table!;
     column += backwards ? -1 : 1;
     if (column < 0) {
-      if (row == 0) return;
+      if (row == 0) {
+        // Shift+Tab in the first cell leaves the table upwards.
+        final index = _indexes[block.id]!;
+        if (index > 0) {
+          final previous = _blocks[index - 1];
+          _focusBlock(
+            previous.id,
+            selection: TextSelection.collapsed(
+              offset: previous.text.text.length,
+            ),
+          );
+        }
+        return;
+      }
       row--;
       column = table.aligns.length - 1;
     } else if (column >= table.aligns.length) {
@@ -299,6 +347,32 @@ extension _BlockRows on BlockEditorState {
       cell: (row, column),
       selection: const TextSelection.collapsed(offset: 0),
     );
+  }
+
+  /// Moves to the same column one row up or down; past the first or last
+  /// row the caret leaves the table, adding a paragraph below if needed.
+  void _moveCellRow({required bool up, double? caretX}) {
+    var (row, column) = _active!.$2!;
+    final block = _activeBlock!;
+    final table = block.table!;
+    row += up ? -1 : 1;
+    if (row >= 0 && row < table.rows.length) {
+      _focusBlock(
+        block.id,
+        cell: (row, column),
+        selection: TextSelection.collapsed(
+          offset: up ? table.rows[row][column].text.length : 0,
+        ),
+      );
+      return;
+    }
+    final index = _indexes[block.id]!;
+    final next = index + (up ? -1 : 1);
+    if (next >= 0 && next < _blocks.length) {
+      _focusBlock(_blocks[next].id, caretX: caretX, lastLine: up);
+    } else if (!up) {
+      _appendAfter(block, suggestions: false);
+    }
   }
 
   Future<void> _editRaw(Block block) async {
@@ -355,7 +429,8 @@ extension _BlockRows on BlockEditorState {
     final existing =
         c.linkAt(range.start) ??
         (range.start > 0 ? c.linkAt(range.start - 1) : null);
-    if (range.isCollapsed && existing != null) {
+    final wiki = existing?.wiki;
+    if (existing != null && (range.isCollapsed || wiki != null)) {
       range = TextSelection(
         baseOffset: existing.start,
         extentOffset: existing.end,
@@ -363,8 +438,8 @@ extension _BlockRows on BlockEditorState {
     }
     final original = c.rich;
     final value = await _prompt(
-      title: 'Link URL',
-      initial: existing?.href ?? '',
+      title: wiki == null ? 'Link URL' : 'Link to note',
+      initial: wiki ?? existing?.href ?? '',
     );
     if (!mounted ||
         value == null ||
@@ -373,7 +448,24 @@ extension _BlockRows on BlockEditorState {
       return;
     }
     final url = value.trim();
-    if (range.isCollapsed && url.isNotEmpty) {
+    if (wiki != null) {
+      if (url.isNotEmpty && range.textInside(c.text) == wiki && url != wiki) {
+        c.replace(
+          range.start,
+          range.end,
+          RichText(url, [
+            for (final mark in c.marks)
+              if (mark.type != MarkType.link &&
+                  mark.start <= range.start &&
+                  mark.end >= range.end)
+                mark.range(0, url.length),
+            Mark(0, url.length, MarkType.link, wiki: url),
+          ]),
+        );
+      } else {
+        c.setMark(MarkType.link, wiki: url, remove: url.isEmpty, range: range);
+      }
+    } else if (range.isCollapsed && url.isNotEmpty) {
       c.replace(
         range.start,
         range.end,

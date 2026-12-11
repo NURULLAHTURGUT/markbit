@@ -1,4 +1,5 @@
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+
 import 'dart:async';
 
 import '../dialogs/task_dashboard.dart';
@@ -96,8 +97,10 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
         kind: NoteKind.code,
         language: 'python',
       ),
-      AppShortcut.commandPalette: () => showCommandPalette(context),
-      AppShortcut.quickOpen: () => showCommandPalette(context),
+      AppShortcut.commandPalette: () =>
+          showCommandPalette(context, mode: CommandPaletteMode.commands),
+      AppShortcut.quickOpen: () =>
+          showCommandPalette(context, mode: CommandPaletteMode.notes),
       AppShortcut.findNotes: () => _find(false),
       AppShortcut.replace: () => _find(true),
       AppShortcut.toggleSidebar: () => ref.read(layoutActionsProvider).cycle(),
@@ -109,6 +112,7 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
       AppShortcut.viewEditor: view(ViewMode.live),
       AppShortcut.viewSplit: view(ViewMode.split),
       AppShortcut.viewPreview: view(ViewMode.preview),
+      AppShortcut.viewSource: view(ViewMode.edit),
       AppShortcut.previousNote: () =>
           ref.read(openNoteProvider.notifier).back(),
       AppShortcut.nextNote: () => ref.read(openNoteProvider.notifier).forward(),
@@ -193,11 +197,7 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
     }
     final id = ref.read(activeEditorNoteIdProvider);
     if (id == null) return;
-    final editor = ref.read(noteUiProvider(id).notifier);
-    if (ref.read(noteUiProvider(id)).mode != ViewMode.live) {
-      editor.mode(ViewMode.edit);
-    }
-    editor.search(true, replace: replace);
+    ref.read(noteUiProvider(id).notifier).showFind(replace: replace);
   }
 
   void _persistWidths() {

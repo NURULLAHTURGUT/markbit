@@ -5,6 +5,8 @@ import 'dart:ui' as ui;
 import 'package:file_picker/file_picker.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/theme/app_palette.dart';
 import '../../core/theme/tokens.dart';
@@ -41,11 +43,73 @@ class NoteCoverHeader extends StatefulWidget {
 }
 
 class _NoteCoverHeaderState extends State<NoteCoverHeader> {
+  final _titleFieldKey = GlobalKey();
   bool _picking = false;
   bool _hovered = false;
+  bool _actionsFocused = false;
 
   /// Touch platforms have no hover, so their cover actions stay visible.
   static final bool _touch = Platform.isAndroid || Platform.isIOS;
+
+  RenderEditable? _titleEditable() {
+    RenderEditable? editable;
+    void find(RenderObject object) {
+      if (editable != null) return;
+      if (object is RenderEditable) {
+        editable = object;
+      } else {
+        object.visitChildren(find);
+      }
+    }
+
+    final root = _titleFieldKey.currentContext?.findRenderObject();
+    if (root != null) find(root);
+    return editable;
+  }
+
+  bool _isOnLastTitleLine() {
+    final c = widget.controller;
+    final sel = c.selection;
+    if (!sel.isValid || !sel.isCollapsed) return false;
+    final editable = _titleEditable();
+    if (editable == null || !editable.hasSize) {
+      return sel.extentOffset == c.text.length;
+    }
+    final here = editable.getLocalRectForCaret(sel.extent);
+    final end = editable.getLocalRectForCaret(
+      TextPosition(offset: c.text.length),
+    );
+    return (here.top - end.top).abs() < 1;
+  }
+
+  KeyEventResult _onTitleKey(FocusNode node, KeyEvent event) {
+    if (widget.note.trashed ||
+        (event is! KeyDownEvent && event is! KeyRepeatEvent)) {
+      return KeyEventResult.ignored;
+    }
+    final composing = widget.controller.value.composing;
+    if (composing.isValid && !composing.isCollapsed) {
+      return KeyEventResult.ignored;
+    }
+    final kb = HardwareKeyboard.instance;
+    final mod = kb.isControlPressed || kb.isMetaPressed || kb.isAltPressed;
+    final key = event.logicalKey;
+    if (!mod &&
+        (key == LogicalKeyboardKey.enter ||
+            key == LogicalKeyboardKey.numpadEnter)) {
+      widget.onSubmitted();
+      return KeyEventResult.handled;
+    }
+    if (!mod &&
+        !kb.isShiftPressed &&
+        key == LogicalKeyboardKey.arrowDown &&
+        _isOnLastTitleLine()) {
+      widget.onSubmitted();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
   Future<void> _pick() async {
     if (_picking) return;
     setState(() => _picking = true);
@@ -107,71 +171,105 @@ class _NoteCoverHeaderState extends State<NoteCoverHeader> {
   Widget build(BuildContext context) {
     final p = context.palette;
     final covered = widget.note.coverImage != null;
+    final collapsed = covered && widget.collapsed && !_picking;
     final disabled = widget.note.trashed;
     final foreground = covered ? Colors.white : p.textMuted;
     final showActions =
-        _touch || _hovered || _picking || widget.focusNode.hasFocus;
-    final actions = Wrap(
-      alignment: WrapAlignment.end,
-      spacing: 4,
-      children: [
-        TextButton.icon(
-          onPressed: disabled || _picking ? null : _pick,
-          style: TextButton.styleFrom(
-            foregroundColor: foreground,
-            backgroundColor: covered
-                ? Colors.black.withValues(alpha: .45)
-                : null,
+        _touch ||
+        _hovered ||
+        _picking ||
+        widget.focusNode.hasFocus ||
+        _actionsFocused;
+    final actions = Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onFocusChange: (focused) {
+        if (_actionsFocused != focused) {
+          setState(() => _actionsFocused = focused);
+        }
+      },
+      child: Wrap(
+        alignment: WrapAlignment.end,
+        spacing: 4,
+        children: [
+          TextButton.icon(
+            onPressed: disabled || _picking ? null : _pick,
+            style: TextButton.styleFrom(
+              foregroundColor: foreground,
+              backgroundColor: covered
+                  ? Colors.black.withValues(alpha: .45)
+                  : null,
+            ),
+            icon: _picking
+                ? SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: AppSpinner(color: foreground),
+                  )
+                : const Icon(LucideIcons.image, size: 17),
+            label: Text(context.tr(covered ? 'Change cover' : 'Add cover')),
           ),
-          icon: _picking
-              ? SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: AppSpinner(color: foreground),
-                )
-              : const Icon(LucideIcons.image, size: 17),
-          label: Text(context.tr(covered ? 'Change cover' : 'Add cover')),
-        ),
-        if (covered)
-          IconButton(
-            onPressed: disabled || _picking
-                ? null
-                : () => widget.onCoverChanged(null),
-            tooltip: context.tr('Remove cover'),
-            icon: Icon(LucideIcons.x, size: 18, color: foreground),
-          ),
-      ],
-    );
-    final title = TextField(
-      controller: widget.controller,
-      focusNode: widget.focusNode,
-      readOnly: disabled,
-      textInputAction: TextInputAction.next,
-      onChanged: (_) => widget.onChanged(),
-      onSubmitted: (_) => widget.onSubmitted(),
-      style: TextStyle(
-        color: covered ? Colors.white : p.text,
-        fontSize: 28,
-        fontWeight: FontWeight.w700,
-        height: 36 / 28,
-        letterSpacing: -.4,
+          if (covered)
+            IconButton(
+              onPressed: disabled || _picking
+                  ? null
+                  : () => widget.onCoverChanged(null),
+              tooltip: context.tr('Remove cover'),
+              icon: Icon(LucideIcons.x, size: 18, color: foreground),
+            ),
+        ],
       ),
-      decoration: bareDecoration(
-        hint: context.tr(
-          widget.note.kind == NoteKind.code ? 'File name' : 'Title',
-        ),
-        hintStyle: TextStyle(
-          color: covered ? Colors.white70 : p.textFaint,
+    );
+    final title = Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: _onTitleKey,
+      child: TextField(
+        key: _titleFieldKey,
+        controller: widget.controller,
+        focusNode: widget.focusNode,
+        readOnly: disabled,
+        minLines: 1,
+        maxLines: collapsed ? 1 : 6,
+        keyboardType: TextInputType.text,
+        textInputAction: TextInputAction.next,
+        inputFormatters: [FilteringTextInputFormatter.singleLineFormatter],
+        onChanged: (_) => widget.onChanged(),
+        onSubmitted: (_) => widget.onSubmitted(),
+        style: TextStyle(
+          color: covered ? Colors.white : p.text,
           fontSize: 28,
           fontWeight: FontWeight.w700,
+          height: 36 / 28,
+          letterSpacing: -.4,
+        ),
+        decoration: bareDecoration(
+          hint: context.tr(
+            widget.note.kind == NoteKind.code ? 'File name' : 'Title',
+          ),
+          hintStyle: TextStyle(
+            color: covered ? Colors.white70 : p.textFaint,
+            fontSize: 28,
+            fontWeight: FontWeight.w700,
+          ),
         ),
       ),
     );
-    // Actions fade in on hover instead of permanently covering the image.
-    final hoverActions = AnimatedOpacity(
-      duration: Motion.fast,
-      opacity: showActions ? 1 : 0,
-      child: actions,
+    // Actions fade in on hover/focus instead of permanently covering the image.
+    // Hidden controls are excluded from focus, semantics and pointer hits.
+    final hoverActions = ExcludeFocus(
+      excluding: !showActions,
+      child: ExcludeSemantics(
+        excluding: !showActions,
+        child: IgnorePointer(
+          ignoring: !showActions,
+          child: AnimatedOpacity(
+            duration: Motion.fast,
+            opacity: showActions ? 1 : 0,
+            child: actions,
+          ),
+        ),
+      ),
     );
     Widget hoverable(Widget child) => MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
@@ -192,7 +290,7 @@ class _NoteCoverHeaderState extends State<NoteCoverHeader> {
             0,
           ),
           child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(child: title),
               const SizedBox(width: Sp.sm),
@@ -204,7 +302,6 @@ class _NoteCoverHeaderState extends State<NoteCoverHeader> {
     }
     // Hovering does not re-expand a collapsed cover: growing it would move
     // the whole document under the pointer and re-lay it out every frame.
-    final collapsed = widget.collapsed && !_picking;
     return hoverable(
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: Sp.lg, vertical: Sp.xs),

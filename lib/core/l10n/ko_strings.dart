@@ -2,6 +2,8 @@
 // key falls back to English (see app_strings.dart).
 
 const Map<String, String> koStrings = {
+  'View: Source': '보기: 소스',
+  'Insert template…': '템플릿 삽입…',
   'Ask about this note': '이 노트에 대해 질문',
   '{done}/{total} done': '{done}/{total} 완료',
   'In progress': '진행 중',
@@ -10,6 +12,10 @@ const Map<String, String> koStrings = {
   'Tasks done': '완료한 작업',
   'Backlinks': '백링크',
   'No backlinks': '백링크 없음',
+  '1 backlink': '백링크 1개',
+  '{n} backlinks': '백링크 {n}개',
+  'Outgoing links': '나가는 링크',
+  'No outgoing links': '나가는 링크 없음',
   'Commands': '명령',
   'Navigate': '이동',
   'Select': '선택',
@@ -760,6 +766,7 @@ const Map<String, String> koStrings = {
   'Previous tab': '이전 탭',
   'Search notes and content, or type > for commands':
       '노트와 내용 검색, 또는 > 를 입력해 명령 실행',
+  'Search commands…': '명령 검색…',
   'Double-click to copy the LaTeX source': '두 번 클릭하여 LaTeX 원본 복사',
   'Footnotes': '각주',
   'Back to the reference': '참조 위치로 돌아가기',
@@ -1469,6 +1476,7 @@ const Map<String, String> koStrings = {
   'Type \'/\' for commands': '\'/\'를 입력해 명령 사용',
   'To-do': '할 일',
   'List': '목록',
+  'Code': '코드',
   'Empty quote': '빈 인용',
   'Add block': '블록 추가',
   'Block actions': '블록 작업',
@@ -1956,4 +1964,7 @@ const Map<String, String> koStrings = {
   'Ask about this note. @ adds a note or connector, / runs a command':
       '이 노트에 대해 질문하세요. @로 노트나 커넥터 추가, /로 명령 실행',
   'Clear search': '검색어 지우기',
+  'Move block up': '블록 위로 이동',
+  'Move block down': '블록 아래로 이동',
+  'Duplicate block': '블록 복제',
 };

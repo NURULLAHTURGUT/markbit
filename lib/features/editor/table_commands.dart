@@ -209,12 +209,16 @@ enum TableOp {
   format,
 }
 
+extension TableRowOperation on TableOp {
+  bool allowedInRow(int row) =>
+      row != 0 || (this != TableOp.rowAbove && this != TableOp.deleteRow);
+}
+
 abstract final class TableCommands {
-  /// Applies [op] to the table at the caret. Returns false when the caret
-  /// is not in a table.
+  /// Applies [op] to the table at the caret when the current row allows it.
   static bool apply(TextEditingController c, TableOp op) {
     final table = MarkdownTable.at(c.text, c.selection.baseOffset);
-    if (table == null) return false;
+    if (table == null || !op.allowedInRow(table.row)) return false;
     final (row, column) = edit(table, op);
     _replace(c, table, row, column);
     return true;
@@ -223,12 +227,10 @@ abstract final class TableCommands {
   /// Mutates the parsed table and returns the resulting focused cell.
   static (int, int) edit(MarkdownTable table, TableOp op) {
     var row = table.row, column = table.column;
+    if (!op.allowedInRow(row)) return (row, column);
     switch (op) {
       case TableOp.rowAbove:
-        // The header stays the header: a row "above" it goes below it.
-        final at = math.max(1, row);
-        table.rows.insert(at, List.filled(table.columns, '', growable: true));
-        row = at;
+        table.rows.insert(row, List.filled(table.columns, '', growable: true));
       case TableOp.rowBelow:
         table.rows.insert(
           row + 1,
@@ -236,7 +238,7 @@ abstract final class TableCommands {
         );
         row = row + 1;
       case TableOp.deleteRow:
-        if (row == 0 || table.rows.length <= 2) {
+        if (table.rows.length <= 2) {
           // Keep at least a header and one row; clear instead.
           for (var i = 0; i < table.columns; i++) {
             table.rows[row][i] = '';

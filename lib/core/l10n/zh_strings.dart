@@ -2,6 +2,8 @@
 // key falls back to English (see app_strings.dart).
 
 const Map<String, String> zhStrings = {
+  'View: Source': '视图：源文本',
+  'Insert template…': '插入模板…',
   'Ask about this note': '询问这篇笔记',
   '{done}/{total} done': '已完成 {done}/{total}',
   'In progress': '进行中',
@@ -10,6 +12,10 @@ const Map<String, String> zhStrings = {
   'Tasks done': '已完成的任务',
   'Backlinks': '反向链接',
   'No backlinks': '没有反向链接',
+  '1 backlink': '1 个反向链接',
+  '{n} backlinks': '{n} 个反向链接',
+  'Outgoing links': '出站链接',
+  'No outgoing links': '没有出站链接',
   'Commands': '命令',
   'Navigate': '导航',
   'Select': '选择',
@@ -740,6 +746,7 @@ const Map<String, String> zhStrings = {
   'Next tab': '下一个标签页',
   'Previous tab': '上一个标签页',
   'Search notes and content, or type > for commands': '搜索笔记和内容，或输入 > 使用命令',
+  'Search commands…': '搜索命令…',
   'Double-click to copy the LaTeX source': '双击复制 LaTeX 源码',
   'Footnotes': '脚注',
   'Back to the reference': '返回引用处',
@@ -1422,6 +1429,7 @@ const Map<String, String> zhStrings = {
   'Type \'/\' for commands': '输入“/”使用命令',
   'To-do': '待办',
   'List': '列表',
+  'Code': '代码',
   'Empty quote': '空引用',
   'Add block': '添加块',
   'Block actions': '块操作',
@@ -1903,4 +1911,7 @@ const Map<String, String> zhStrings = {
   'Ask about this note. @ adds a note or connector, / runs a command':
       '询问这篇笔记。@ 添加笔记或连接器，/ 运行命令',
   'Clear search': '清除搜索',
+  'Move block up': '上移块',
+  'Move block down': '下移块',
+  'Duplicate block': '复制块',
 };

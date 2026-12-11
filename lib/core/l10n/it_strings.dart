@@ -2,6 +2,8 @@
 // key falls back to English (see app_strings.dart).
 
 const Map<String, String> itStrings = {
+  'View: Source': 'Vista: Sorgente',
+  'Insert template…': 'Inserisci modello…',
   'Ask about this note': 'Chiedi informazioni su questa nota',
   '{done}/{total} done': '{done}/{total} completate',
   'In progress': 'In corso',
@@ -10,6 +12,10 @@ const Map<String, String> itStrings = {
   'Tasks done': 'Attività completate',
   'Backlinks': 'Backlink',
   'No backlinks': 'Nessun backlink',
+  '1 backlink': '1 backlink',
+  '{n} backlinks': '{n} backlink',
+  'Outgoing links': 'Link in uscita',
+  'No outgoing links': 'Nessun link in uscita',
   'Commands': 'Comandi',
   'Navigate': 'Naviga',
   'Select': 'Seleziona',
@@ -798,6 +804,7 @@ const Map<String, String> itStrings = {
   'Previous tab': 'Scheda precedente',
   'Search notes and content, or type > for commands':
       'Cerca note e contenuti, oppure digita > per i comandi',
+  'Search commands…': 'Cerca comandi…',
   'Double-click to copy the LaTeX source':
       'Doppio clic per copiare il sorgente LaTeX',
   'Footnotes': 'Note a piè di pagina',
@@ -1569,6 +1576,7 @@ const Map<String, String> itStrings = {
   'Type \'/\' for commands': 'Digita «/» per i comandi',
   'To-do': 'Da fare',
   'List': 'Elenco',
+  'Code': 'Codice',
   'Empty quote': 'Citazione vuota',
   'Add block': 'Aggiungi blocco',
   'Block actions': 'Azioni del blocco',
@@ -2085,4 +2093,7 @@ const Map<String, String> itStrings = {
   'Ask about this note. @ adds a note or connector, / runs a command':
       'Chiedi su questa nota. @ aggiunge una nota o un connettore, / esegue un comando',
   'Clear search': 'Cancella ricerca',
+  'Move block up': 'Sposta blocco in alto',
+  'Move block down': 'Sposta blocco in basso',
+  'Duplicate block': 'Duplica blocco',
 };

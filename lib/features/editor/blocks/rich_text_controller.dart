@@ -32,6 +32,16 @@ class RichTextController extends TextEditingController {
     notifyListeners();
   }
 
+  /// The part of this field inside a selection that spans several blocks.
+  /// Drawn like a selection, since the field itself is not focused.
+  TextRange? get span => _span;
+  TextRange? _span;
+  void setSpan(TextRange? range) {
+    if (range == _span) return;
+    _span = range;
+    notifyListeners();
+  }
+
   final _pending = <MarkType, Mark?>{};
   static final _autoformat = RegExp(
     r'(?<![\\*_~=\x60])(?:\*\*(?=\S).+?(?<=\S)\*\*|(?<!\*)\*(?=\S)[^*\n]+?(?<=\S)\*|_(?=\S)[^_\n]+?(?<=\S)_|\x60[^\x60\n]+\x60|~~(?=\S).+?(?<=\S)~~|==(?=\S).+?(?<=\S)==|\[[^\[\]\n]+\]\([^\s\r\n]+\))$',
@@ -208,6 +218,7 @@ class RichTextController extends TextEditingController {
     bool remove = false,
     String? color,
     String? href,
+    String? wiki,
     TextSelection? range,
   }) {
     final selected = range ?? selection;
@@ -217,7 +228,7 @@ class RichTextController extends TextEditingController {
     if (start == end) {
       _pending[type] = remove
           ? null
-          : Mark(0, 0, type, color: color, href: href);
+          : Mark(0, 0, type, color: color, href: href, wiki: wiki);
       notifyListeners();
       return;
     }
@@ -230,7 +241,7 @@ class RichTextController extends TextEditingController {
           if (mark.start < start) mark.range(mark.start, start),
           if (mark.end > end) mark.range(end, mark.end),
         ],
-      if (!remove) Mark(start, end, type, color: color, href: href),
+      if (!remove) Mark(start, end, type, color: color, href: href, wiki: wiki),
     ]);
     notifyListeners();
     onEdit?.call(previous, selected, typing: false);
@@ -290,6 +301,7 @@ class RichTextController extends TextEditingController {
     if (codeLanguage case final language?
         when searchMatch == null &&
             _searchRanges.isEmpty &&
+            _span == null &&
             (!withComposing || value.composing.isCollapsed)) {
       return buildHighlightedSpan(
         text,
@@ -306,7 +318,7 @@ class RichTextController extends TextEditingController {
     for (final mark in marks) {
       boundaries.addAll([mark.start, mark.end]);
     }
-    for (final range in [composing, found, ..._searchRanges]) {
+    for (final range in [composing, found, _span, ..._searchRanges]) {
       if (range != null && range.isValid && range.end <= text.length) {
         boundaries.addAll([range.start, range.end]);
       }
@@ -388,11 +400,25 @@ class RichTextController extends TextEditingController {
     if (composing.start <= start && composing.end >= end) {
       decorations.add(TextDecoration.underline);
     }
-    if (found != null && found.start <= start && found.end >= end ||
-        _searchRanges.any(
-          (range) => range.start <= start && range.end >= end,
-        )) {
-      style = style.copyWith(backgroundColor: p.accent.withValues(alpha: .28));
+    // The current match is drawn stronger than the other matches, so Next,
+    // Previous and Replace show which occurrence they act on.
+    if (found != null && found.start <= start && found.end >= end) {
+      style = style.copyWith(
+        backgroundColor: p.accent.withValues(alpha: .62),
+        color: Colors.white,
+      );
+    } else if (_searchRanges.any(
+      (range) => range.start <= start && range.end >= end,
+    )) {
+      style = style.copyWith(backgroundColor: p.accent.withValues(alpha: .24));
+    }
+    if (_span case final span?
+        when start < end && span.start <= start && span.end >= end) {
+      style = style.copyWith(
+        backgroundColor:
+            Theme.of(context).textSelectionTheme.selectionColor ??
+            p.accent.withValues(alpha: .3),
+      );
     }
     return style.copyWith(decoration: TextDecoration.combine(decorations));
   }

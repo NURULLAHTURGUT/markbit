@@ -62,7 +62,16 @@ extension _BlockSearch on BlockEditorState {
     _clearSearch();
   }
 
+  /// Marks [match] as the current one, so it stands out from the other
+  /// matches, and scrolls its block into view.
   void _navigateFind(BlockSearchMatch match) {
+    _clearSearch();
+    _searchField = match._address;
+    _searchRange = match._range;
+    if (_fields[_searchField]?.controller case final controller?) {
+      controller.searchMatch = _searchRange;
+      controller.load(controller.rich, selection: controller.selection);
+    }
     unawaited(_reveal(match._address.$1));
   }
 

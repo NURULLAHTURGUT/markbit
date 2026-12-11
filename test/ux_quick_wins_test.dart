@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:markbit/application/actions.dart';
 import 'package:markbit/application/providers.dart';
 import 'package:markbit/application/shortcuts.dart';
 import 'package:markbit/application/ui_providers.dart';
@@ -91,6 +92,55 @@ void main() {
   });
 
   group('tabs', () {
+    test(
+      'tab close keeps forward history and selects the right neighbor',
+      () async {
+        final c = await _container(['a', 'b', 'c', 'd', 'e']);
+        final tabs = c.read(openNoteProvider.notifier)
+          ..open('a')
+          ..open('b')
+          ..open('c')
+          ..open('d')
+          ..open('e')
+          ..back()
+          ..back()
+          ..back();
+        tabs.closeTab('d');
+        expect(c.read(openNoteProvider).history, ['a', 'b', 'c', 'd', 'e']);
+        expect(c.read(openNoteProvider).index, 1);
+        tabs.closeTab('b');
+        expect(c.read(openNoteProvider).tabs, ['a', 'c', 'e']);
+        expect(c.read(openNoteIdProvider), 'c');
+        tabs.back();
+        expect(c.read(openNoteIdProvider), 'b');
+        tabs.forward();
+        tabs.forward();
+        expect(c.read(openNoteIdProvider), 'd');
+      },
+    );
+
+    test(
+      'bulk closing removes only missing and discarded history entries',
+      () async {
+        final c = await _container(['a', 'b', 'c']);
+        final library = c.read(libraryProvider.notifier);
+        final tabs = c.read(openNoteProvider.notifier)
+          ..open('a')
+          ..open('b')
+          ..open('c');
+        library.deleteForever('b');
+        final draft = library.createNote();
+        tabs.open(draft.id);
+        tabs.closeOtherTabs('c');
+        expect(c.read(openNoteProvider).history, ['a', 'c']);
+        expect(c.read(openNoteProvider).index, 1);
+        tabs.closeTab('c');
+        expect(c.read(openNoteIdProvider), isNull);
+        tabs.back();
+        expect(c.read(openNoteIdProvider), 'c');
+      },
+    );
+
     test('close others, close to the right and reopen closed tabs', () async {
       final c = await _container(['a', 'b', 'c', 'd']);
       final tabs = c.read(openNoteProvider.notifier);
@@ -127,7 +177,66 @@ void main() {
     });
   });
 
+  test(
+    'new notes ignore synthetic tag parents and inherit real tags',
+    () async {
+      final c = await _container([]);
+      final nav = c.read(navFilterProvider.notifier);
+      nav.select(const NavFilter.tag('path:work'));
+      expect(createNoteInContext(c, title: 'Parent').tagIds, isEmpty);
+      final tag = c.read(libraryProvider.notifier).createTag('work/project');
+      nav.select(NavFilter.tag(tag.id));
+      expect(createNoteInContext(c, title: 'Project').tagIds, [tag.id]);
+    },
+  );
+
   group('find in note', () {
+    testWidgets('enabled find toggles stay visible as the bar narrows', (
+      tester,
+    ) async {
+      final controller = SyntaxController(text: 'text', palette: Palettes.dark);
+      final width = ValueNotifier(500.0);
+      addTearDown(controller.dispose);
+      addTearDown(width.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.build(Palettes.dark),
+          home: Scaffold(
+            body: ValueListenableBuilder(
+              valueListenable: width,
+              builder: (_, value, child) =>
+                  SizedBox(width: value, child: child),
+              child: FindReplaceBar(
+                controller: controller,
+                replace: false,
+                readOnly: false,
+                onNavigate: (_) {},
+                onChanged: () {},
+                onClose: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Finder toggle(String tooltip) => find.byWidgetPredicate(
+        (w) => w is IconButton && w.tooltip == tooltip,
+      );
+      final word = toggle('Whole word');
+      final regex = toggle('Regular expression');
+      await tester.tap(word);
+      await tester.tap(regex);
+      width.value = 340;
+      await tester.pumpAndSettle();
+      expect(tester.widget<IconButton>(word).isSelected, isTrue);
+      expect(tester.widget<IconButton>(regex).isSelected, isTrue);
+      await tester.tap(word);
+      await tester.pumpAndSettle();
+      expect(word, findsNothing);
+      expect(regex, findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
     test('whole words skip matches inside longer words', () {
       const text = 'cat category Cat bobcat çat';
       expect(findTextMatches(text, 'cat'), hasLength(4));

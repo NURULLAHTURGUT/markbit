@@ -57,6 +57,23 @@ class _NoteTabsState extends ConsumerState<NoteTabs> {
     super.dispose();
   }
 
+  void _onWheel(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent || !_scroll.hasClients) return;
+    final dy = event.scrollDelta.dy;
+    if (dy == 0) return;
+    final pos = _scroll.position;
+    if (pos.maxScrollExtent <= pos.minScrollExtent) return;
+    GestureBinding.instance.pointerSignalResolver.register(event, (_) {
+      if (!_scroll.hasClients) return;
+      final p = _scroll.position;
+      final target = (p.pixels + dy).clamp(
+        p.minScrollExtent,
+        p.maxScrollExtent,
+      );
+      if (target != p.pixels) _scroll.jumpTo(target);
+    });
+  }
+
   /// Scrolls a newly activated tab into view when the strip overflows.
   void _reveal(String? id) {
     if (id == _revealed) return;
@@ -138,89 +155,92 @@ class _NoteTabsState extends ConsumerState<NoteTabs> {
                           final share =
                               constraints.maxWidth / tabs.length - _slotExtra;
                           final width = share.clamp(_minTabWidth, _tabWidth);
-                          return SingleChildScrollView(
-                            controller: _scroll,
-                            scrollDirection: Axis.horizontal,
-                            clipBehavior: Clip.none,
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                for (var i = 0; i < tabs.length; i++)
-                                  _TabSlot(
-                                    key: i == activeIndex ? _activeKey : null,
-                                    id: tabs[i],
-                                    title: info[tabs[i]]!.$1,
-                                    // Separators sit between idle tabs only,
-                                    // never beside the active card.
-                                    divider:
-                                        i != activeIndex &&
-                                        i + 1 != activeIndex &&
-                                        i != tabs.length - 1,
-                                    onDrop: (dragged) => ref
-                                        .read(openNoteProvider.notifier)
-                                        .moveTab(dragged, i),
-                                    child: _NoteTab(
-                                      width: width,
+                          return Listener(
+                            onPointerSignal: _onWheel,
+                            child: SingleChildScrollView(
+                              controller: _scroll,
+                              scrollDirection: Axis.horizontal,
+                              clipBehavior: Clip.none,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  for (var i = 0; i < tabs.length; i++)
+                                    _TabSlot(
+                                      key: i == activeIndex ? _activeKey : null,
+                                      id: tabs[i],
                                       title: info[tabs[i]]!.$1,
-                                      locked: info[tabs[i]]!.$2,
-                                      saveFailed: persistence.hasFailed(
-                                        'note:${tabs[i]}',
+                                      // Separators sit between idle tabs only,
+                                      // never beside the active card.
+                                      divider:
+                                          i != activeIndex &&
+                                          i + 1 != activeIndex &&
+                                          i != tabs.length - 1,
+                                      onDrop: (dragged) => ref
+                                          .read(openNoteProvider.notifier)
+                                          .moveTab(dragged, i),
+                                      child: _NoteTab(
+                                        width: width,
+                                        title: info[tabs[i]]!.$1,
+                                        locked: info[tabs[i]]!.$2,
+                                        saveFailed: persistence.hasFailed(
+                                          'note:${tabs[i]}',
+                                        ),
+                                        unsaved:
+                                            unsaved.contains(tabs[i]) ||
+                                            persistence.isPending(
+                                              'note:${tabs[i]}',
+                                            ),
+                                        active: i == activeIndex,
+                                        onOpen: () => open(tabs[i]),
+                                        onClose: () {
+                                          ref
+                                              .read(persistenceProvider)
+                                              .flushEditors();
+                                          ref
+                                              .read(openNoteProvider.notifier)
+                                              .closeTab(tabs[i]);
+                                        },
+                                        onCloseOthers: tabs.length < 2
+                                            ? null
+                                            : () {
+                                                ref
+                                                    .read(persistenceProvider)
+                                                    .flushEditors();
+                                                ref
+                                                    .read(
+                                                      openNoteProvider.notifier,
+                                                    )
+                                                    .closeOtherTabs(tabs[i]);
+                                              },
+                                        onCloseRight: i == tabs.length - 1
+                                            ? null
+                                            : () {
+                                                ref
+                                                    .read(persistenceProvider)
+                                                    .flushEditors();
+                                                ref
+                                                    .read(
+                                                      openNoteProvider.notifier,
+                                                    )
+                                                    .closeTabsToRight(tabs[i]);
+                                              },
+                                        onSplit: i == activeIndex
+                                            ? null
+                                            : () {
+                                                ref
+                                                    .read(persistenceProvider)
+                                                    .flushEditors();
+                                                ref
+                                                    .read(
+                                                      openNoteProvider.notifier,
+                                                    )
+                                                    .split(tabs[i]);
+                                              },
                                       ),
-                                      unsaved:
-                                          unsaved.contains(tabs[i]) ||
-                                          persistence.isPending(
-                                            'note:${tabs[i]}',
-                                          ),
-                                      active: i == activeIndex,
-                                      onOpen: () => open(tabs[i]),
-                                      onClose: () {
-                                        ref
-                                            .read(persistenceProvider)
-                                            .flushEditors();
-                                        ref
-                                            .read(openNoteProvider.notifier)
-                                            .closeTab(tabs[i]);
-                                      },
-                                      onCloseOthers: tabs.length < 2
-                                          ? null
-                                          : () {
-                                              ref
-                                                  .read(persistenceProvider)
-                                                  .flushEditors();
-                                              ref
-                                                  .read(
-                                                    openNoteProvider.notifier,
-                                                  )
-                                                  .closeOtherTabs(tabs[i]);
-                                            },
-                                      onCloseRight: i == tabs.length - 1
-                                          ? null
-                                          : () {
-                                              ref
-                                                  .read(persistenceProvider)
-                                                  .flushEditors();
-                                              ref
-                                                  .read(
-                                                    openNoteProvider.notifier,
-                                                  )
-                                                  .closeTabsToRight(tabs[i]);
-                                            },
-                                      onSplit: i == activeIndex
-                                          ? null
-                                          : () {
-                                              ref
-                                                  .read(persistenceProvider)
-                                                  .flushEditors();
-                                              ref
-                                                  .read(
-                                                    openNoteProvider.notifier,
-                                                  )
-                                                  .split(tabs[i]);
-                                            },
                                     ),
-                                  ),
-                              ],
+                                ],
+                              ),
                             ),
                           );
                         },

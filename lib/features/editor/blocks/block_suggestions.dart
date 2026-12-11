@@ -13,7 +13,7 @@ enum _SpecialCommand {
   final IconData icon;
 }
 
-typedef _Suggestion = ({String label, Object command, IconData? icon});
+typedef _Suggestion = ({String label, Object? command, IconData? icon});
 typedef _CreateWikiNote = ({String title});
 
 class _Suggestions extends ChangeNotifier {
@@ -86,32 +86,95 @@ class _Suggestions extends ChangeNotifier {
 
 extension _BlockSuggestions on BlockEditorState {
   static final _wikiTrigger = RegExp(r'\[\[([^\[\]\r\n]*)$');
-  static final _slashTrigger = RegExp(r'^/([^/\n]*)$');
+  static final _slashTrigger = RegExp(r'(?:^|\s)/([^/\r\n]*)$');
   static final _word = RegExp(r'[\w-]+$');
 
-  List<_Suggestion> _commandSuggestions(String query) => [
-    for (final type in BlockType.values)
-      if (type != BlockType.raw &&
-          type != BlockType.html &&
-          (type != BlockType.image || widget.onInsertImage != null))
-        (
-          label: context.tr(type.label),
-          command: type,
-          icon: _blockTypeIcon(type),
-        ),
-    for (final command in _SpecialCommand.values)
-      (label: context.tr(command.label), command: command, icon: command.icon),
-  ].where((item) => item.label.toLowerCase().contains(query)).toList();
+  static const _commandAliases = <Object, List<String>>{
+    BlockType.paragraph: ['paragraph', 'text'],
+    BlockType.heading1: ['h1', 'heading 1'],
+    BlockType.heading2: ['h2', 'heading 2'],
+    BlockType.heading3: ['h3', 'heading 3'],
+    BlockType.heading4: ['h4', 'heading 4'],
+    BlockType.heading5: ['h5', 'heading 5'],
+    BlockType.heading6: ['h6', 'heading 6'],
+    BlockType.bulleted: ['ul', 'bullet list'],
+    BlockType.numbered: ['ol', 'ordered list', 'numbered list'],
+    BlockType.todo: ['todo', 'task', 'checklist'],
+    BlockType.quote: ['quote', 'blockquote'],
+    BlockType.code: ['code', 'fence'],
+    BlockType.divider: ['hr', 'divider', 'horizontal rule'],
+    BlockType.image: ['img', 'image'],
+    BlockType.table: ['table'],
+    _SpecialCommand.math: ['math', 'equation'],
+    _SpecialCommand.mermaid: ['mermaid', 'diagram'],
+    _SpecialCommand.callout: ['callout'],
+    _SpecialCommand.chart: ['chart'],
+    _SpecialCommand.mindmap: ['mind map', 'mindmap'],
+    _SpecialCommand.footnote: ['footnote'],
+  };
+
+  List<_Suggestion> _commandSuggestions(String query) =>
+      [
+            for (final type in BlockType.values)
+              if (type != BlockType.raw &&
+                  type != BlockType.html &&
+                  (type != BlockType.image || widget.onInsertImage != null))
+                (
+                  label: context.tr(type.label),
+                  command: type,
+                  icon: _blockTypeIcon(type),
+                ),
+            for (final command in _SpecialCommand.values)
+              (
+                label: context.tr(command.label),
+                command: command,
+                icon: command.icon,
+              ),
+          ]
+          .where(
+            (item) =>
+                item.label.toLowerCase().contains(query) ||
+                _commandAliases[item.command]!.any(
+                  (alias) => alias.startsWith(query),
+                ),
+          )
+          .toList();
 
   List<_Suggestion> _noteSuggestions(String query, {bool wiki = false}) {
     final title = query.trim();
     final lower = title.toLowerCase();
-    final titles = (widget.completionNoteTitles?.call() ?? []).toSet();
+    final notes = widget.completionNotes?.call().toList();
+    final titles = notes == null
+        ? (widget.completionNoteTitles?.call() ?? []).toSet()
+        : {for (final note in notes) note.title};
+    // Notes that share a title show where they live and link by id, so the
+    // link opens the note the user picked rather than the first match.
+    final shared = <String, int>{};
+    for (final note in notes ?? const <CompletionNote>[]) {
+      final key = note.title.toLowerCase();
+      shared[key] = (shared[key] ?? 0) + 1;
+    }
     return [
-      ...titles
-          .where((title) => title.toLowerCase().contains(lower))
-          .take(100)
-          .map((title) => (label: title, command: title, icon: null)),
+      if (notes == null)
+        ...titles
+            .where((title) => title.toLowerCase().contains(lower))
+            .take(100)
+            .map((title) => (label: title, command: title, icon: null))
+      else
+        ...notes
+            .where((note) => note.title.toLowerCase().contains(lower))
+            .take(100)
+            .map(
+              (note) => (shared[note.title.toLowerCase()] ?? 0) > 1
+                  ? (
+                      label: note.place.isEmpty
+                          ? note.title
+                          : '${note.title} · ${note.place}',
+                      command: (id: note.id, title: note.title),
+                      icon: null,
+                    )
+                  : (label: note.title, command: note.title, icon: null),
+            ),
       if (wiki &&
           widget.onCreateWikiNote != null &&
           title.isNotEmpty &&
@@ -145,10 +208,13 @@ extension _BlockSuggestions on BlockEditorState {
         ),
       );
     } else if (_slashTrigger.firstMatch(before) case final slash?) {
+      final matches = _commandSuggestions(slash[1]!.trim().toLowerCase());
       _suggestions.show(
         field,
-        _commandSuggestions(slash[1]!.trim().toLowerCase()),
-        trigger: TextRange(start: slash.start, end: caret),
+        matches.isEmpty
+            ? [(label: context.tr('No results'), command: null, icon: null)]
+            : matches,
+        trigger: TextRange(start: caret - slash[1]!.length - 1, end: caret),
       );
     } else if (_suggestions.field == field && _suggestions.manual) {
       _showManualSuggestions(
@@ -188,7 +254,7 @@ extension _BlockSuggestions on BlockEditorState {
       return true;
     }
     final items = _suggestions.items;
-    if (items.isEmpty) return false;
+    if (items.isEmpty || items.first.command == null) return false;
     if (key == LogicalKeyboardKey.arrowDown ||
         key == LogicalKeyboardKey.arrowUp) {
       final change = key == LogicalKeyboardKey.arrowDown ? 1 : -1;
@@ -236,11 +302,33 @@ extension _BlockSuggestions on BlockEditorState {
         );
         field.focus.requestFocus();
         if (command is _CreateWikiNote) widget.onCreateWikiNote?.call(title);
+      case (id: final String id, title: final String title):
+        c.replace(
+          range.start,
+          range.end,
+          RichText(title, [
+            Mark(0, title.length, MarkType.link, wiki: 'id:$id'),
+          ]),
+        );
+        field.focus.requestFocus();
       case BlockType.image:
-        if (!range.isCollapsed) c.replace(range.start, range.end, RichText(''));
-        widget.onInsertImage?.call();
+        final original = c.rich;
+        widget.onInsertImage?.call(() {
+          if (!mounted ||
+              _activeField != field ||
+              !identical(c.rich, original)) {
+            return false;
+          }
+          if (!range.isCollapsed) {
+            c.replace(range.start, range.end, RichText(''));
+          }
+          return true;
+        });
       case final BlockType type:
         if (address.$2 != null || !type.hasText && remaining.text.isNotEmpty) {
+          if (!range.isCollapsed) {
+            c.replace(range.start, range.end, RichText(''));
+          }
           _insertBlocks([
             Block(
               type: type,
@@ -339,12 +427,16 @@ extension _BlockSuggestions on BlockEditorState {
                   itemExtent: Density.row,
                   itemCount: items.length,
                   itemBuilder: (context, index) => AppPressable(
-                    onTap: () => _chooseSuggestion(items[index]),
+                    onTap: items[index].command == null
+                        ? null
+                        : () => _chooseSuggestion(items[index]),
                     builder: (context, state) => Container(
                       alignment: Alignment.centerLeft,
                       padding: const EdgeInsets.symmetric(horizontal: Sp.md),
                       decoration: BoxDecoration(
-                        color: _suggestions.index == index || state.hover
+                        color:
+                            !state.disabled &&
+                                (_suggestions.index == index || state.hover)
                             ? p.menuHover
                             : null,
                         borderRadius: BorderRadius.circular(Rad.sm),
@@ -359,7 +451,7 @@ extension _BlockSuggestions on BlockEditorState {
                               items[index].label,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                color: p.text,
+                                color: state.disabled ? p.textMuted : p.text,
                                 fontSize: Fs.small,
                               ),
                             ),

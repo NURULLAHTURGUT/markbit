@@ -2,12 +2,15 @@ import '../../core/widgets/hover_reveal.dart';
 import '../../core/widgets/kit/tooltip.dart';
 import '../../core/widgets/app_menu_item.dart';
 import '../../core/widgets/window_frame.dart';
+
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+
 import '../../application/persistence_coordinator.dart';
 import '../../application/collections.dart';
 import '../dialogs/task_dashboard.dart';
 import '../dialogs/calendar_view.dart';
 import '../../core/l10n/app_strings.dart';
+
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -97,7 +100,14 @@ class _SidebarState extends ConsumerState<Sidebar> {
         f.kind == NavKind.status ||
         f.kind == NavKind.tag ||
         f.kind == NavKind.canvas;
-    ref.read(notesOverviewProvider.notifier).set(cards);
+    final listVisible =
+        MediaQuery.sizeOf(context).width >= Breakpoints.compact &&
+        ref.read(noteListVisibleProvider) &&
+        !ref.read(focusModeProvider) &&
+        !ref.read(notesOverviewProvider);
+    ref
+        .read(notesOverviewProvider.notifier)
+        .set(cards && (!listVisible || f.kind == NavKind.canvas));
     if (cards) {
       ref.read(searchTextProvider.notifier).set('');
       ref.read(focusModeProvider.notifier).set(false);
@@ -582,9 +592,7 @@ class _SidebarState extends ConsumerState<Sidebar> {
                           tooltip: [
                             context.tr('Search notes'),
                             ref
-                                .watch(
-                                  shortcutsProvider,
-                                )[AppShortcut.commandPalette]
+                                .watch(shortcutsProvider)[AppShortcut.quickOpen]
                                 ?.label,
                           ].nonNulls.join('   '),
                           onPressed: () => showCommandPalette(context),

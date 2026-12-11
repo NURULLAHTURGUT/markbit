@@ -44,36 +44,36 @@ class _NoteInfoState extends ConsumerState<NoteInfo> {
     final body = widget.body;
     final progress = taskProgress(body);
     final backlinks = library.backlinkReferencesTo(note).toList();
+    final outgoing = library.outgoingLinksFrom(note, body: body);
     final mentions = _mentionsExpanded
         ? library.unlinkedMentionsTo(note).take(50).toList()
         : const [];
     final notebook = library.notebook(note.notebookId);
     final dates = MaterialLocalizations.of(context);
     final words = wordCount(body);
+    final lines = '\n'.allMatches(body).length + 1;
     final minutes = (words / 200).ceil();
+    final created = note.createdAt.toLocal();
+    final updated = note.updatedAt.toLocal();
+    String formatTimestamp(DateTime dt) =>
+        '${dates.formatShortDate(dt)} ${dates.formatTimeOfDay(TimeOfDay.fromDateTime(dt))}';
     final info = <(String, String, IconData)>[
+      (context.tr('Created'), formatTimestamp(created), LucideIcons.calendar),
+      (context.tr('Updated'), formatTimestamp(updated), LucideIcons.clock),
       (
-        'Created',
-        dates.formatShortDate(note.createdAt.toLocal()),
-        LucideIcons.calendar,
-      ),
-      (
-        'Updated',
-        dates.formatShortDate(note.updatedAt.toLocal()),
-        LucideIcons.clock,
-      ),
-      (
-        'Notebook',
+        context.tr('Notebook'),
         notebook?.isInbox == true
             ? context.tr('General')
             : notebook?.name ?? context.tr('No notebook'),
         LucideIcons.folder,
       ),
       (
-        'Reading time',
+        context.tr('Reading time'),
         context.tr('{n} min', {'n': dates.formatDecimal(minutes)}),
         LucideIcons.bookOpen,
       ),
+      (context.tr('Lines'), dates.formatDecimal(lines), LucideIcons.alignLeft),
+      ('ID', note.id, LucideIcons.hash),
     ];
 
     return ListView(
@@ -103,7 +103,7 @@ class _NoteInfoState extends ConsumerState<NoteInfo> {
         ),
         Divider(height: 1, color: p.separator),
         for (final (label, value, icon) in info)
-          _InspectorRow(icon: icon, label: context.tr(label), value: value),
+          _InspectorRow(icon: icon, label: label, value: value),
         Divider(height: 1, color: p.separator),
         Padding(
           padding: const EdgeInsets.fromLTRB(Sp.lg, Sp.md, Sp.lg, Sp.xs),
@@ -132,7 +132,42 @@ class _NoteInfoState extends ConsumerState<NoteInfo> {
             label: linked.note.displayTitle,
             icon: LucideIcons.arrowUpLeft,
             excerpt: linked.excerpt,
-            onTap: () => widget.onOpenNote(linked.note.id),
+            onTap: () {
+              ref
+                  .read(libraryProvider.notifier)
+                  .queueReveal(linked.note.id, linked.start, linked.end);
+              widget.onOpenNote(linked.note.id);
+            },
+          ),
+        const SizedBox(height: Sp.sm),
+        Divider(height: 1, color: p.separator),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(Sp.lg, Sp.md, Sp.lg, Sp.xs),
+          child: Text(
+            context.tr('Outgoing links'),
+            style: TextStyle(
+              color: p.text,
+              fontSize: Fs.small,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+        if (outgoing.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: Sp.lg,
+              vertical: Sp.xs,
+            ),
+            child: Text(
+              context.tr('No outgoing links'),
+              style: TextStyle(color: p.textMuted, fontSize: Fs.caption),
+            ),
+          ),
+        for (final target in outgoing)
+          _InspectorRow(
+            label: target.displayTitle,
+            icon: LucideIcons.arrowUpRight,
+            onTap: () => widget.onOpenNote(target.id),
           ),
         const SizedBox(height: Sp.sm),
         Divider(height: 1, color: p.separator),
@@ -162,7 +197,12 @@ class _NoteInfoState extends ConsumerState<NoteInfo> {
             label: mention.note.displayTitle,
             icon: LucideIcons.arrowUpLeft,
             excerpt: mention.excerpt,
-            onTap: () => widget.onOpenNote(mention.note.id),
+            onTap: () {
+              ref
+                  .read(libraryProvider.notifier)
+                  .queueReveal(mention.note.id, mention.start, mention.end);
+              widget.onOpenNote(mention.note.id);
+            },
             action: AppButton.secondary(
               label: context.tr('Link'),
               size: AppButtonSize.xs,

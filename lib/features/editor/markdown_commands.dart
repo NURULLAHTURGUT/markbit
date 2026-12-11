@@ -493,13 +493,13 @@ abstract final class MarkdownCommands {
     );
   }
 
-  static void insert(TextEditingController c, String snippet) {
+  static void insert(TextEditingController c, String snippet, {int? cursor}) {
     final text = c.text;
     final r = _range(c);
     _set(
       c,
       text.replaceRange(r.start, r.end, snippet),
-      TextSelection.collapsed(offset: r.start + snippet.length),
+      TextSelection.collapsed(offset: r.start + (cursor ?? snippet.length)),
     );
   }
 

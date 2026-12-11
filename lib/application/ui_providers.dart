@@ -1,10 +1,13 @@
 import 'package:flutter/widgets.dart' show FocusNode;
+
 import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/l10n/app_strings.dart';
 import '../data/models/app_settings.dart';
+import '../data/models/library_models.dart';
 import '../data/models/note.dart';
 import '../domain/search_query.dart';
 
@@ -261,6 +264,45 @@ final activeEditorNoteIdProvider = Provider<String?>((ref) {
       : opened.current;
 });
 
+final templateTargetProvider = Provider<String?>((ref) {
+  if (ref.watch(notesOverviewProvider)) return null;
+  final id = ref.watch(activeEditorNoteIdProvider);
+  if (id == null) return null;
+  final note = ref.watch(noteProvider(id));
+  if (note == null || note.trashed || note.kind == NoteKind.canvas) return null;
+  if (note.isLocked && !ref.watch(noteVaultProvider).containsKey(id)) {
+    return null;
+  }
+  if (note.kind == NoteKind.markdown &&
+      ref.watch(noteUiProvider(id).select((s) => s.mode)) == ViewMode.preview) {
+    return null;
+  }
+  return id;
+});
+
+class TemplateInsertion {
+  TemplateInsertion(this.noteId, this.template);
+
+  final String noteId;
+  final NoteTemplate template;
+}
+
+class TemplateInsertionNotifier extends Notifier<TemplateInsertion?> {
+  @override
+  TemplateInsertion? build() => null;
+
+  void insert(String noteId, NoteTemplate template) {
+    if (ref.read(templateTargetProvider) == noteId) {
+      state = TemplateInsertion(noteId, template);
+    }
+  }
+}
+
+final templateInsertionProvider =
+    NotifierProvider<TemplateInsertionNotifier, TemplateInsertion?>(
+      TemplateInsertionNotifier.new,
+    );
+
 class NoteUiState {
   const NoteUiState({
     required this.mode,
@@ -268,10 +310,12 @@ class NoteUiState {
     this.outline = false,
     this.search = false,
     this.replace = false,
+    this.findRequest = 0,
     this.aiWidth = 360,
   });
   final ViewMode mode;
   final bool ai, outline, search, replace;
+  final int findRequest;
   final double aiWidth;
   NoteUiState copyWith({
     ViewMode? mode,
@@ -279,6 +323,7 @@ class NoteUiState {
     bool? outline,
     bool? search,
     bool? replace,
+    int? findRequest,
     double? aiWidth,
   }) => NoteUiState(
     mode: mode ?? this.mode,
@@ -286,6 +331,7 @@ class NoteUiState {
     outline: outline ?? this.outline,
     search: search ?? this.search,
     replace: replace ?? this.replace,
+    findRequest: findRequest ?? this.findRequest,
     aiWidth: aiWidth ?? this.aiWidth,
   );
 }
@@ -309,6 +355,12 @@ class NoteUiNotifier extends Notifier<NoteUiState> {
   void toggleOutline() => outline(!state.outline);
   void search(bool value, {bool? replace}) =>
       state = state.copyWith(search: value, replace: replace);
+  void showFind({required bool replace}) => state = state.copyWith(
+    mode: state.mode == ViewMode.preview ? ViewMode.live : state.mode,
+    search: true,
+    replace: replace,
+    findRequest: state.findRequest + 1,
+  );
   void aiWidth(double value) =>
       state = state.copyWith(aiWidth: value.clamp(320, 640));
   void persistWidth() {
@@ -880,18 +932,16 @@ class OpenNoteNotifier extends Notifier<OpenNoteState> {
     );
   }
 
+  void openSideBySide(String id) {
+    if (state.current == null || state.current == id) return;
+    if (ref.read(libraryProvider).notes[id]?.trashed != false) return;
+    ref.read(persistenceProvider).flushEditors();
+    split(id);
+    ref.read(notesOverviewProvider.notifier).set(false);
+  }
+
   void closeTab(String id) {
-    final tabs = state.tabs.where((t) => t != id).toList();
-    final current = state.current == id ? tabs.lastOrNull : state.current;
-    state = OpenNoteState(
-      current == null ? [] : [current],
-      current == null ? -1 : 0,
-      tabs: tabs,
-      secondaryId: state.secondaryId == id ? null : state.secondaryId,
-    );
-    _persist();
-    _discardIfBlank(id);
-    _remember([id]);
+    if (state.tabs.contains(id)) _closeTabs([id]);
   }
 
   /// Closes every tab except [id], which becomes the open note.
@@ -905,20 +955,50 @@ class OpenNoteNotifier extends Notifier<OpenNoteState> {
     _closeTabs(state.tabs.sublist(at + 1), keep: id);
   }
 
-  void _closeTabs(List<String> ids, {required String keep}) {
+  void _closeTabs(List<String> ids, {String? keep}) {
     if (ids.isEmpty) return;
     final closing = ids.toSet();
-    final current = closing.contains(state.current) ? keep : state.current;
-    state = OpenNoteState(
-      current == null ? [] : [current],
-      current == null ? -1 : 0,
-      tabs: state.tabs.where((t) => !closing.contains(t)).toList(),
-      secondaryId: closing.contains(state.secondaryId)
+    ids.forEach(_discardIfBlank);
+    final notes = ref.read(libraryProvider).notes;
+    bool remains(String id) => !closing.contains(id) && notes.containsKey(id);
+    final tabs = state.tabs.where(remains).toList();
+    var current = state.current;
+    if (!tabs.contains(current)) {
+      final previous = state.tabs.indexOf(current ?? '');
+      final adjacent = state.tabs
+          .take(previous < 0 ? 0 : previous)
+          .where(remains)
+          .length;
+      current = tabs.contains(keep)
+          ? keep
+          : tabs.isEmpty
           ? null
-          : state.secondaryId,
+          : tabs[adjacent.clamp(0, tabs.length - 1)];
+    }
+    final history = state.history.where(notes.containsKey).toList();
+    var index =
+        state.history.take(state.index + 1).where(notes.containsKey).length - 1;
+    if (current == null) {
+      // Back can reopen the last note after the final tab closes.
+      index = history.isEmpty ? -1 : history.length;
+    } else if (index < 0 || history[index] != current) {
+      // Keep the forward entries when the adjacent tab changes the current note.
+      index++;
+      if (history.elementAtOrNull(index) != current) {
+        history.insert(index, current);
+      }
+    }
+    final secondary = state.secondaryId;
+    state = OpenNoteState(
+      history,
+      index,
+      tabs: tabs,
+      secondaryId:
+          secondary != null && secondary != current && remains(secondary)
+          ? secondary
+          : null,
     );
     _persist();
-    ids.forEach(_discardIfBlank);
     _remember(ids);
   }
 

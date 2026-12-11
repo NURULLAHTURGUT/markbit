@@ -2,6 +2,8 @@
 // key falls back to English (see app_strings.dart).
 
 const Map<String, String> ptStrings = {
+  'View: Source': 'Visualização: Código-fonte',
+  'Insert template…': 'Inserir modelo…',
   'Ask about this note': 'Pergunte sobre esta nota',
   '{done}/{total} done': '{done}/{total} concluídas',
   'In progress': 'Em andamento',
@@ -10,6 +12,10 @@ const Map<String, String> ptStrings = {
   'Tasks done': 'Tarefas concluídas',
   'Backlinks': 'Backlinks',
   'No backlinks': 'Nenhum backlink',
+  '1 backlink': '1 backlink',
+  '{n} backlinks': '{n} backlinks',
+  'Outgoing links': 'Links de saída',
+  'No outgoing links': 'Nenhum link de saída',
   'Commands': 'Comandos',
   'Navigate': 'Navegar',
   'Select': 'Selecionar',
@@ -795,6 +801,7 @@ const Map<String, String> ptStrings = {
   'Previous tab': 'Aba anterior',
   'Search notes and content, or type > for commands':
       'Pesquise notas e conteúdo, ou digite > para comandos',
+  'Search commands…': 'Pesquisar comandos…',
   'Double-click to copy the LaTeX source':
       'Clique duas vezes para copiar o código LaTeX',
   'Footnotes': 'Notas de rodapé',
@@ -1569,6 +1576,7 @@ const Map<String, String> ptStrings = {
   'Type \'/\' for commands': 'Digite "/" para comandos',
   'To-do': 'Tarefa',
   'List': 'Lista',
+  'Code': 'Código',
   'Empty quote': 'Citação vazia',
   'Add block': 'Adicionar bloco',
   'Block actions': 'Ações do bloco',
@@ -2082,4 +2090,7 @@ const Map<String, String> ptStrings = {
   'Ask about this note. @ adds a note or connector, / runs a command':
       'Pergunte sobre esta nota. @ adiciona uma nota ou conector, / executa um comando',
   'Clear search': 'Limpar pesquisa',
+  'Move block up': 'Mover bloco para cima',
+  'Move block down': 'Mover bloco para baixo',
+  'Duplicate block': 'Duplicar bloco',
 };

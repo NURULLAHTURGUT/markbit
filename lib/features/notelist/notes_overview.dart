@@ -4,6 +4,7 @@ import '../../core/widgets/window_frame.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../application/collections.dart';
 import '../../core/util/ids.dart';
+import '../../core/util/platform_info.dart';
 import '../../core/theme/tokens.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
@@ -721,6 +722,11 @@ class _NoteCardState extends ConsumerState<_NoteCard> {
     final touch =
         platform == TargetPlatform.android || platform == TargetPlatform.iOS;
     final selected = selection.enabled && selection.mine;
+    final canSplit =
+        !PlatformInfo.isMobile &&
+        ref.watch(
+          openNoteIdProvider.select((id) => id != null && id != note.id),
+        );
 
     final menu = PopupMenuButton<String>(
       borderRadius: BorderRadius.circular(Rad.md),
@@ -743,6 +749,9 @@ class _NoteCardState extends ConsumerState<_NoteCard> {
         if (action == 'star') notifier.toggleStar(note.id);
         if (action == 'duplicate') {
           notifier.duplicate(note.id);
+        }
+        if (action == 'split') {
+          ref.read(openNoteProvider.notifier).openSideBySide(note.id);
         }
         if (action == 'trash') {
           notifier.trash(note.id);
@@ -780,9 +789,11 @@ class _NoteCardState extends ConsumerState<_NoteCard> {
                 color: danger ? p.danger : p.textMuted,
               ),
               const SizedBox(width: Sp.sm + 2),
-              Text(
-                context.tr(label),
-                style: danger ? TextStyle(color: p.danger) : null,
+              Flexible(
+                child: Text(
+                  context.tr(label),
+                  style: danger ? TextStyle(color: p.danger) : null,
+                ),
               ),
             ],
           ),
@@ -809,6 +820,8 @@ class _NoteCardState extends ConsumerState<_NoteCard> {
                   note.starred ? 'Remove from starred' : 'Add to starred',
                 ),
                 item('duplicate', LucideIcons.copy, 'Duplicate'),
+                if (canSplit)
+                  item('split', LucideIcons.columns2, 'Open side by side'),
                 const PopupMenuDivider(),
                 item(
                   'trash',

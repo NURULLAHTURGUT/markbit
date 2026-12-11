@@ -52,6 +52,7 @@ class CodeTextEditor extends StatefulWidget {
     required this.isCode,
     this.onChanged,
     this.onRun,
+    this.onMoveUpFromTop,
     this.shortcuts = const {},
     this.readOnly = false,
     this.hint = '',
@@ -70,6 +71,7 @@ class CodeTextEditor extends StatefulWidget {
   final bool isCode;
   final ValueChanged<String>? onChanged;
   final VoidCallback? onRun;
+  final VoidCallback? onMoveUpFromTop;
 
   /// Rebound editor shortcuts; missing actions use their defaults.
   final Map<AppShortcut, KeyCombo> shortcuts;
@@ -509,6 +511,31 @@ class _CodeTextEditorState extends State<CodeTextEditor> {
     return _counts = counts;
   }
 
+  bool _isOnFirstLine() {
+    final c = widget.controller;
+    final sel = c.selection;
+    if (!sel.isValid || !sel.isCollapsed) return false;
+    RenderEditable? editable;
+    void find(RenderObject object) {
+      if (editable != null) return;
+      if (object is RenderEditable) {
+        editable = object;
+      } else {
+        object.visitChildren(find);
+      }
+    }
+
+    final root = _fieldKey.currentContext?.findRenderObject();
+    if (root != null) find(root);
+    final render = editable;
+    if (render == null || !render.hasSize) {
+      return !c.text.substring(0, sel.extentOffset).contains('\n');
+    }
+    final here = render.getLocalRectForCaret(sel.extent);
+    final top = render.getLocalRectForCaret(const TextPosition(offset: 0));
+    return (here.top - top.top).abs() < 1;
+  }
+
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (widget.readOnly) return KeyEventResult.ignored;
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
@@ -521,6 +548,16 @@ class _CodeTextEditorState extends State<CodeTextEditor> {
     final unit = widget.isCode ? '    ' : '  ';
     if (c.value.composing.isValid && !c.value.composing.isCollapsed) {
       return KeyEventResult.ignored;
+    }
+
+    if (widget.onMoveUpFromTop != null &&
+        !mod &&
+        !kb.isShiftPressed &&
+        !kb.isAltPressed &&
+        key == LogicalKeyboardKey.arrowUp &&
+        _isOnFirstLine()) {
+      widget.onMoveUpFromTop!();
+      return KeyEventResult.handled;
     }
 
     if (_completionEnabled &&

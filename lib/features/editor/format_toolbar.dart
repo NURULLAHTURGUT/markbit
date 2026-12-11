@@ -1,9 +1,12 @@
 import '../../core/widgets/app_menu_item.dart';
+
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+
 import '../../domain/colored_text.dart';
 import '../../domain/markdown_callout.dart';
 import '../../domain/visual_block.dart';
 import '../../core/l10n/app_strings.dart';
+
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
@@ -18,6 +21,7 @@ import 'table_commands.dart';
 import '../../core/widgets/kit/modal.dart';
 import '../../core/widgets/kit/pressable.dart';
 import 'blocks/block_editor.dart';
+import '../../application/shortcuts.dart';
 
 /// Markdown actions in a single fixed row above the editor content.
 /// Actions that do not fit move into a trailing "More" menu.
@@ -33,6 +37,7 @@ class FormatToolbar extends StatelessWidget {
     this.onInsertVisual,
     this.pickNoteLinks,
     this.live,
+    this.shortcuts = const {},
   });
 
   final TextEditingController controller;
@@ -44,6 +49,12 @@ class FormatToolbar extends StatelessWidget {
   final ValueChanged<VisualKind>? onInsertVisual;
   final BlockEditorHandle? live;
   final Future<List<(String, String)>?> Function()? pickNoteLinks;
+
+  /// Rebound shortcuts, shown in tooltips; missing actions use defaults.
+  final Map<AppShortcut, KeyCombo> shortcuts;
+
+  String _keys(AppShortcut action) =>
+      (shortcuts[action] ?? action.defaultCombo).label;
 
   void _run(void Function(TextEditingController c) action) {
     action(controller);
@@ -236,11 +247,10 @@ class FormatToolbar extends StatelessWidget {
   /// Insert a table, or edit the one at the caret (rows, columns, alignment).
   Future<void> _tableMenu(BuildContext context, BuildContext anchor) async {
     final saved = controller.selection;
-    final inTable =
-        live?.target?.table == true ||
-        live == null &&
-            saved.isValid &&
-            MarkdownTable.at(controller.text, saved.baseOffset) != null;
+    final sourceTable = live == null && saved.isValid
+        ? MarkdownTable.at(controller.text, saved.baseOffset)
+        : null;
+    final inTable = live?.target?.table == true || sourceTable != null;
     final box = anchor.findRenderObject() as RenderBox?;
     final overlay =
         Overlay.of(context).context.findRenderObject() as RenderBox?;
@@ -250,18 +260,23 @@ class FormatToolbar extends StatelessWidget {
       ancestor: overlay,
     );
     final p = context.palette;
-    PopupMenuItem<Object> item(Object value, IconData icon, String label) =>
-        AppMenuItem<Object>(
-          value: value,
-          height: 36,
-          child: Row(
-            children: [
-              Icon(icon, size: 17, color: p.textMuted),
-              const SizedBox(width: Sp.md),
-              Text(label),
-            ],
-          ),
-        );
+    PopupMenuItem<Object> item(
+      Object value,
+      IconData icon,
+      String label, {
+      bool enabled = true,
+    }) => AppMenuItem<Object>(
+      value: value,
+      enabled: enabled,
+      height: 36,
+      child: Row(
+        children: [
+          Icon(icon, size: 17, color: p.textMuted),
+          const SizedBox(width: Sp.md),
+          Text(label),
+        ],
+      ),
+    );
     final choice = await showMenu<Object>(
       context: context,
       position: RelativeRect.fromRect(
@@ -278,7 +293,13 @@ class FormatToolbar extends StatelessWidget {
           const PopupMenuDivider(),
           for (final (op, icon, label) in blockTableActions) ...[
             if (op == TableOp.alignLeft) const PopupMenuDivider(),
-            item(op, icon, context.tr(label)),
+            item(
+              op,
+              icon,
+              context.tr(label),
+              enabled:
+                  live?.canTableAction(op) ?? op.allowedInRow(sourceTable!.row),
+            ),
           ],
         ],
       ],
@@ -345,7 +366,7 @@ class FormatToolbar extends StatelessWidget {
       tooltip: context.tr('Block type'),
       position: PopupMenuPosition.under,
       borderRadius: BorderRadius.circular(Rad.md),
-      onSelected: editor.convert,
+      onSelected: editor.pickBlockType,
       itemBuilder: (_) => [
         for (final type in BlockType.values)
           AppMenuItem(
@@ -455,6 +476,7 @@ class FormatToolbar extends StatelessWidget {
               ? () => _run(MarkdownCommands.bold)
               : () => live!.mark(MarkType.bold),
           active: live?.markActive(MarkType.bold) ?? false,
+          shortcut: _keys(AppShortcut.bold),
         ),
         _ToolAction(
           LucideIcons.italic,
@@ -463,6 +485,7 @@ class FormatToolbar extends StatelessWidget {
               ? () => _run(MarkdownCommands.italic)
               : () => live!.mark(MarkType.italic),
           active: live?.markActive(MarkType.italic) ?? false,
+          shortcut: _keys(AppShortcut.italic),
         ),
         _ToolAction(
           LucideIcons.strikethrough,
@@ -471,6 +494,7 @@ class FormatToolbar extends StatelessWidget {
               ? () => _run(MarkdownCommands.strike)
               : () => live!.mark(MarkType.strike),
           active: live?.markActive(MarkType.strike) ?? false,
+          shortcut: _keys(AppShortcut.strike),
         ),
         _ToolAction(
           LucideIcons.highlighter,
@@ -479,6 +503,7 @@ class FormatToolbar extends StatelessWidget {
               ? () => _run(MarkdownCommands.highlight)
               : () => live!.mark(MarkType.highlight),
           active: live?.markActive(MarkType.highlight) ?? false,
+          shortcut: _keys(AppShortcut.highlight),
         ),
       ],
       [
@@ -503,6 +528,7 @@ class FormatToolbar extends StatelessWidget {
           context.tr('Task list (toggle)'),
           live?.toggleTask ?? () => _run(MarkdownCommands.toggleTask),
           active: live?.target?.type == BlockType.todo,
+          shortcut: _keys(AppShortcut.toggleTask),
         ),
         _ToolAction(
           LucideIcons.quote,
@@ -519,6 +545,7 @@ class FormatToolbar extends StatelessWidget {
           context.tr('Link'),
           live?.link ?? () => _run(MarkdownCommands.link),
           active: live?.markActive(MarkType.link) ?? false,
+          shortcut: _keys(AppShortcut.insertLink),
         ),
         _ToolAction(
           LucideIcons.code,
@@ -527,6 +554,7 @@ class FormatToolbar extends StatelessWidget {
               ? () => _run(MarkdownCommands.inlineCode)
               : () => live!.mark(MarkType.code),
           active: live?.markActive(MarkType.code) ?? false,
+          shortcut: _keys(AppShortcut.inlineCode),
         ),
         _ToolAction(
           LucideIcons.braces,
@@ -705,19 +733,15 @@ class FormatToolbar extends StatelessWidget {
           final tableActions = editor?.target?.table != true
               ? <(String, VoidCallback?, double)>[]
               : [
-                  for (final (label, op, enabled) in [
-                    ('+ Row', TableOp.rowBelow, true),
-                    ('+ Column', TableOp.columnRight, true),
-                    ('\u2212 Row', TableOp.deleteRow, editor!.canRemoveRow),
-                    (
-                      '\u2212 Column',
-                      TableOp.deleteColumn,
-                      editor.canRemoveColumn,
-                    ),
+                  for (final (label, op) in [
+                    ('+ Row', TableOp.rowBelow),
+                    ('+ Column', TableOp.columnRight),
+                    ('\u2212 Row', TableOp.deleteRow),
+                    ('\u2212 Column', TableOp.deleteColumn),
                   ])
                     (
                       context.tr(label),
-                      enabled ? () => editor.tableAction(op) : null,
+                      editor!.tableActionCallback(op),
                       _tableActionWidth(context, context.tr(label)),
                     ),
                 ];
@@ -754,12 +778,18 @@ class FormatToolbar extends StatelessWidget {
             if (editor != null) ...[
               AppIconButton(
                 icon: LucideIcons.undo2,
-                tooltip: context.tr('Undo'),
+                tooltip: _withKeys(
+                  context.tr('Undo'),
+                  '${PlatformMod.label}+Z',
+                ),
                 onPressed: editor.canUndo ? editor.undo : null,
               ),
               AppIconButton(
                 icon: LucideIcons.redo2,
-                tooltip: context.tr('Redo'),
+                tooltip: _withKeys(
+                  context.tr('Redo'),
+                  '${PlatformMod.label}+Y',
+                ),
                 onPressed: editor.canRedo ? editor.redo : null,
               ),
               _blockType(context, editor, typeWidth),
@@ -781,7 +811,7 @@ class FormatToolbar extends StatelessWidget {
                     child: Builder(
                       builder: (anchor) => AppIconButton(
                         icon: action.icon,
-                        tooltip: action.label,
+                        tooltip: _withKeys(action.label, action.shortcut),
                         active: action.active,
                         onPressed: action.anchored == null
                             ? action.onPressed
@@ -819,13 +849,23 @@ class FormatToolbar extends StatelessWidget {
                           children: [
                             Icon(entry.icon, size: 18, color: p.textMuted),
                             const SizedBox(width: Sp.md),
-                            Flexible(
+                            Expanded(
                               child: Text(
                                 entry.label,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),
+                            if (entry.shortcut case final keys?) ...[
+                              const SizedBox(width: Sp.md),
+                              Text(
+                                keys,
+                                style: TextStyle(
+                                  fontSize: Fs.caption,
+                                  color: p.textMuted,
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       )
@@ -866,6 +906,10 @@ class FormatToolbar extends StatelessWidget {
   }
 }
 
+/// "Bold (Ctrl+B)": the label with its shortcut, as tooltips show it.
+String _withKeys(String label, String? keys) =>
+    keys == null || keys.isEmpty ? label : '$label ($keys)';
+
 class _ToolAction {
   const _ToolAction(
     this.icon,
@@ -873,10 +917,14 @@ class _ToolAction {
     this.onPressed, {
     this.anchored,
     this.active = false,
+    this.shortcut,
   });
   final IconData icon;
   final String label;
   final bool active;
+
+  /// The key combination shown next to [label], if the action has one.
+  final String? shortcut;
   final VoidCallback onPressed;
 
   /// For actions that open a menu next to their button.

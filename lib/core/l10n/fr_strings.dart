@@ -2,6 +2,8 @@
 // key falls back to English (see app_strings.dart).
 
 const Map<String, String> frStrings = {
+  'View: Source': 'Vue : Source',
+  'Insert template…': 'Insérer un modèle…',
   'Ask about this note': 'Poser une question sur cette note',
   '{done}/{total} done': '{done}/{total} terminées',
   'In progress': 'En cours',
@@ -10,6 +12,10 @@ const Map<String, String> frStrings = {
   'Tasks done': 'Tâches terminées',
   'Backlinks': 'Rétroliens',
   'No backlinks': 'Aucun rétrolien',
+  '1 backlink': '1 rétrolien',
+  '{n} backlinks': '{n} rétroliens',
+  'Outgoing links': 'Liens sortants',
+  'No outgoing links': 'Aucun lien sortant',
   'Commands': 'Commandes',
   'Navigate': 'Naviguer',
   'Select': 'Sélectionner',
@@ -798,6 +804,7 @@ const Map<String, String> frStrings = {
   'Previous tab': 'Onglet précédent',
   'Search notes and content, or type > for commands':
       'Rechercher des notes et du contenu, ou tapez > pour les commandes',
+  'Search commands…': 'Rechercher des commandes…',
   'Double-click to copy the LaTeX source':
       'Double-cliquez pour copier la source LaTeX',
   'Footnotes': 'Notes de bas de page',
@@ -1582,6 +1589,7 @@ const Map<String, String> frStrings = {
   'Type \'/\' for commands': 'Tapez « / » pour les commandes',
   'To-do': 'À faire',
   'List': 'Liste',
+  'Code': 'Code',
   'Empty quote': 'Citation vide',
   'Add block': 'Ajouter un bloc',
   'Block actions': 'Actions du bloc',
@@ -2100,4 +2108,7 @@ const Map<String, String> frStrings = {
   'Ask about this note. @ adds a note or connector, / runs a command':
       'Posez une question sur cette note. @ ajoute une note ou un connecteur, / lance une commande',
   'Clear search': 'Effacer la recherche',
+  'Move block up': 'Déplacer le bloc vers le haut',
+  'Move block down': 'Déplacer le bloc vers le bas',
+  'Duplicate block': 'Dupliquer le bloc',
 };

@@ -2,6 +2,8 @@
 // key falls back to English (see app_strings.dart).
 
 const Map<String, String> ruStrings = {
+  'View: Source': 'Вид: Исходный текст',
+  'Insert template…': 'Вставить шаблон…',
   'Ask about this note': 'Спросить об этой заметке',
   '{done}/{total} done': 'Выполнено {done}/{total}',
   'In progress': 'В работе',
@@ -10,6 +12,10 @@ const Map<String, String> ruStrings = {
   'Tasks done': 'Выполненные задачи',
   'Backlinks': 'Обратные ссылки',
   'No backlinks': 'Нет обратных ссылок',
+  '1 backlink': '1 обратная ссылка',
+  '{n} backlinks': 'Обратных ссылок: {n}',
+  'Outgoing links': 'Исходящие ссылки',
+  'No outgoing links': 'Нет исходящих ссылок',
   'Commands': 'Команды',
   'Navigate': 'Перейти',
   'Select': 'Выбрать',
@@ -788,6 +794,7 @@ const Map<String, String> ruStrings = {
   'Previous tab': 'Предыдущая вкладка',
   'Search notes and content, or type > for commands':
       'Ищите заметки и содержимое или введите > для команд',
+  'Search commands…': 'Поиск команд…',
   'Double-click to copy the LaTeX source':
       'Дважды щёлкните, чтобы скопировать исходник LaTeX',
   'Footnotes': 'Сноски',
@@ -1556,6 +1563,7 @@ const Map<String, String> ruStrings = {
   'Type \'/\' for commands': 'Введите «/» для команд',
   'To-do': 'Дело',
   'List': 'Список',
+  'Code': 'Код',
   'Empty quote': 'Пустая цитата',
   'Add block': 'Добавить блок',
   'Block actions': 'Действия с блоком',
@@ -2069,4 +2077,7 @@ const Map<String, String> ruStrings = {
   'Ask about this note. @ adds a note or connector, / runs a command':
       'Спросите об этой заметке. @ добавляет заметку или коннектор, / запускает команду',
   'Clear search': 'Очистить поиск',
+  'Move block up': 'Переместить блок вверх',
+  'Move block down': 'Переместить блок вниз',
+  'Duplicate block': 'Дублировать блок',
 };

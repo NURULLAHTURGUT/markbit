@@ -24,6 +24,7 @@ import '../../../domain/markdown_callout.dart';
 import '../../../domain/markdown_extras.dart';
 import '../../../domain/markdown_utils.dart';
 import '../../../domain/visual_block.dart';
+import '../../dialogs/dialogs.dart';
 import '../markdown_commands.dart';
 import '../note_tools.dart';
 import '../preview/callout_view.dart';
@@ -45,6 +46,25 @@ part 'block_suggestions.dart';
 part 'block_search.dart';
 part 'block_context_menu.dart';
 part 'block_note_tools.dart';
+part 'block_span.dart';
+
+/// What a closed editor leaves for the next editor of the same document.
+typedef _Session = ({
+  String text,
+  List<_Snapshot> undo,
+  List<_Snapshot> redo,
+  int? block,
+  _Cell? cell,
+  TextSelection? selection,
+  double? offset,
+});
+
+/// Recently closed editors, oldest first.
+final _sessions = <String, _Session>{};
+const _maxSessions = 12;
+
+/// A note offered by wiki-link completion.
+typedef CompletionNote = ({String id, String title, String place});
 
 typedef _Cell = (int, int);
 typedef _FieldKey = (String, _Cell?);
@@ -89,16 +109,19 @@ class BlockEditorHandle extends ValueNotifier<BlockTarget?> {
 
   bool get canUndo => _editor?._undo.isNotEmpty ?? false;
   bool get canRedo => _editor?._redo.isNotEmpty ?? false;
-  bool get canRemoveRow => (_editor?._activeBlock?.table?.rows.length ?? 0) > 1;
-  bool get canRemoveColumn =>
-      (_editor?._activeBlock?.table?.aligns.length ?? 0) > 1;
-  TextSelection get assetSelection =>
-      _editor?._assetSelection ?? const TextSelection.collapsed(offset: -1);
+  bool canTableAction(TableOp op) => _editor?._canEditTable(op) ?? false;
+  VoidCallback? tableActionCallback(TableOp op) =>
+      canTableAction(op) ? () => tableAction(op) : null;
+  TextSelection assetSelection({bool replaceEmpty = false}) =>
+      _editor?._assetSelection(replaceEmpty: replaceEmpty) ??
+      const TextSelection.collapsed(offset: -1);
 
   void undo() => _editor?._restore(redo: false);
   void redo() => _editor?._restore(redo: true);
   void tableAction(TableOp op) => _editor?._editTable(op);
   void convert(BlockType type) => _editor?._convertActive(type);
+  void pickBlockType(BlockType type) =>
+      _editor?._convertActive(type, preserveText: true);
   void cycleHeading() => convert(switch (target?.type) {
     BlockType.heading1 => BlockType.heading2,
     BlockType.heading2 => BlockType.heading3,
@@ -117,7 +140,16 @@ class BlockEditorHandle extends ValueNotifier<BlockTarget?> {
   void insertText(String text) => _editor?._insertText(RichText(text));
   void clearFormatting() => _editor?._clearFormatting();
   void indentList({bool outdent = false}) => _editor?._indentList(outdent);
-  bool get canIndentList => blockType?.isList ?? false;
+  bool get canIndentList {
+    final editor = _editor;
+    if (editor != null && editor._selected.length > 1) {
+      return editor._blocks.any(
+        (block) => editor._selected.contains(block.id) && block.type.canIndent,
+      );
+    }
+    return blockType?.isList ?? false;
+  }
+
   bool markActive(MarkType type) => target?.controller.hasMark(type) ?? false;
   void insertBlock(String source, {bool activate = true}) =>
       _editor?._insertBlocks(parseBlocks(source), activate: activate);
@@ -148,8 +180,8 @@ class BlockEditorHandle extends ValueNotifier<BlockTarget?> {
       next?.table,
       canUndo,
       canRedo,
-      canRemoveRow,
-      canRemoveColumn,
+      canTableAction(TableOp.deleteRow),
+      canTableAction(TableOp.deleteColumn),
       MarkType.values.fold(
         0,
         (mask, type) =>
@@ -190,8 +222,11 @@ class BlockEditor extends StatefulWidget {
     this.menuActions,
     this.onPaste,
     this.completionNoteTitles,
+    this.completionNotes,
     this.onCreateWikiNote,
     this.shortcuts = const {},
+    this.sessionKey,
+    this.onExitTop,
   });
 
   final TextEditingController controller;
@@ -207,12 +242,26 @@ class BlockEditor extends StatefulWidget {
   final AutoScrollController scrollController;
   final VoidCallback? onRunAtCursor;
   final bool runnerBusy;
-  final VoidCallback? onInsertImage;
+  final void Function([bool Function()? prepare])? onInsertImage;
   final BlockMenuActions? menuActions;
   final Future<void> Function()? onPaste;
   final Iterable<String> Function()? completionNoteTitles;
+
+  /// Notes offered by `[[` completion, with the place each one lives in.
+  /// Used instead of [completionNoteTitles] so notes that share a title can
+  /// be told apart and linked by id.
+  final Iterable<CompletionNote> Function()? completionNotes;
   final ValueChanged<String>? onCreateWikiNote;
   final Map<AppShortcut, KeyCombo> shortcuts;
+
+  /// Identifies the document (a note id). When an editor for the same key
+  /// opens again on unchanged text, after a tab switch or a trip to another
+  /// view, it gets back its undo history, scroll position and caret.
+  final String? sessionKey;
+
+  /// Up arrow on the first line of the first block; the note editor moves
+  /// the caret to the title.
+  final VoidCallback? onExitTop;
 
   @override
   State<BlockEditor> createState() => BlockEditorState();
@@ -268,6 +317,7 @@ class BlockEditorState extends State<BlockEditor> {
   List<Footnote> _footnotes = const [];
   Timer? _writeTimer;
   _FieldKey? _active;
+  _BlockField? _emptySelectAllField;
   _FieldKey? _lastTyped;
   _FieldKey? _searchField;
   TextRange? _searchRange;
@@ -277,9 +327,11 @@ class BlockEditorState extends State<BlockEditor> {
   bool _loading = false;
   bool _publishScheduled = false;
   String? _selectionAnchor;
+  _Span? _span;
   bool _resizingImage = false;
   String? _pointerStart;
   Offset? _pointerOrigin;
+  int? _pointerOffset;
 
   Block? _block(String id) => switch (_indexes[id]) {
     final int index => _blocks[index],
@@ -318,6 +370,70 @@ class BlockEditorState extends State<BlockEditor> {
     serializeBlocks(_blocks, positions: _positions);
     widget.controller.addListener(_bodyChanged);
     widget.handle._editor = this;
+    _resumeSession();
+  }
+
+  void _resumeSession() {
+    final key = widget.sessionKey;
+    final session = key == null ? null : _sessions.remove(key);
+    // Text edited elsewhere in the meantime makes the history unsafe.
+    if (session == null || session.text != _bodyText) return;
+    _undo.addAll(session.undo);
+    _redo.addAll(session.redo);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final scroll = widget.scrollController;
+      if (session.offset case final offset? when scroll.hasClients) {
+        scroll.jumpTo(offset.clamp(0, scroll.position.maxScrollExtent));
+      }
+      // Only take the caret back when nothing else is being typed in.
+      final focused = FocusManager.instance.primaryFocus?.context;
+      final typing =
+          focused?.findAncestorStateOfType<EditableTextState>() != null;
+      if (session.block case final index?
+          when !typing && !widget.readOnly && index < _blocks.length) {
+        _focusBlock(
+          _blocks[index].id,
+          cell: session.cell,
+          selection: session.selection,
+        );
+      }
+      _publish();
+    });
+  }
+
+  /// The scroll offset when the editor left the tree. The list below has
+  /// already let go of the controller by the time [dispose] runs.
+  double? _closingOffset;
+  _FieldKey? _closingActive;
+  TextSelection? _closingSelection;
+
+  @override
+  void deactivate() {
+    final scroll = widget.scrollController;
+    _closingOffset = scroll.hasClients ? scroll.offset : null;
+    _closingActive = _active;
+    _closingSelection = _activeField?.controller.selection;
+    super.deactivate();
+  }
+
+  void _saveSession() {
+    final key = widget.sessionKey;
+    if (key == null) return;
+    final active = _closingActive ?? _active;
+    _sessions.remove(key);
+    _sessions[key] = (
+      text: _bodyText,
+      undo: List.of(_undo),
+      redo: List.of(_redo),
+      block: active == null ? null : _indexes[active.$1],
+      cell: active?.$2,
+      selection: _closingSelection ?? _activeField?.controller.selection,
+      offset: _closingOffset,
+    );
+    while (_sessions.length > _maxSessions) {
+      _sessions.remove(_sessions.keys.first);
+    }
   }
 
   @override
@@ -346,6 +462,7 @@ class BlockEditorState extends State<BlockEditor> {
     _writeTimer?.cancel();
     widget.controller.removeListener(_bodyChanged);
     _flushDocument(notify: false);
+    _saveSession();
     if (identical(widget.handle._editor, this)) widget.handle._editor = null;
     _suggestions.dispose();
     for (final field in _fields.values) {
@@ -418,6 +535,9 @@ class BlockEditorState extends State<BlockEditor> {
       controller.selection = const TextSelection.collapsed(offset: 0);
       final field = _BlockField(controller, focus);
       focus.addListener(() {
+        if (!focus.hasFocus && _emptySelectAllField == field) {
+          _emptySelectAllField = null;
+        }
         if (!focus.hasFocus || widget.readOnly || _block(key.$1) == null) {
           return;
         }
@@ -432,6 +552,7 @@ class BlockEditorState extends State<BlockEditor> {
       controller.addListener(() {
         if (_loading || _active != key || !focus.hasFocus) return;
         if (selection != controller.selection || text != controller.text) {
+          _emptySelectAllField = null;
           final selectionOnly = text == controller.text;
           selection = controller.selection;
           text = controller.text;
@@ -441,6 +562,7 @@ class BlockEditorState extends State<BlockEditor> {
       });
       if (_searchField == key) controller.searchMatch = _searchRange;
       controller.setSearchRanges(_findRanges[key] ?? []);
+      controller.setSpan(_spanRangeOf(key));
       return field;
     });
   }
@@ -641,11 +763,18 @@ class BlockEditorState extends State<BlockEditor> {
     return _positions[i];
   }
 
-  TextSelection get _assetSelection {
+  TextSelection _assetSelection({required bool replaceEmpty}) {
     _flushDocument();
     final position = _active == null ? null : _position(_active!.$1);
     if (position == null) return const TextSelection.collapsed(offset: -1);
-    return TextSelection.collapsed(offset: position.end);
+    final replace =
+        replaceEmpty &&
+        position.block.type == BlockType.paragraph &&
+        position.block.text.text.isEmpty;
+    return TextSelection(
+      baseOffset: replace ? position.start : position.end,
+      extentOffset: position.end,
+    );
   }
 
   void _syncBodySelection() {
@@ -760,6 +889,19 @@ class BlockEditorState extends State<BlockEditor> {
           distance = d;
         }
       }
+    } else if (rich != null && cell == null) {
+      // A caret (such as a template's {{cursor}}) lands after the visible
+      // text that precedes it in the source, not at the block start.
+      final contentStart =
+          position.start + _contentOffset(block, position.source);
+      if (range.start > contentStart) {
+        final prefix = _bodyText.substring(contentStart, range.start);
+        start = end =
+            (block.type.isCodeLike
+                    ? prefix.replaceAll('\r\n', '\n').length
+                    : parseInline(prefix).text.length)
+                .clamp(0, rich.text.length);
+      }
     }
     if (requestFocus) {
       _clearSearch();
@@ -862,6 +1004,7 @@ class BlockEditorState extends State<BlockEditor> {
       unawaited(_reveal(id));
       return;
     }
+    _clearSpan();
     final address = (id, block.type == BlockType.table ? cell ?? (0, 0) : null);
     final field = _field(block, address.$2);
     final request = ++_focusRequest;
@@ -997,12 +1140,55 @@ class BlockEditorState extends State<BlockEditor> {
     _structureChanged();
   }
 
-  void _convertActive(BlockType type) {
+  void _convertActive(BlockType type, {bool preserveText = false}) {
     if (widget.readOnly) return;
+    // Text types apply to every selected block at once, in one undo step.
+    // Code, tables, dividers and images still act on a single block.
+    if (_selected.length > 1 && type.hasText && !type.isCodeLike) {
+      _remember();
+      for (final block in _blocks.toList()) {
+        if (!_selected.contains(block.id) ||
+            block.type == type ||
+            !block.type.hasText ||
+            block.type.isCodeLike) {
+          continue;
+        }
+        _blocks[_indexes[block.id]!] = block.copy(
+          type: type,
+          indent: type.canIndent ? block.indent : 0,
+          checked: false,
+        );
+      }
+      // Adjacent items of the new list stay one tight list.
+      if (type.isList) {
+        for (var i = 1; i < _blocks.length; i++) {
+          final block = _blocks[i];
+          if (block.type == type &&
+              _blocks[i - 1].type == type &&
+              _selected.contains(block.id) &&
+              _selected.contains(_blocks[i - 1].id)) {
+            _blocks[i] = block.copy(gap: '\n');
+          }
+        }
+      }
+      _structureChanged();
+      return;
+    }
     final block =
         _activeBlock ??
         (_selected.isEmpty ? _blocks.first : _block(_selected.first)!);
-    _convertBlock(block, type);
+    if (preserveText &&
+        block.text.text.isNotEmpty &&
+        (type == BlockType.table || type == BlockType.divider)) {
+      _insertBlocks([
+        Block(
+          type: type,
+          table: type == BlockType.table ? TableData.empty() : null,
+        ),
+      ]);
+    } else {
+      _convertBlock(block, type);
+    }
   }
 
   void _convertBlock(
@@ -1128,6 +1314,7 @@ class BlockEditorState extends State<BlockEditor> {
   }
 
   void _selectOnly(String id) {
+    _clearSpan();
     _active = null;
     _selectionAnchor = id;
     _selected
@@ -1143,6 +1330,7 @@ class BlockEditorState extends State<BlockEditor> {
     final a = _indexes[first];
     final b = _indexes[last];
     if (a == null || b == null) return;
+    _clearSpan();
     _selectionAnchor = first;
     _selected
       ..clear()

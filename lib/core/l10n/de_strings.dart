@@ -1,5 +1,7 @@
 /// German UI translations.
 const Map<String, String> deStrings = {
+  'View: Source': 'Ansicht: Quelltext',
+  'Insert template…': 'Vorlage einfügen…',
   'AI & Code': 'KI und Code',
   'Connections': 'Verbindungen',
   'Maintenance': 'Wartung',
@@ -24,6 +26,10 @@ const Map<String, String> deStrings = {
   'Tasks done': 'Erledigte Aufgaben',
   'Backlinks': 'Rückverweise',
   'No backlinks': 'Keine Rückverweise',
+  '1 backlink': '1 Rückverweis',
+  '{n} backlinks': '{n} Rückverweise',
+  'Outgoing links': 'Ausgehende Verweise',
+  'No outgoing links': 'Keine ausgehenden Verweise',
   'Commands': 'Befehle',
   'Navigate': 'Navigieren',
   'Select': 'Auswählen',
@@ -711,6 +717,7 @@ const Map<String, String> deStrings = {
   'Search models': 'Modelle suchen',
   'Search notes and content, or type > for commands':
       'Notizen und Inhalte durchsuchen oder > für Befehle tippen',
+  'Search commands…': 'Befehle durchsuchen…',
   'Search or create a tag': 'Tag suchen oder erstellen',
   'Search tasks': 'Aufgaben suchen',
   'Search your notes': 'Notizen durchsuchen',
@@ -1145,4 +1152,9 @@ const Map<String, String> deStrings = {
   'Or paste any emoji': 'Oder ein beliebiges Emoji einfügen',
   '1–2 letters': '1–2 Buchstaben',
   'Clear search': 'Suche löschen',
+  'Move block up': 'Block nach oben verschieben',
+  'Move block down': 'Block nach unten verschieben',
+  'Duplicate block': 'Block duplizieren',
+  'List': 'Liste',
+  'Code': 'Code',
 };
