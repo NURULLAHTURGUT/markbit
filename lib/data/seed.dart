@@ -366,6 +366,363 @@ Añade un proveedor en **Ajustes → Asistente de IA** para preguntar sobre esta
 > Consejo: pasa el ratón sobre la portada de arriba para cambiarla o quitarla.
 ''',
   ),
+  'fr': (
+    title: 'Bienvenue dans Markbit',
+    body:
+        '''Markbit réunit vos notes, votre code et vos projets au même endroit. Il fonctionne hors ligne et tout reste sur cet appareil. Cette note est une petite visite guidée : modifiez ce que vous voulez, elle est à vous.
+
+## Écrire
+
+Tapez du Markdown, la mise en forme se fait au fil de la saisie : **gras**, *italique*, `code en ligne`, liens vers d'autres notes comme [[Fibonacci in three languages]], citations et tableaux.
+
+| Raccourci | Action |
+| --- | --- |
+| `Ctrl+K` | Rechercher dans toutes les notes et lancer n'importe quelle commande |
+| `Ctrl+N` | Nouvelle note |
+| `Ctrl+Enter` | Exécuter le bloc de code sous le curseur |
+| `Ctrl+J` | Ouvrir l'assistant IA |
+
+## Exécuter du code
+
+Chaque bloc de code avec un langage a un bouton **Exécuter**. Essayez celui-ci :
+
+```python
+langages = ["Python", "JavaScript", "Go", "Rust", "SQL"]
+for i, langage in enumerate(langages, 1):
+    print(f"{i}. {langage:<11} {'#' * (i * 3)}")
+```
+
+## Planifier
+
+Les cases à cocher sont des tâches. Donnez-leur une échéance ou une priorité depuis leur menu et elles apparaissent dans **Tâches** et dans le **Calendrier**.
+
+- [x] Installer Markbit
+- [ ] Exécuter le bloc Python ci-dessus
+- [ ] Ouvrir **Tâches** dans la barre latérale
+- [ ] Esquisser une idée sur un **Canevas**
+
+## Réfléchir
+
+Les maths fonctionnent en ligne, comme \$e^{i\\pi} + 1 = 0\$, et les diagrammes se dessinent à partir de texte :
+
+```mermaid
+flowchart LR
+  Idée --> Note --> Code --> Résultat
+```
+
+## Demander
+
+Ajoutez un fournisseur d'IA dans **Paramètres → Assistant IA** pour poser des questions sur cette note, corriger du code ou rédiger du texte. Les modifications ne sont écrites qu'après votre accord.
+
+> Astuce : survolez la couverture ci-dessus pour la changer ou la retirer.
+''',
+  ),
+  'pt': (
+    title: 'Boas-vindas ao Markbit',
+    body:
+        '''O Markbit guarda suas notas, seu código e seus planos em um só lugar. Funciona offline e tudo fica neste dispositivo. Esta nota é um pequeno tour: edite o que quiser, ela é sua.
+
+## Escreva
+
+Digite Markdown e a formatação acontece enquanto você escreve: **negrito**, *itálico*, `código inline`, links para outras notas como [[Fibonacci in three languages]], citações e tabelas.
+
+| Atalho | O que faz |
+| --- | --- |
+| `Ctrl+K` | Pesquisar em todas as notas e executar qualquer comando |
+| `Ctrl+N` | Nova nota |
+| `Ctrl+Enter` | Executar o bloco de código no cursor |
+| `Ctrl+J` | Abrir o assistente de IA |
+
+## Execute código
+
+Todo bloco de código com uma linguagem ganha um botão **Executar**. Experimente este:
+
+```python
+linguagens = ["Python", "JavaScript", "Go", "Rust", "SQL"]
+for i, linguagem in enumerate(linguagens, 1):
+    print(f"{i}. {linguagem:<11} {'#' * (i * 3)}")
+```
+
+## Planeje
+
+Caixas de seleção são tarefas. Dê a uma delas um prazo ou uma prioridade pelo menu e ela aparece em **Tarefas** e no **Calendário**.
+
+- [x] Instalar o Markbit
+- [ ] Executar o bloco Python acima
+- [ ] Abrir **Tarefas** na barra lateral
+- [ ] Esboçar uma ideia em uma **Tela**
+
+## Pense
+
+Matemática funciona inline, como \$e^{i\\pi} + 1 = 0\$, e diagramas são desenhados a partir de texto:
+
+```mermaid
+flowchart LR
+  Ideia --> Nota --> Código --> Resultado
+```
+
+## Pergunte
+
+Adicione um provedor de IA em **Configurações → Assistente de IA** para perguntar sobre esta nota, corrigir código ou rascunhar textos. As alterações só são gravadas depois que você as aprova.
+
+> Dica: passe o mouse sobre a capa acima para trocá-la ou removê-la.
+''',
+  ),
+  'it': (
+    title: 'Benvenuti in Markbit',
+    body:
+        '''Markbit tiene note, codice e progetti in un unico posto. Funziona offline e tutto resta su questo dispositivo. Questa nota è un piccolo tour: modifica quello che vuoi, è tua.
+
+## Scrivi
+
+Scrivi in Markdown e la formattazione avviene mentre digiti: **grassetto**, *corsivo*, `codice in linea`, link ad altre note come [[Fibonacci in three languages]], citazioni e tabelle.
+
+| Scorciatoia | Cosa fa |
+| --- | --- |
+| `Ctrl+K` | Cerca in tutte le note ed esegui qualsiasi comando |
+| `Ctrl+N` | Nuova nota |
+| `Ctrl+Enter` | Esegui il blocco di codice sotto il cursore |
+| `Ctrl+J` | Apri l'assistente IA |
+
+## Esegui codice
+
+Ogni blocco di codice con un linguaggio ha un pulsante **Esegui**. Prova questo:
+
+```python
+linguaggi = ["Python", "JavaScript", "Go", "Rust", "SQL"]
+for i, linguaggio in enumerate(linguaggi, 1):
+    print(f"{i}. {linguaggio:<11} {'#' * (i * 3)}")
+```
+
+## Pianifica
+
+Le caselle di controllo sono attività. Assegna a una di esse una scadenza o una priorità dal suo menu e comparirà in **Attività** e nel **Calendario**.
+
+- [x] Installare Markbit
+- [ ] Eseguire il blocco Python qui sopra
+- [ ] Aprire **Attività** nella barra laterale
+- [ ] Abbozzare un'idea su una **Lavagna**
+
+## Rifletti
+
+La matematica funziona in linea, come \$e^{i\\pi} + 1 = 0\$, e i diagrammi si disegnano dal testo:
+
+```mermaid
+flowchart LR
+  Idea --> Nota --> Codice --> Risultato
+```
+
+## Chiedi
+
+Aggiungi un provider di IA in **Impostazioni → Assistente IA** per fare domande su questa nota, correggere codice o scrivere bozze. Le modifiche vengono scritte solo dopo la tua approvazione.
+
+> Suggerimento: passa il mouse sulla copertina qui sopra per cambiarla o rimuoverla.
+''',
+  ),
+  'ru': (
+    title: 'Добро пожаловать в Markbit',
+    body:
+        '''Markbit хранит заметки, код и планы в одном месте. Он работает без интернета, и всё остаётся на этом устройстве. Эта заметка — небольшая экскурсия: меняйте что угодно, она ваша.
+
+## Пишите
+
+Пишите в Markdown, и текст оформляется по ходу ввода: **жирный**, *курсив*, `встроенный код`, ссылки на другие заметки, например [[Fibonacci in three languages]], цитаты и таблицы.
+
+| Сочетание | Что делает |
+| --- | --- |
+| `Ctrl+K` | Поиск по всем заметкам и запуск любой команды |
+| `Ctrl+N` | Новая заметка |
+| `Ctrl+Enter` | Запустить блок кода под курсором |
+| `Ctrl+J` | Открыть ИИ-ассистента |
+
+## Запускайте код
+
+У каждого блока кода с указанным языком есть кнопка **Запустить**. Попробуйте этот:
+
+```python
+langs = ["Python", "JavaScript", "Go", "Rust", "SQL"]
+for i, lang in enumerate(langs, 1):
+    print(f"{i}. {lang:<11} {'#' * (i * 3)}")
+```
+
+## Планируйте
+
+Флажки — это задачи. Задайте срок или приоритет через меню задачи, и она появится в разделе **Задачи** и в **Календаре**.
+
+- [x] Установить Markbit
+- [ ] Запустить блок Python выше
+- [ ] Открыть **Задачи** на боковой панели
+- [ ] Набросать идею на **Холсте**
+
+## Думайте
+
+Формулы работают прямо в тексте, например \$e^{i\\pi} + 1 = 0\$, а диаграммы рисуются из текста:
+
+```mermaid
+flowchart LR
+  Идея --> Заметка --> Код --> Результат
+```
+
+## Спрашивайте
+
+Добавьте ИИ-провайдера в разделе **Настройки → ИИ-ассистент**, чтобы задавать вопросы об этой заметке, исправлять код или готовить черновики. Изменения записываются только после вашего одобрения.
+
+> Совет: наведите указатель на обложку выше, чтобы сменить или удалить её.
+''',
+  ),
+  'zh': (
+    title: '欢迎使用 Markbit',
+    body:
+        '''Markbit 把你的笔记、代码和计划放在同一个地方。它可以离线使用，所有内容都保存在这台设备上。这篇笔记是一次简短的导览：随意编辑，它属于你。
+
+## 写作
+
+输入 Markdown，格式会随写随现：**粗体**、*斜体*、`行内代码`、指向其他笔记的链接（如 [[Fibonacci in three languages]]）、引用和表格。
+
+| 快捷键 | 作用 |
+| --- | --- |
+| `Ctrl+K` | 搜索所有笔记并运行任意命令 |
+| `Ctrl+N` | 新建笔记 |
+| `Ctrl+Enter` | 运行光标所在的代码块 |
+| `Ctrl+J` | 打开 AI 助手 |
+
+## 运行代码
+
+每个标明语言的代码块都有一个**运行**按钮。试试这个：
+
+```python
+langs = ["Python", "JavaScript", "Go", "Rust", "SQL"]
+for i, lang in enumerate(langs, 1):
+    print(f"{i}. {lang:<11} {'#' * (i * 3)}")
+```
+
+## 计划
+
+复选框就是任务。从它的菜单设置截止日期或优先级后，它会出现在**任务**和**日历**中。
+
+- [x] 安装 Markbit
+- [ ] 运行上面的 Python 代码块
+- [ ] 在侧边栏中打开**任务**
+- [ ] 在**画布**上勾勒一个想法
+
+## 思考
+
+数学公式可以行内书写，例如 \$e^{i\\pi} + 1 = 0\$，图表可以由文本绘制：
+
+```mermaid
+flowchart LR
+  A[想法] --> B[笔记] --> C[代码] --> D[结果]
+```
+
+## 提问
+
+在**设置 → AI 助手**中添加 AI 服务商，即可就这篇笔记提问、修复代码或起草文字。更改只有在你批准后才会写入。
+
+> 提示：将鼠标悬停在上方的封面上即可更换或移除它。
+''',
+  ),
+  'ja': (
+    title: 'Markbit へようこそ',
+    body:
+        '''Markbit は、ノート、コード、計画を 1 か所にまとめます。オフラインで動作し、すべてこのデバイスに保存されます。このノートは簡単なツアーです。自由に編集してください。もうあなたのものです。
+
+## 書く
+
+Markdown を入力すると、書きながら書式が整います: **太字**、*斜体*、`インラインコード`、[[Fibonacci in three languages]] のような他のノートへのリンク、引用、表。
+
+| ショートカット | 機能 |
+| --- | --- |
+| `Ctrl+K` | すべてのノートを検索し、任意のコマンドを実行 |
+| `Ctrl+N` | 新規ノート |
+| `Ctrl+Enter` | カーソル位置のコードブロックを実行 |
+| `Ctrl+J` | AI アシスタントを開く |
+
+## コードを実行
+
+言語を指定したコードブロックには **実行** ボタンが付きます。これを試してみてください:
+
+```python
+langs = ["Python", "JavaScript", "Go", "Rust", "SQL"]
+for i, lang in enumerate(langs, 1):
+    print(f"{i}. {lang:<11} {'#' * (i * 3)}")
+```
+
+## 計画する
+
+チェックボックスはタスクです。メニューから期限や優先度を設定すると、**タスク** と **カレンダー** に表示されます。
+
+- [x] Markbit をインストールする
+- [ ] 上の Python ブロックを実行する
+- [ ] サイドバーで **タスク** を開く
+- [ ] **キャンバス** にアイデアをスケッチする
+
+## 考える
+
+数式は \$e^{i\\pi} + 1 = 0\$ のように文中に書けます。図はテキストから描画されます:
+
+```mermaid
+flowchart LR
+  A[アイデア] --> B[ノート] --> C[コード] --> D[結果]
+```
+
+## 質問する
+
+**設定 → AI アシスタント** で AI プロバイダーを追加すると、このノートについて質問したり、コードを直したり、文章の下書きを作ったりできます。変更はあなたが承認した後にのみ書き込まれます。
+
+> ヒント: 上のカバーにマウスを重ねると、変更や削除ができます。
+''',
+  ),
+  'ko': (
+    title: 'Markbit에 오신 것을 환영합니다',
+    body:
+        '''Markbit는 노트, 코드, 계획을 한곳에 보관합니다. 오프라인에서 작동하며 모든 내용이 이 기기에 저장됩니다. 이 노트는 간단한 둘러보기입니다. 무엇이든 자유롭게 편집하며 마음껏 활용해 보세요.
+
+## 쓰기
+
+Markdown을 입력하면 쓰는 대로 서식이 적용됩니다: **굵게**, *기울임꼴*, `인라인 코드`, [[Fibonacci in three languages]] 같은 다른 노트로의 링크, 인용, 표.
+
+| 단축키 | 기능 |
+| --- | --- |
+| `Ctrl+K` | 모든 노트를 검색하고 어떤 명령이든 실행 |
+| `Ctrl+N` | 새 노트 |
+| `Ctrl+Enter` | 커서가 있는 코드 블록 실행 |
+| `Ctrl+J` | AI 어시스턴트 열기 |
+
+## 코드 실행
+
+언어가 지정된 모든 코드 블록에는 **실행** 버튼이 있습니다. 이것을 실행해 보세요:
+
+```python
+langs = ["Python", "JavaScript", "Go", "Rust", "SQL"]
+for i, lang in enumerate(langs, 1):
+    print(f"{i}. {lang:<11} {'#' * (i * 3)}")
+```
+
+## 계획
+
+체크박스는 작업입니다. 메뉴에서 마감일이나 우선순위를 지정하면 **작업**과 **캘린더**에 표시됩니다.
+
+- [x] Markbit 설치하기
+- [ ] 위의 Python 블록 실행하기
+- [ ] 사이드바에서 **작업** 열기
+- [ ] **캔버스**에 아이디어 스케치하기
+
+## 생각
+
+수식은 \$e^{i\\pi} + 1 = 0\$처럼 문장 안에 쓸 수 있고, 다이어그램은 텍스트로 그려집니다:
+
+```mermaid
+flowchart LR
+  A[아이디어] --> B[노트] --> C[코드] --> D[결과]
+```
+
+## 질문
+
+**설정 → AI 어시스턴트**에서 AI 제공자를 추가하면 이 노트에 대해 묻고, 코드를 고치고, 글 초안을 작성할 수 있습니다. 변경 사항은 승인한 후에만 기록됩니다.
+
+> 팁: 위의 커버에 마우스를 올리면 변경하거나 제거할 수 있습니다.
+''',
+  ),
 };
 
 const String _bugNote = '''## Symptoms

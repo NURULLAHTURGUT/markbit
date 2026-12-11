@@ -149,6 +149,88 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('hand and select hand over to each other; a second click on a '
+      'tool puts it down', (tester) async {
+    tester.view.physicalSize = const Size(1130, 760);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final node = canvasNewNode(CanvasKind.rectangle, const Offset(240, 200));
+    final c = CanvasController(
+      CanvasDocument(
+        nodes: [node],
+        viewport: const CanvasViewport(offset: Offset(1, 0)),
+      ),
+    );
+    addTearDown(c.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.build(Palettes.light),
+        home: Scaffold(
+          body: CanvasEditor(controller: c, title: 'Editor'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final origin = tester.getTopLeft(_surface);
+    Offset at(Offset world) => origin + c.document.viewport.offset + world;
+    // Clicks closer than this in time and space would make a double click.
+    Future<void> pause() => tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 400)),
+    );
+    Future<void> drag(Offset from) async {
+      await tester.dragFrom(
+        from,
+        const Offset(80, 60),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+    }
+
+    // A drag with the hand pans, even when it starts on a shape.
+    await tester.tap(find.byKey(const ValueKey('canvas-tool-hand')));
+    await tester.pump();
+    var view = c.document.viewport.offset;
+    await drag(at(node.rect.center));
+    expect(c.document.viewport.offset, view + const Offset(80, 60));
+    expect(c.document.nodes.single.rect, node.rect);
+    expect(c.selection, isEmpty);
+
+    // A click with the hand picks up the shape it lands on.
+    await pause();
+    await tester.tapAt(at(node.rect.center), kind: PointerDeviceKind.mouse);
+    await tester.pump();
+    expect(c.selection, {node.id});
+
+    // A click on empty canvas lets go of Select: the next drag pans, even
+    // one that starts right away on the same spot.
+    await pause();
+    final empty = at(const Offset(600, 420));
+    await tester.tapAt(empty, kind: PointerDeviceKind.mouse);
+    await tester.pump();
+    expect(c.selection, isEmpty);
+    view = c.document.viewport.offset;
+    await drag(empty);
+    expect(c.document.viewport.offset, view + const Offset(80, 60));
+    expect(c.selection, isEmpty);
+
+    // A second click on the active tool returns to Select, so a drag on
+    // empty canvas neither pans nor draws.
+    await pause();
+    await tester.tap(find.byKey(const ValueKey('canvas-tool-hand')));
+    await tester.pump();
+    await pause();
+    await tester.tap(find.byKey(const ValueKey('canvas-family-shape')));
+    await tester.pump();
+    await pause();
+    await tester.tap(find.byKey(const ValueKey('canvas-family-shape')));
+    await tester.pump();
+    view = c.document.viewport.offset;
+    await drag(at(const Offset(500, 380)));
+    expect(c.document.viewport.offset, view);
+    expect(c.document.nodes, hasLength(1));
+    expect(tester.takeException(), isNull);
+  });
+
   for (final palette in [Palettes.light, Palettes.dark]) {
     testWidgets(
       'canvas creates, connects, quick-adds and undoes in ${palette.isDark ? 'dark' : 'light'} mode',

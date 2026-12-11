@@ -104,7 +104,7 @@ Write in Markdown, sketch on a canvas, plan with tasks and a calendar, run code 
 - Command palette for notes and commands
 - Rebindable keyboard shortcuts for every common action
 - Themes, accent colors, and animated ASCII or dot backdrops
-- English, Turkish, German, and Spanish interface
+- Interface in English, Turkish, German, Spanish, French, Portuguese (Brazil), Italian, Russian, Simplified Chinese, Japanese, and Korean
 
 <br clear="right">
 

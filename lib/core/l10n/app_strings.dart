@@ -12,6 +12,12 @@ import 'es_canvas.dart';
 import 'es_features.dart';
 import 'es_integrations.dart';
 import 'es_strings.dart';
+import 'fr_strings.dart';
+import 'it_strings.dart';
+import 'ja_strings.dart';
+import 'ko_strings.dart';
+import 'pt_strings.dart';
+import 'ru_strings.dart';
 import 'tr_ai.dart';
 import 'tr_canvas.dart';
 import 'tr_editor.dart';
@@ -19,6 +25,7 @@ import 'tr_features.dart';
 import 'tr_integrations.dart';
 import 'tr_misc.dart';
 import 'tr_settings.dart';
+import 'zh_strings.dart';
 
 /// Lightweight localisation: English source strings are the keys, other
 /// languages provide a translation table. A missing key falls back to the
@@ -41,6 +48,13 @@ class AppStrings {
     Locale('tr'),
     Locale('de'),
     Locale('es'),
+    Locale('fr'),
+    Locale('pt'),
+    Locale('it'),
+    Locale('ru'),
+    Locale('zh'),
+    Locale('ja'),
+    Locale('ko'),
   ];
 
   /// Languages offered in Settings, by code, with their own names.
@@ -49,6 +63,13 @@ class AppStrings {
     'tr': 'Türkçe',
     'de': 'Deutsch',
     'es': 'Español',
+    'fr': 'Français',
+    'pt': 'Português (Brasil)',
+    'it': 'Italiano',
+    'ru': 'Русский',
+    'zh': '简体中文',
+    'ja': '日本語',
+    'ko': '한국어',
   };
 
   static const LocalizationsDelegate<AppStrings> delegate =
@@ -80,6 +101,13 @@ class AppStrings {
       ...esCanvas,
       ...esFeatures,
     },
+    'fr': frStrings,
+    'pt': ptStrings,
+    'it': itStrings,
+    'ru': ruStrings,
+    'zh': zhStrings,
+    'ja': jaStrings,
+    'ko': koStrings,
   };
 
   bool get isTurkish => locale.languageCode == 'tr';

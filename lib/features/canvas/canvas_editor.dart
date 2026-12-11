@@ -213,6 +213,10 @@ class _CanvasEditorState extends State<CanvasEditor>
   Offset? lastTapPoint;
   Offset? down, end;
   bool moved = false, duplicateOnDrag = false, extend = false;
+
+  /// The gesture is a primary press with the hand; if it ends without
+  /// moving it is a click, which can switch to Select (see `_handClick`).
+  bool handClick = false;
   _DragMode? drag;
   Map<String, Rect> moveRects = {};
   final pen = <Offset>[];
@@ -358,12 +362,19 @@ class _CanvasEditorState extends State<CanvasEditor>
 
   void _tapTool(_Tool choice) {
     final now = DateTime.now();
-    final lock =
-        choice == tool &&
+    final again = choice == tool;
+    final quick =
+        again &&
         lastToolTap != null &&
         now.difference(lastToolTap!) < const Duration(milliseconds: 320);
     lastToolTap = now;
-    _choose(choice, lock: lock && !toolLocked);
+    // Clicking the active tool again puts it down; a quick double click
+    // locks it instead.
+    if (again && !quick && choice != _Tool.select) {
+      _choose(_Tool.select);
+      return;
+    }
+    _choose(choice, lock: quick && !toolLocked);
   }
 
   void _choose(_Tool choice, {bool lock = false}) {

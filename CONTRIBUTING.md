@@ -36,8 +36,17 @@ English source strings are the keys. Use `context.tr('English text')` in widgets
 | Turkish | `tr_*.dart` |
 | German | `de_*.dart` |
 | Spanish | `es_*.dart` |
+| French | `fr_strings.dart` |
+| Portuguese (Brazil) | `pt_strings.dart` |
+| Italian | `it_strings.dart` |
+| Russian | `ru_strings.dart` |
+| Simplified Chinese | `zh_strings.dart` |
+| Japanese | `ja_strings.dart` |
+| Korean | `ko_strings.dart` |
 
-Keep placeholders such as `{n}` and `{name}` intact. To add a language, register its locale, display name, and translation maps in `lib/core/l10n/app_strings.dart`.
+The single-file languages also hold the connector (MCP) strings that `mcp_strings.dart` keeps for Turkish, German, and Spanish. `test/l10n_languages_test.dart` fails when one of them misses a key or changes a placeholder.
+
+Keep placeholders such as `{n}` and `{name}` intact. To add a language, register its locale, display name, and translation maps in `lib/core/l10n/app_strings.dart`. Also add its welcome note in `lib/data/seed.dart`, its weekday and month names in `lib/domain/template_variables.dart`, and, when Inno Setup ships an official translation, its entry and language code in `installer/markbit.iss`.
 
 ## Pull requests
 

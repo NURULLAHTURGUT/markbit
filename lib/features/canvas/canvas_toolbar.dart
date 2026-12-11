@@ -231,7 +231,8 @@ extension _CanvasToolbar on _CanvasEditorState {
   }
 
   /// One button per family: a click picks the family's current variant and
-  /// opens the tray of variants below it; a second click closes the tray.
+  /// opens the tray of variants below it; a second click puts the tool down
+  /// and closes the tray.
   Widget _familyButton(_Family family) {
     final current = _presetById[presetOf[family]]!;
     final active = _familyOf(tool) == family;
@@ -239,7 +240,7 @@ extension _CanvasToolbar on _CanvasEditorState {
     void tap() {
       if (open) {
         // A quick second click locks the tool, like on the other tools;
-        // a slower one just closes the tray.
+        // a slower one puts it down.
         final quick =
             current.run == null &&
             tool == current.tool &&
@@ -249,9 +250,16 @@ extension _CanvasToolbar on _CanvasEditorState {
         lastToolTap = null;
         if (quick) {
           _choose(current.tool, lock: !toolLocked);
+        } else if (active) {
+          _choose(_Tool.select);
         } else {
           refresh(() => flyout = null);
         }
+        return;
+      }
+      if (active) {
+        lastToolTap = null;
+        _choose(_Tool.select);
         return;
       }
       if (current.run == null) _tapTool(current.tool);

@@ -1,6 +1,6 @@
 name: Release Markbit
 # Push a version tag to publish a release for Windows, macOS and Linux:
-#   git tag v2.0.0 && git push origin v2.0.0
+#   git tag v2.1.0 && git push origin v2.1.0
 # Running it by hand (Actions -> Release Markbit -> Run workflow) builds all
 # packages as downloadable artifacts without publishing anything.
 on:

@@ -15,7 +15,8 @@ class TemplateContext {
   final String title;
   final String notebook;
 
-  /// `en`, `tr`, `de` or `es`, for weekday and month names.
+  /// The app language code, for weekday and month names; codes without
+  /// their own names fall back to English.
   final String language;
 }
 
@@ -81,6 +82,45 @@ const _weekdays = {
     'sábado',
     'domingo',
   ],
+  'fr': [
+    'lundi',
+    'mardi',
+    'mercredi',
+    'jeudi',
+    'vendredi',
+    'samedi',
+    'dimanche',
+  ],
+  'pt': [
+    'segunda-feira',
+    'terça-feira',
+    'quarta-feira',
+    'quinta-feira',
+    'sexta-feira',
+    'sábado',
+    'domingo',
+  ],
+  'it': [
+    'lunedì',
+    'martedì',
+    'mercoledì',
+    'giovedì',
+    'venerdì',
+    'sabato',
+    'domenica',
+  ],
+  'ru': [
+    'понедельник',
+    'вторник',
+    'среда',
+    'четверг',
+    'пятница',
+    'суббота',
+    'воскресенье',
+  ],
+  'zh': ['星期一', '星期二', '星期三', '星期四', '星期五', '星期六', '星期日'],
+  'ja': ['月曜日', '火曜日', '水曜日', '木曜日', '金曜日', '土曜日', '日曜日'],
+  'ko': ['월요일', '화요일', '수요일', '목요일', '금요일', '토요일', '일요일'],
 };
 const _months = {
   'en': [
@@ -98,6 +138,34 @@ const _months = {
   'es': [
     'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', //
     'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre',
+  ],
+  'fr': [
+    'janvier', 'février', 'mars', 'avril', 'mai', 'juin', //
+    'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre',
+  ],
+  'pt': [
+    'janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', //
+    'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro',
+  ],
+  'it': [
+    'gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', //
+    'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre',
+  ],
+  'ru': [
+    'январь', 'февраль', 'март', 'апрель', 'май', 'июнь', //
+    'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь',
+  ],
+  'zh': [
+    '一月', '二月', '三月', '四月', '五月', '六月', //
+    '七月', '八月', '九月', '十月', '十一月', '十二月',
+  ],
+  'ja': [
+    '1月', '2月', '3月', '4月', '5月', '6月', //
+    '7月', '8月', '9月', '10月', '11月', '12月',
+  ],
+  'ko': [
+    '1월', '2월', '3월', '4월', '5월', '6월', //
+    '7월', '8월', '9월', '10월', '11월', '12월',
   ],
 };
 

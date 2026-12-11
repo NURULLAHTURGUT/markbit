@@ -178,6 +178,10 @@ extension _CanvasInteraction on _CanvasEditorState {
     }
     if (_staleGesture(event)) _abandonGesture();
     if (pointer != null) return;
+    // A press with the hand always pans; only a click that ends without
+    // moving picks up what it landed on (see _handClick).
+    handClick =
+        tool == _Tool.hand && !space && (event.buttons & kPrimaryButton) != 0;
     final isPan =
         space ||
         tool == _Tool.hand ||
@@ -506,6 +510,8 @@ extension _CanvasInteraction on _CanvasEditorState {
       controller.updateEdge(
         reattachFrom ? edge.copyWith(from: target) : edge.copyWith(to: target),
       );
+    } else if (handClick && drag == _DragMode.pan && !moved) {
+      _handClick(local, world);
     } else if (!moved &&
         drag != _DragMode.pan &&
         drag != _DragMode.connect &&
@@ -513,38 +519,78 @@ extension _CanvasInteraction on _CanvasEditorState {
         drag != _DragMode.bend &&
         drag != _DragMode.reorder) {
       final now = DateTime.now();
-      if (lastTap != null &&
-          now.difference(lastTap!) < const Duration(milliseconds: 340) &&
-          _close(local, lastTapPoint!, 9)) {
-        final hit = _nodeAt(world, insideSection: false);
-        final edge = hit == null ? _edgeAt(world) : null;
-        if (hit?.kind == CanvasKind.noteCard) {
-          widget.onOpenNote?.call(hit!.noteId);
-        } else if (writable && hit != null && !hit.locked) {
-          final row = _columnIndex(hit, world);
-          _startEdit(
-            hit.id,
-            row: row,
-            type: row != null && world.dx > hit.rect.left + hit.tableTypeX - 6,
-          );
-        } else if (writable && edge != null) {
-          _startEdit(edge.id);
-        } else if (writable && hit == null) {
-          final node = canvasNewNode(
-            CanvasKind.text,
-            world - const Offset(45, 16),
-          );
-          controller.insert(node);
-          _startEdit(node.id);
-        }
+      if (_secondClick(local)) {
+        _doubleClick(world);
         lastTap = null;
       } else {
         lastTap = now;
         lastTapPoint = local;
+        // A plain click on empty canvas lets go of the selection tool, so
+        // the next drag moves the view.
+        if (drag == _DragMode.marquee && tool == _Tool.select && !extend) {
+          refresh(() => tool = _Tool.hand);
+        }
       }
     }
     controller.endGesture();
     _resetGesture();
+  }
+
+  /// Whether a click at [local] completes a double click.
+  bool _secondClick(Offset local) =>
+      lastTap != null &&
+      DateTime.now().difference(lastTap!) < const Duration(milliseconds: 340) &&
+      _close(local, lastTapPoint!, 9);
+
+  /// A double click at [world]: opens a note card, edits a shape, a table
+  /// cell or a connector label, or adds text on empty canvas.
+  void _doubleClick(Offset world) {
+    final hit = _nodeAt(world, insideSection: false);
+    final edge = hit == null ? _edgeAt(world) : null;
+    if (hit?.kind == CanvasKind.noteCard) {
+      widget.onOpenNote?.call(hit!.noteId);
+    } else if (writable && hit != null && !hit.locked) {
+      final row = _columnIndex(hit, world);
+      _startEdit(
+        hit.id,
+        row: row,
+        type: row != null && world.dx > hit.rect.left + hit.tableTypeX - 6,
+      );
+    } else if (writable && edge != null) {
+      _startEdit(edge.id);
+    } else if (writable && hit == null) {
+      final node = canvasNewNode(CanvasKind.text, world - const Offset(45, 16));
+      controller.insert(node);
+      _startEdit(node.id);
+    }
+  }
+
+  /// A click (not a drag) with the hand. On a shape, a connector or a
+  /// section's title it switches to Select and selects what was clicked; the
+  /// second click of a double click switches too and does what a double
+  /// click does in Select. Elsewhere it only remembers the click.
+  void _handClick(Offset local, Offset world) {
+    final hit = _nodeAt(world, insideSection: false);
+    final edge = hit == null ? _edgeAt(world) : null;
+    final second = _secondClick(local);
+    if (hit == null && edge == null && !second) {
+      lastTap = DateTime.now();
+      lastTapPoint = local;
+      return;
+    }
+    refresh(() => tool = _Tool.select);
+    if (second) {
+      _doubleClick(world);
+      lastTap = null;
+      return;
+    }
+    if (edge != null) {
+      controller.select(edge: edge.id);
+    } else {
+      controller.select(ids: controller.groupOf(hit!));
+    }
+    lastTap = DateTime.now();
+    lastTapPoint = local;
   }
 
   void _cancel() {

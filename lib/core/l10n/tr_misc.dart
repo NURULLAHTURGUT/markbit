@@ -717,4 +717,5 @@ const Map<String, String> trMisc = {
   'No icons found': 'Simge bulunamadı',
   'Or paste any emoji': 'Ya da istediğin bir emojiyi yapıştır',
   '1–2 letters': '1–2 harf',
+  'Clear search': 'Aramayı temizle',
 };

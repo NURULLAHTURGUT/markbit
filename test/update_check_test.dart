@@ -14,17 +14,17 @@ void main() {
       expect(request.url.host, api);
       return http.Response(
         jsonEncode({
-          'tag_name': 'v2.1.0',
+          'tag_name': 'v9.1.0',
           'html_url':
-              'https://github.com/NURULLAHTURGUT/markbit/releases/tag/v2.1.0',
+              'https://github.com/NURULLAHTURGUT/markbit/releases/tag/v9.1.0',
         }),
         200,
       );
     });
     final info = await checkForUpdates(client: client);
-    expect(info.latest, 'v2.1.0');
+    expect(info.latest, 'v9.1.0');
     expect(info.available, isTrue);
-    expect(info.url, endsWith('/releases/tag/v2.1.0'));
+    expect(info.url, endsWith('/releases/tag/v9.1.0'));
   });
 
   test('falls back to the release page when the API is rate limited', () async {
@@ -41,15 +41,15 @@ void main() {
         302,
         headers: {
           'location':
-              'https://github.com/NURULLAHTURGUT/markbit/releases/tag/v2.0.3',
+              'https://github.com/NURULLAHTURGUT/markbit/releases/tag/v9.0.3',
         },
       );
     });
     final info = await checkForUpdates(client: client);
     expect(seen, [api, 'github.com']);
-    expect(info.latest, 'v2.0.3');
+    expect(info.latest, 'v9.0.3');
     expect(info.available, isTrue);
-    expect(info.url, endsWith('/releases/tag/v2.0.3'));
+    expect(info.url, endsWith('/releases/tag/v9.0.3'));
   });
 
   test('a release page without a tag means nothing newer', () async {

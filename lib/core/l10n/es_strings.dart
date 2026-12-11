@@ -1139,4 +1139,5 @@ const Map<String, String> esStrings = {
   'No icons found': 'No se encontraron iconos',
   'Or paste any emoji': 'O pega cualquier emoji',
   '1–2 letters': '1–2 letras',
+  'Clear search': 'Borrar búsqueda',
 };

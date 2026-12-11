@@ -1144,4 +1144,5 @@ const Map<String, String> deStrings = {
   'No icons found': 'Keine Symbole gefunden',
   'Or paste any emoji': 'Oder ein beliebiges Emoji einfügen',
   '1–2 letters': '1–2 Buchstaben',
+  'Clear search': 'Suche löschen',
 };

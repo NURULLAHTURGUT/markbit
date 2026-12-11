@@ -14,7 +14,9 @@ String mcpText(BuildContext context, String key, [Map<String, Object>? args]) {
         'tr' => entry?.$1,
         'de' => entry?.$2,
         'es' => entry?.$3,
-        _ => null,
+        // The other languages carry these strings in their main table, apart
+        // from the few words that mean something else elsewhere in the app.
+        _ => _overrides[language]?[key],
       } ??
       context.tr(key, args);
   if (args != null && entry != null) {
@@ -24,6 +26,22 @@ String mcpText(BuildContext context, String key, [Map<String, Object>? args]) {
   }
   return text;
 }
+
+/// The English keys of the connector strings, so tests can check that
+/// every language translates them.
+@visibleForTesting
+Iterable<String> get mcpStringKeys => _strings.keys;
+
+/// Connector wording for languages whose main table uses the same English
+/// key differently: "Connectors" is also the canvas line family, and
+/// "Completed" is also a note status with another grammatical gender.
+const _overrides = <String, Map<String, String>>{
+  'pt': {'Completed': 'Concluído'},
+  'it': {'Completed': 'Completato'},
+  'ru': {'Connectors': 'Коннекторы', 'Completed': 'Завершено'},
+  'zh': {'Connectors': '连接器'},
+  'ko': {'Connectors': '커넥터'},
+};
 
 const _strings = <String, (String, String, String)>{
   'Connectors': ('Bağlayıcılar', 'Konnektoren', 'Conectores'),

@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 /// The running app version; keep in step with `version:` in pubspec.yaml.
-const appVersion = '2.0.0';
+const appVersion = '2.1.0';
 
 const _repo = 'NURULLAHTURGUT/markbit';
 const _latestRelease = 'https://api.github.com/repos/$_repo/releases/latest';

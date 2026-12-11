@@ -6,7 +6,9 @@ import '../core/l10n/app_strings.dart';
 import 'repository/settings_store.dart';
 
 /// Name of the file the Windows installer writes next to the executable,
-/// holding the language chosen in setup (`en`, `tr`, `de` or `es`).
+/// holding the language chosen in setup (`en`, `tr`, `de`, `es`, `fr`, `pt`,
+/// `it`, `ru`, `ja` or `ko`). Setup writes none on a Chinese system, where
+/// its English screens are only a fallback, so the app follows the system.
 const installerLanguageFile = 'setup-language';
 
 /// The look a fresh install starts with: the dark theme with the blue

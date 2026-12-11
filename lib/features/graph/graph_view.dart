@@ -117,7 +117,7 @@ class _GraphDialog extends ConsumerStatefulWidget {
 }
 
 class _GraphDialogState extends ConsumerState<_GraphDialog> {
-  bool _unlinked = false;
+  bool _unlinked = true;
   late bool _local = widget.focusId != null;
   (Library, bool, String?)? _graphKey;
   late NoteGraph _graph;
