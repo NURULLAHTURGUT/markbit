@@ -1,3 +1,5 @@
+import 'dart:io';
+
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart' hide RichText;
 import 'package:flutter/services.dart';
@@ -331,7 +333,11 @@ void main() {
     await keys([], LogicalKeyboardKey.escape);
     await keys([LogicalKeyboardKey.altLeft], LogicalKeyboardKey.arrowDown);
     expect(body.text, 'B\n\nC\n\nA');
-    await keys([LogicalKeyboardKey.controlLeft], LogicalKeyboardKey.keyD);
+    // App shortcuts use Cmd on macOS and Ctrl elsewhere.
+    final mod = Platform.isMacOS
+        ? LogicalKeyboardKey.metaLeft
+        : LogicalKeyboardKey.controlLeft;
+    await keys([mod], LogicalKeyboardKey.keyD);
     expect(body.text, 'B\n\nC\n\nA\n\nA');
   });
 
