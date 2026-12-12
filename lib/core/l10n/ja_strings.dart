@@ -1443,6 +1443,17 @@ const Map<String, String> jaStrings = {
   'Download': 'ダウンロード',
   'Markbit is up to date ({version}).': 'Markbit は最新です（{version}）。',
   'Could not check for updates.': 'アップデートを確認できませんでした。',
+  'Markbit {version} is ready. Restart to update.':
+      'Markbit {version} の準備ができました。再起動して更新します。',
+  'Restart': '再起動',
+  'Could not download the update.': 'アップデートをダウンロードできませんでした。',
+  'Some notes could not be saved, so the update was not installed.':
+      '一部のノートを保存できなかったため、アップデートはインストールされませんでした。',
+  'Downloading Markbit {version}. You can keep working.':
+      'Markbit {version} をダウンロードしています。作業を続けられます。',
+  'Downloading Markbit {version}… {percent}%':
+      'Markbit {version} をダウンロード中… {percent}%',
+  'Restart to update to Markbit {version}': '再起動して Markbit {version} に更新',
   'Toggle task': 'タスクの切り替え',
   'Live': 'ライブ',
   'Source': 'ソース',

@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 /// The running app version; keep in step with `version:` in pubspec.yaml.
-const appVersion = '2.2.0';
+const appVersion = '2.2.1';
 
 const _repo = 'NURULLAHTURGUT/markbit';
 const _latestRelease = 'https://api.github.com/repos/$_repo/releases/latest';
@@ -16,11 +16,65 @@ const _timeout = Duration(seconds: 10);
 
 /// Result of asking GitHub for the newest release.
 class UpdateInfo {
-  const UpdateInfo({required this.latest, required this.url});
+  const UpdateInfo({required this.latest, required this.url, this.installer});
   final String latest;
   final String url;
 
+  /// The release's Windows installer, when the API listed it with a
+  /// SHA-256 digest. Null when the version came from the release page.
+  final UpdateAsset? installer;
+
   bool get available => compareVersions(latest, appVersion) > 0;
+
+  /// [latest] without the tag's leading "v".
+  String get version => latest.replaceFirst(RegExp('^[vV]'), '');
+}
+
+/// A file attached to a release, with the digest GitHub computed for it.
+class UpdateAsset {
+  const UpdateAsset({
+    required this.name,
+    required this.url,
+    required this.sha256,
+    this.size,
+  });
+  final String name;
+  final String url;
+
+  /// Lowercase hex SHA-256 of the file.
+  final String sha256;
+  final int? size;
+}
+
+final _installerName = RegExp(r'^Markbit-Setup-\d+\.\d+\.\d+-x64\.exe$');
+
+/// Picks the Windows installer from the API's `assets` list. Only files
+/// served from this repository's release downloads and carrying a SHA-256
+/// digest qualify, so the download can be checked before it is run.
+UpdateAsset? _installerAsset(Object? assets) {
+  if (assets is! List) return null;
+  for (final asset in assets.whereType<Map<String, dynamic>>()) {
+    final name = asset['name'];
+    final url = Uri.tryParse(asset['browser_download_url'] as String? ?? '');
+    final digest = asset['digest'];
+    if (name is! String || !_installerName.hasMatch(name)) continue;
+    if (url == null ||
+        url.scheme != 'https' ||
+        url.host != 'github.com' ||
+        !url.path.startsWith('/$_repo/releases/download/')) {
+      continue;
+    }
+    if (digest is! String) continue;
+    final hex = digest.toLowerCase();
+    if (!RegExp(r'^sha256:[0-9a-f]{64}$').hasMatch(hex)) continue;
+    return UpdateAsset(
+      name: name,
+      url: url.toString(),
+      sha256: hex.substring('sha256:'.length),
+      size: asset['size'] as int?,
+    );
+  }
+  return null;
 }
 
 /// Compares dotted versions ("v1.2.0" > "1.1.9"); returns <0, 0 or >0.
@@ -60,6 +114,7 @@ Future<UpdateInfo> checkForUpdates({http.Client? client}) async {
       return UpdateInfo(
         latest: (json['tag_name'] as String?) ?? appVersion,
         url: _githubPage(json['html_url'] as String?),
+        installer: _installerAsset(json['assets']),
       );
     }
     return await _fromReleasePage(c);

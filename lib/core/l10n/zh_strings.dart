@@ -1396,6 +1396,17 @@ const Map<String, String> zhStrings = {
   'Download': '下载',
   'Markbit is up to date ({version}).': 'Markbit 已是最新版本（{version}）。',
   'Could not check for updates.': '无法检查更新。',
+  'Markbit {version} is ready. Restart to update.':
+      'Markbit {version} 已就绪。重新启动即可更新。',
+  'Restart': '重新启动',
+  'Could not download the update.': '无法下载更新。',
+  'Some notes could not be saved, so the update was not installed.':
+      '部分笔记无法保存，因此未安装更新。',
+  'Downloading Markbit {version}. You can keep working.':
+      '正在下载 Markbit {version}。你可以继续工作。',
+  'Downloading Markbit {version}… {percent}%':
+      '正在下载 Markbit {version}… {percent}%',
+  'Restart to update to Markbit {version}': '重新启动以更新到 Markbit {version}',
   'Toggle task': '勾选 / 取消勾选任务',
   'Live': '实时',
   'Source': '源码',

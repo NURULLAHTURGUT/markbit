@@ -1556,6 +1556,18 @@ const Map<String, String> frStrings = {
   'Download': 'Télécharger',
   'Markbit is up to date ({version}).': 'Markbit est à jour ({version}).',
   'Could not check for updates.': 'Impossible de rechercher des mises à jour.',
+  'Markbit {version} is ready. Restart to update.':
+      'Markbit {version} est prêt. Redémarrez pour mettre à jour.',
+  'Restart': 'Redémarrer',
+  'Could not download the update.': 'Impossible de télécharger la mise à jour.',
+  'Some notes could not be saved, so the update was not installed.':
+      'Certaines notes n’ont pas pu être enregistrées, la mise à jour n’a donc pas été installée.',
+  'Downloading Markbit {version}. You can keep working.':
+      'Téléchargement de Markbit {version}. Vous pouvez continuer à travailler.',
+  'Downloading Markbit {version}… {percent}%':
+      'Téléchargement de Markbit {version}… {percent} %',
+  'Restart to update to Markbit {version}':
+      'Redémarrer pour passer à Markbit {version}',
   'Toggle task': 'Cocher / décocher la tâche',
   'Live': 'Direct',
   'Source': 'Source',

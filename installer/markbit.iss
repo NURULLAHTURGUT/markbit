@@ -2,11 +2,11 @@
 ;
 ; Build the app first, then compile this script from the repository root:
 ;   flutter build windows --release
-;   iscc /DAppVersion=2.2.0 installer\markbit.iss
+;   iscc /DAppVersion=2.2.1 installer\markbit.iss
 ; The installer is written to installer\Output\.
 
 #ifndef AppVersion
-  #define AppVersion "2.2.0"
+  #define AppVersion "2.2.1"
 #endif
 
 #define AppName "Markbit"
@@ -92,6 +92,10 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+; Markbit's own updater runs setup silently with /RELAUNCH=1 (see
+; lib/application/app_updater.dart); open the new version afterwards, as the
+; user who started the update rather than as administrator.
+Filename: "{app}\{#AppExe}"; Flags: nowait runasoriginaluser; Check: RelaunchAfterUpdate
 
 [UninstallDelete]
 Type: files; Name: "{app}\setup-language"
@@ -126,6 +130,11 @@ begin
     Result := ''
   else
     Result := 'en';
+end;
+
+function RelaunchAfterUpdate(): Boolean;
+begin
+  Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);

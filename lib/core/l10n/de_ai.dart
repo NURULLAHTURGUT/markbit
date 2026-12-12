@@ -76,6 +76,19 @@ const Map<String, String> deAi = {
   'Download': 'Herunterladen',
   'Markbit is up to date ({version}).': 'Markbit ist aktuell ({version}).',
   'Could not check for updates.': 'Updates konnten nicht geprüft werden.',
+  'Markbit {version} is ready. Restart to update.':
+      'Markbit {version} ist bereit. Zum Aktualisieren neu starten.',
+  'Restart': 'Neu starten',
+  'Could not download the update.':
+      'Das Update konnte nicht heruntergeladen werden.',
+  'Some notes could not be saved, so the update was not installed.':
+      'Einige Notizen konnten nicht gespeichert werden, daher wurde das Update nicht installiert.',
+  'Downloading Markbit {version}. You can keep working.':
+      'Markbit {version} wird heruntergeladen. Du kannst weiterarbeiten.',
+  'Downloading Markbit {version}… {percent}%':
+      'Markbit {version} wird heruntergeladen… {percent} %',
+  'Restart to update to Markbit {version}':
+      'Neu starten, um auf Markbit {version} zu aktualisieren',
   'Toggle task': 'Aufgabe umschalten',
   'Live': 'Live',
   'Source': 'Quelltext',

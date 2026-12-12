@@ -19,6 +19,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../application/library_notifier.dart';
 import '../../application/actions.dart';
 import '../../application/calendar_sync.dart';
+import '../../application/app_updater.dart';
 import '../../application/update_check.dart';
 import '../../core/util/external_links.dart';
 import '../../core/util/time_ago.dart';
@@ -1278,7 +1279,7 @@ class TagNode {
 
 /// Icon-only footer: settings, trash (with its note count), a coffee cup
 /// that opens the sponsor page and, on the right, the update check. Each icon names itself on hover.
-class _SidebarFooter extends StatefulWidget {
+class _SidebarFooter extends ConsumerStatefulWidget {
   const _SidebarFooter({
     required this.trashCount,
     required this.trashSelected,
@@ -1290,37 +1291,104 @@ class _SidebarFooter extends StatefulWidget {
   final VoidCallback onTrash;
 
   @override
-  State<_SidebarFooter> createState() => _SidebarFooterState();
+  ConsumerState<_SidebarFooter> createState() => _SidebarFooterState();
 }
 
-class _SidebarFooterState extends State<_SidebarFooter>
+class _SidebarFooterState extends ConsumerState<_SidebarFooter>
     with SingleTickerProviderStateMixin {
   late final _spin = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 900),
   );
-  bool _checking = false;
+  late final AppUpdater _updater = ref.read(appUpdaterProvider);
+  late UpdatePhase _phase = _updater.phase;
+
+  @override
+  void initState() {
+    super.initState();
+    _updater.addListener(_updaterChanged);
+  }
 
   @override
   void dispose() {
+    _updater.removeListener(_updaterChanged);
     _spin.dispose();
     super.dispose();
   }
 
+  /// Rebuilds for progress and tells the user when a download ends.
+  void _updaterChanged() {
+    final previous = _phase;
+    _phase = _updater.phase;
+    if (!mounted) return;
+    setState(() {});
+    if (previous != UpdatePhase.downloading || _phase == previous) return;
+    final info = _updater.info;
+    if (_phase == UpdatePhase.ready && info != null) {
+      AppNotifications.show(
+        context,
+        context.tr('Markbit {version} is ready. Restart to update.', {
+          'version': info.version,
+        }),
+        kind: NoticeKind.success,
+        actionLabel: context.tr('Restart'),
+        onAction: _install,
+        duration: const Duration(seconds: 12),
+      );
+    } else if (_phase == UpdatePhase.failed) {
+      AppNotifications.show(
+        context,
+        context.tr('Could not download the update.'),
+        kind: NoticeKind.error,
+        actionLabel: info == null || info.url.isEmpty
+            ? null
+            : context.tr('Download'),
+        onAction: info == null || info.url.isEmpty
+            ? null
+            : () => openExternalLink(info.url),
+      );
+    }
+  }
+
+  Future<void> _install() async {
+    if (await _updater.install() || !mounted) return;
+    AppNotifications.show(
+      context,
+      context.tr(
+        'Some notes could not be saved, so the update was not installed.',
+      ),
+      kind: NoticeKind.error,
+    );
+  }
+
+  Future<void> _onUpdateTap() async {
+    switch (_updater.phase) {
+      case UpdatePhase.ready:
+        return _install();
+      case UpdatePhase.checking || UpdatePhase.downloading:
+        return;
+      case UpdatePhase.idle || UpdatePhase.failed:
+        return _checkUpdates();
+    }
+  }
+
   Future<void> _checkUpdates() async {
-    if (_checking) return;
-    setState(() => _checking = true);
     _spin.repeat();
     String message;
     NoticeKind kind = NoticeKind.info;
     String? action;
     VoidCallback? onAction;
     try {
-      final info = await checkForUpdates();
+      final info = await _updater.check();
       if (!mounted) return;
-      if (info.available) {
+      if (info.available && _updater.phase == UpdatePhase.downloading) {
+        message = context.tr(
+          'Downloading Markbit {version}. You can keep working.',
+          {'version': info.version},
+        );
+      } else if (info.available) {
         message = context.tr('Markbit {version} is available.', {
-          'version': info.latest.replaceFirst(RegExp('^[vV]'), ''),
+          'version': info.version,
         });
         if (info.url.isNotEmpty) {
           action = context.tr('Download');
@@ -1340,7 +1408,6 @@ class _SidebarFooterState extends State<_SidebarFooter>
       _spin
         ..stop()
         ..reset();
-      if (mounted) setState(() => _checking = false);
     }
     if (!mounted) return;
     AppNotifications.show(
@@ -1349,6 +1416,64 @@ class _SidebarFooterState extends State<_SidebarFooter>
       kind: kind,
       actionLabel: action,
       onAction: onAction,
+    );
+  }
+
+  /// Checks for updates; while an update downloads it shows the progress,
+  /// and once it is ready it restarts Markbit into the new version.
+  Widget _updateButton(BuildContext context) {
+    final p = context.palette;
+    final version = _updater.info?.version ?? '';
+    final (String tooltip, Widget icon) = switch (_phase) {
+      UpdatePhase.downloading => (
+        context.tr('Downloading Markbit {version}… {percent}%', {
+          'version': version,
+          'percent': '${((_updater.progress ?? 0) * 100).round()}',
+        }),
+        SizedBox.square(
+          dimension: _footerIcon - 3,
+          child: CircularProgressIndicator(
+            value: _updater.progress,
+            strokeWidth: 2,
+            color: p.accent,
+            backgroundColor: p.iconSecondary.withValues(alpha: 0.25),
+          ),
+        ),
+      ),
+      UpdatePhase.ready => (
+        context.tr('Restart to update to Markbit {version}', {
+          'version': version,
+        }),
+        Icon(LucideIcons.circleArrowUp, size: _footerIcon, color: p.accent),
+      ),
+      UpdatePhase.checking => (
+        context.tr('Checking for updates…'),
+        RotationTransition(
+          turns: _spin,
+          child: Icon(
+            LucideIcons.refreshCw,
+            size: _footerIcon,
+            color: p.iconSecondary,
+          ),
+        ),
+      ),
+      UpdatePhase.idle || UpdatePhase.failed => (
+        context.tr('Check for updates'),
+        RotationTransition(
+          turns: _spin,
+          child: Icon(
+            LucideIcons.refreshCw,
+            size: _footerIcon,
+            color: p.iconSecondary,
+          ),
+        ),
+      ),
+    };
+    return _FooterIcon(
+      key: const ValueKey('sidebar-updates'),
+      tooltip: tooltip,
+      onTap: _updater.busy ? null : _onUpdateTap,
+      child: icon,
     );
   }
 
@@ -1418,21 +1543,7 @@ class _SidebarFooterState extends State<_SidebarFooter>
             ),
           ),
           const Spacer(),
-          _FooterIcon(
-            key: const ValueKey('sidebar-updates'),
-            tooltip: context.tr(
-              _checking ? 'Checking for updates…' : 'Check for updates',
-            ),
-            onTap: _checking ? null : _checkUpdates,
-            child: RotationTransition(
-              turns: _spin,
-              child: Icon(
-                LucideIcons.refreshCw,
-                size: _footerIcon,
-                color: p.iconSecondary,
-              ),
-            ),
-          ),
+          _updateButton(context),
         ],
       ),
     );

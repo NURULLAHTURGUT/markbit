@@ -76,6 +76,18 @@ const Map<String, String> esAi = {
   'Download': 'Descargar',
   'Markbit is up to date ({version}).': 'Markbit está actualizado ({version}).',
   'Could not check for updates.': 'No se pudieron buscar actualizaciones.',
+  'Markbit {version} is ready. Restart to update.':
+      'Markbit {version} está listo. Reinicia para actualizar.',
+  'Restart': 'Reiniciar',
+  'Could not download the update.': 'No se pudo descargar la actualización.',
+  'Some notes could not be saved, so the update was not installed.':
+      'Algunas notas no se pudieron guardar, así que la actualización no se instaló.',
+  'Downloading Markbit {version}. You can keep working.':
+      'Descargando Markbit {version}. Puedes seguir trabajando.',
+  'Downloading Markbit {version}… {percent}%':
+      'Descargando Markbit {version}… {percent} %',
+  'Restart to update to Markbit {version}':
+      'Reinicia para actualizar a Markbit {version}',
   'Toggle task': 'Alternar tarea',
   'Live': 'En directo',
   'Source': 'Código fuente',

@@ -1543,6 +1543,18 @@ const Map<String, String> ptStrings = {
   'Markbit is up to date ({version}).':
       'O Markbit está atualizado ({version}).',
   'Could not check for updates.': 'Não foi possível verificar atualizações.',
+  'Markbit {version} is ready. Restart to update.':
+      'O Markbit {version} está pronto. Reinicie para atualizar.',
+  'Restart': 'Reiniciar',
+  'Could not download the update.': 'Não foi possível baixar a atualização.',
+  'Some notes could not be saved, so the update was not installed.':
+      'Algumas notas não puderam ser salvas, então a atualização não foi instalada.',
+  'Downloading Markbit {version}. You can keep working.':
+      'Baixando o Markbit {version}. Você pode continuar trabalhando.',
+  'Downloading Markbit {version}… {percent}%':
+      'Baixando o Markbit {version}… {percent}%',
+  'Restart to update to Markbit {version}':
+      'Reinicie para atualizar para o Markbit {version}',
   'Toggle task': 'Marcar / desmarcar tarefa',
   'Live': 'Ao vivo',
   'Source': 'Código-fonte',

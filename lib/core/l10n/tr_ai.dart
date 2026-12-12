@@ -75,6 +75,18 @@ const Map<String, String> trAi = {
   'Download': 'İndir',
   'Markbit is up to date ({version}).': 'Markbit güncel ({version}).',
   'Could not check for updates.': 'Güncellemeler denetlenemedi.',
+  'Markbit {version} is ready. Restart to update.':
+      'Markbit {version} hazır. Güncellemek için yeniden başlat.',
+  'Restart': 'Yeniden başlat',
+  'Could not download the update.': 'Güncelleme indirilemedi.',
+  'Some notes could not be saved, so the update was not installed.':
+      'Bazı notlar kaydedilemediği için güncelleme yüklenmedi.',
+  'Downloading Markbit {version}. You can keep working.':
+      'Markbit {version} indiriliyor. Çalışmaya devam edebilirsin.',
+  'Downloading Markbit {version}… {percent}%':
+      'Markbit {version} indiriliyor… %{percent}',
+  'Restart to update to Markbit {version}':
+      'Markbit {version} sürümüne güncellemek için yeniden başlat',
   'Toggle task': 'Görevi işaretle',
   'Live': 'Canlı',
   'Source': 'Kaynak',

@@ -1530,6 +1530,18 @@ const Map<String, String> ruStrings = {
   'Download': 'Скачать',
   'Markbit is up to date ({version}).': 'Markbit обновлён ({version}).',
   'Could not check for updates.': 'Не удалось проверить обновления.',
+  'Markbit {version} is ready. Restart to update.':
+      'Markbit {version} готов. Перезапустите, чтобы обновить.',
+  'Restart': 'Перезапустить',
+  'Could not download the update.': 'Не удалось скачать обновление.',
+  'Some notes could not be saved, so the update was not installed.':
+      'Некоторые заметки не удалось сохранить, поэтому обновление не установлено.',
+  'Downloading Markbit {version}. You can keep working.':
+      'Скачивается Markbit {version}. Можно продолжать работу.',
+  'Downloading Markbit {version}… {percent}%':
+      'Скачивается Markbit {version}… {percent}%',
+  'Restart to update to Markbit {version}':
+      'Перезапустите, чтобы обновиться до Markbit {version}',
   'Toggle task': 'Отметить задачу',
   'Live': 'Живой',
   'Source': 'Исходник',

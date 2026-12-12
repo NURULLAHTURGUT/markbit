@@ -1443,6 +1443,18 @@ const Map<String, String> koStrings = {
   'Download': '다운로드',
   'Markbit is up to date ({version}).': 'Markbit가 최신 버전입니다 ({version}).',
   'Could not check for updates.': '업데이트를 확인할 수 없습니다.',
+  'Markbit {version} is ready. Restart to update.':
+      'Markbit {version}이(가) 준비되었습니다. 다시 시작하면 업데이트됩니다.',
+  'Restart': '다시 시작',
+  'Could not download the update.': '업데이트를 다운로드할 수 없습니다.',
+  'Some notes could not be saved, so the update was not installed.':
+      '일부 노트를 저장할 수 없어 업데이트를 설치하지 않았습니다.',
+  'Downloading Markbit {version}. You can keep working.':
+      'Markbit {version}을(를) 다운로드하는 중입니다. 계속 작업할 수 있습니다.',
+  'Downloading Markbit {version}… {percent}%':
+      'Markbit {version} 다운로드 중… {percent}%',
+  'Restart to update to Markbit {version}':
+      '다시 시작하여 Markbit {version}(으)로 업데이트',
   'Toggle task': '작업 전환',
   'Live': '실시간',
   'Source': '원본',

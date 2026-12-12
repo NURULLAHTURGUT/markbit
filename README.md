@@ -187,7 +187,7 @@ Markbit only sends data when you use a feature that needs it:
 | Calendars | Requests to the accounts and feeds you connect, and dated tasks if you choose a Google calendar as a destination |
 | Remote code runs | The code and its input, to the Piston server you configured |
 
-Markdown previews can load web images, exported HTML can load math and diagram scripts from a CDN, and the manual update check contacts GitHub. Report security issues as described in the [security policy](SECURITY.md).
+Markdown previews can load web images, exported HTML can load math and diagram scripts from a CDN, and the manual update check contacts GitHub. When a newer version is out, the Windows installer version downloads its setup file from GitHub, checks it against the release's SHA-256 digest, and installs it when you choose **Restart**. Report security issues as described in the [security policy](SECURITY.md).
 
 ## Keyboard shortcuts
 
