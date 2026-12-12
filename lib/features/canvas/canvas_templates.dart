@@ -5,6 +5,8 @@ import 'canvas_sql.dart';
 
 enum CanvasTemplate {
   blank('Blank'),
+  brainstorm('Brainstorm'),
+  roadmap('Project roadmap'),
   system('System architecture'),
   database('Database (ER)'),
   flowchart('Flowchart'),
@@ -81,7 +83,90 @@ CREATE TABLE order_items (id INTEGER PRIMARY KEY, order_id INTEGER REFERENCES or
       );
     }
 
-    if (this == pipeline) {
+    if (this == brainstorm) {
+      final topic = add(
+        'Main idea',
+        348,
+        210,
+        icon: 'branch',
+        fill: CanvasTone.violet,
+        detail: 'What problem are we solving?',
+        width: 228,
+        height: 112,
+      );
+      for (final (i, (label, tone)) in const [
+        ('Questions', CanvasTone.blue),
+        ('Ideas', CanvasTone.amber),
+        ('Risks', CanvasTone.red),
+        ('Next steps', CanvasTone.green),
+      ].indexed) {
+        final left = i.isEven;
+        final child = add(
+          label,
+          left ? 54 : 696,
+          i < 2 ? 52 : 332,
+          kind: CanvasKind.sticky,
+          fill: tone,
+          width: 174,
+          height: 148,
+        );
+        edges.add(
+          CanvasEdge(
+            from: CanvasAnchor(
+              topic.id,
+              side: left ? CanvasSide.left : CanvasSide.right,
+            ),
+            to: CanvasAnchor(
+              child.id,
+              side: left ? CanvasSide.right : CanvasSide.left,
+            ),
+            tone: tone,
+            route: CanvasRoute.curved,
+          ),
+        );
+      }
+    } else if (this == roadmap) {
+      CanvasNode? previous;
+      for (final (i, (label, detail, tone, icon)) in const [
+        ('Now', 'Research', CanvasTone.blue, 'search'),
+        ('Up next', 'Design', CanvasTone.violet, 'service'),
+        ('Later', 'Launch', CanvasTone.green, 'rocket'),
+      ].indexed) {
+        final x = 40.0 + i * 318;
+        final section = add(
+          label,
+          x,
+          70,
+          kind: CanvasKind.section,
+          prefix: '0${i + 1}',
+          fill: tone,
+          width: 266,
+          height: 300,
+        );
+        final milestone = add(
+          detail,
+          x + 20,
+          94,
+          parent: section.id,
+          icon: icon,
+          fill: tone,
+          width: 226,
+          height: 82,
+        );
+        add(
+          'Next steps',
+          x + 20,
+          205,
+          kind: CanvasKind.sticky,
+          fill: tone,
+          width: 226,
+          height: 142,
+          parent: section.id,
+        );
+        if (previous != null) link(previous, milestone);
+        previous = milestone;
+      }
+    } else if (this == pipeline) {
       CanvasNode section(
         String title,
         String prefix,

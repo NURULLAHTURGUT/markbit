@@ -1,6 +1,7 @@
 import '../../core/widgets/app_search_field.dart';
 import '../../core/widgets/grouped_list.dart';
 import '../../core/widgets/app_menu_item.dart';
+import '../canvas/canvas_note.dart' show addNotesToCanvas;
 import '../../core/widgets/window_frame.dart';
 import '../../core/widgets/hover_reveal.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -28,9 +29,11 @@ import '../../data/models/note.dart';
 import '../../domain/languages.dart';
 import '../../domain/markdown_utils.dart';
 import '../dialogs/dialogs.dart';
+import '../dialogs/note_preview.dart';
 import '../canvas/canvas_painters.dart';
 import 'bulk_note_actions.dart';
 import 'note_drag.dart';
+import 'search_filters.dart';
 import '../shell/note_window.dart';
 import '../../core/widgets/highlighted_text.dart';
 import '../../domain/search_query.dart';
@@ -71,7 +74,9 @@ class _NoteListPaneState extends ConsumerState<NoteListPane> {
       ref.read(noteSelectionProvider.notifier).toggle(id);
       return;
     }
-    ref.read(openNoteProvider.notifier).open(id);
+    final note = ref.read(libraryProvider).notes[id];
+    if (note == null) return;
+    openSearchResult(ref, note);
     widget.onOpen?.call();
   }
 
@@ -207,6 +212,7 @@ class _NoteListPaneState extends ConsumerState<NoteListPane> {
         key: ValueKey(n.id),
         note: n,
         selected: n.id == (highlightedId ?? selectedId),
+        onShowEditor: widget.onOpen,
         onTap: () => _openResult(n.id),
       );
       return AutoScrollTag(
@@ -370,7 +376,7 @@ class _NoteListPaneState extends ConsumerState<NoteListPane> {
                               ),
                           ],
                         ),
-                        _SortMenu(settings: settings),
+                        NoteSortMenu(settings: settings),
                         if (widget.onHide != null)
                           HoverReveal(
                             visible: _headerHover,
@@ -404,17 +410,14 @@ class _NoteListPaneState extends ConsumerState<NoteListPane> {
                   setState(() => _highlightedId = null);
                   ref.read(searchTextProvider.notifier).debounce(value);
                 },
-                trailing: query.isEmpty
-                    ? null
-                    : AppIconButton(
-                        icon: LucideIcons.x,
-                        tooltip: context.tr('Clear filter'),
-                        onPressed: () {
-                          _filter.clear();
-                          setState(() => _highlightedId = null);
-                          ref.read(searchTextProvider.notifier).set('');
-                        },
-                      ),
+                trailing: SearchFilters(
+                  controller: _filter,
+                  focus: filterFocus,
+                  onChanged: (value) {
+                    setState(() => _highlightedId = null);
+                    ref.read(searchTextProvider.notifier).set(value);
+                  },
+                ),
               ),
             ),
           ),
@@ -483,15 +486,18 @@ class _NoteListPaneState extends ConsumerState<NoteListPane> {
                     ],
                   ),
           ),
-          BulkNoteActions(visibleIds: notes.map((n) => n.id).toList()),
+          BulkNoteActions(
+            onShowEditor: widget.onOpen,
+            visibleIds: notes.map((n) => n.id).toList(),
+          ),
         ],
       ),
     );
   }
 }
 
-class _SortMenu extends ConsumerWidget {
-  const _SortMenu({required this.settings});
+class NoteSortMenu extends ConsumerWidget {
+  const NoteSortMenu({super.key, required this.settings});
   final AppSettings settings;
 
   @override
@@ -630,11 +636,13 @@ class NoteTile extends ConsumerStatefulWidget {
     super.key,
     required this.note,
     required this.selected,
+    this.onShowEditor,
     required this.onTap,
   });
 
   final Note note;
   final bool selected;
+  final VoidCallback? onShowEditor;
   final VoidCallback onTap;
 
   @override
@@ -699,6 +707,9 @@ class _NoteTileState extends ConsumerState<NoteTile> {
                     ? context.tr('Remove from starred')
                     : context.tr('Add to starred'),
               ),
+              if (n.kind != NoteKind.canvas)
+                mi('canvas', LucideIcons.shapes, context.tr('Add to canvas')),
+              mi('preview', LucideIcons.eye, context.tr('Preview')),
               mi('duplicate', LucideIcons.copy, context.tr('Duplicate')),
               if (!PlatformInfo.isMobile && active != null && active != n.id)
                 mi(
@@ -731,6 +742,16 @@ class _NoteTileState extends ConsumerState<NoteTile> {
         await openNoteWindow(context, ref, n.id);
       case 'split':
         ref.read(openNoteProvider.notifier).openSideBySide(n.id);
+      case 'preview':
+        await showNotePreview(
+          context,
+          n.id,
+          onOpen: widget.onTap,
+          onFollow: widget.onShowEditor,
+        );
+      case 'canvas':
+        final showEditor = widget.onShowEditor;
+        if (await addNotesToCanvas(context, [n.id])) showEditor?.call();
       case 'duplicate':
         final copy = lib.duplicate(n.id);
         if (copy != null) ref.read(openNoteProvider.notifier).open(copy.id);

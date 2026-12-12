@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../application/ai_notifier.dart';
+import '../../domain/search_query.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/theme/app_palette.dart';
 import '../../core/theme/markbit_icons.dart';
@@ -104,7 +105,7 @@ class _AiChatTitleButtonState extends State<AiChatTitleButton> {
                 mainAxisSize: MainAxisSize.min,
                 spacing: Sp.xs + 2,
                 children: [
-                  Icon(MarkbitIcons.ai, size: Density.iconSm, color: p.text),
+                  Icon(MarkbitIcons.ai, size: 17, color: p.accentText),
                   Flexible(
                     child: Text(
                       widget.title,
@@ -236,10 +237,26 @@ class _HistoryPopoverState extends State<_HistoryPopover> {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final query = _query.text.trim().toLowerCase();
+    final query = foldSearch(_query.text.trim());
+    final previews = <String, String>{};
+    if (query.isNotEmpty) {
+      for (final chat in widget.conversations) {
+        for (final item in chat.items.reversed) {
+          final start = foldSearch(item.text).indexOf(query);
+          if (start < 0) continue;
+          previews[chat.id] = item.text
+              .substring(start)
+              .replaceAll(RegExp(r'\s+'), ' ');
+          break;
+        }
+      }
+    }
     final chats = [
       for (final chat in widget.conversations.reversed)
-        if (query.isEmpty || chat.title.toLowerCase().contains(query)) chat,
+        if (query.isEmpty ||
+            foldSearch(chat.title).contains(query) ||
+            previews.containsKey(chat.id))
+          chat,
     ];
     return Stack(
       children: [
@@ -345,6 +362,7 @@ class _HistoryPopoverState extends State<_HistoryPopover> {
                                             'ai-chat-row-${chat.id}',
                                           ),
                                           title: chat.title,
+                                          match: previews[chat.id],
                                           count: chat.id == widget.activeId
                                               ? widget.activeCount
                                               : chat.items.length,
@@ -426,6 +444,7 @@ class _HistoryRow extends StatefulWidget {
     super.key,
     required this.title,
     required this.count,
+    this.match,
     required this.active,
     required this.onTap,
     required this.onMenu,
@@ -433,6 +452,7 @@ class _HistoryRow extends StatefulWidget {
 
   final String title;
   final int count;
+  final String? match;
   final bool active;
   final VoidCallback onTap;
   final ValueChanged<BuildContext> onMenu;
@@ -456,7 +476,7 @@ class _HistoryRowState extends State<_HistoryRow> {
         behavior: HitTestBehavior.opaque,
         onTap: widget.onTap,
         child: Container(
-          height: 32,
+          height: widget.match == null ? 38 : 52,
           padding: const EdgeInsets.only(left: Sp.sm, right: Sp.xs),
           decoration: BoxDecoration(
             color: widget.active
@@ -475,17 +495,33 @@ class _HistoryRowState extends State<_HistoryRow> {
                 color: widget.active ? p.text : p.textMuted,
               ),
               Expanded(
-                child: Text(
-                  widget.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: p.text,
-                    fontSize: Fs.small,
-                    fontWeight: widget.active
-                        ? FontWeight.w500
-                        : FontWeight.w400,
-                  ),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      widget.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: p.text,
+                        fontSize: Fs.small,
+                        fontWeight: widget.active
+                            ? FontWeight.w500
+                            : FontWeight.w400,
+                      ),
+                    ),
+                    if (widget.match != null)
+                      Text(
+                        widget.match!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: Fs.caption,
+                          color: p.textMuted,
+                        ),
+                      ),
+                  ],
                 ),
               ),
               if (_hover)

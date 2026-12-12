@@ -1,4 +1,5 @@
 import '../data/models/note.dart';
+import 'markdown_utils.dart' show splitSegments, TextSegment;
 
 enum TaskPriority {
   none('No priority'),
@@ -80,7 +81,6 @@ class NoteTask {
 
 final _taskLine = RegExp(r'^\s*(?:[-*+]|\d+[.)]) \[([ xX])\]\s+(.*)$');
 final _meta = RegExp(r'\s*<!-- task:([\w-]+)((?: [a-z]+:[^ ]+)*) -->');
-final _fence = RegExp(r'^\s*(```|~~~)');
 final _metaTag = RegExp(r'<!-- task:.*? -->');
 
 /// Fields stored in a task's `<!-- task:… -->` comment.
@@ -101,18 +101,25 @@ final _parsed = Expando<List<NoteTask>>('note tasks');
 List<NoteTask> noteTasks(Note note) =>
     _parsed[note] ??= List.unmodifiable(_parseTasks(note));
 
+Iterable<(int, String)> _proseLines(String body) sync* {
+  if (!body.contains('```') && !body.contains('~~~')) {
+    yield* body.split('\n').indexed;
+    return;
+  }
+  for (final segment in splitSegments(body).whereType<TextSegment>()) {
+    for (final (i, line) in segment.text.split('\n').indexed) {
+      yield (segment.startLine + i, line);
+    }
+  }
+}
+
 List<NoteTask> _parseTasks(Note note) {
   if (note.trashed || note.kind != NoteKind.markdown) return const [];
   final tasks = <NoteTask>[];
-  var fenced = false;
-  final lines = note.body.split('\n');
-  for (var i = 0; i < lines.length; i++) {
-    if (_fence.hasMatch(lines[i])) {
-      fenced = !fenced;
-      continue;
-    }
-    if (fenced) continue;
-    final m = _taskLine.firstMatch(lines[i]);
+  for (final (i, line) in _proseLines(note.body)) {
+    final m = _taskLine.firstMatch(
+      line.endsWith('\r') ? line.substring(0, line.length - 1) : line,
+    );
     if (m == null) continue;
     final meta = _meta.firstMatch(m[2]!);
     final fields = meta == null ? const <String, String>{} : _fields(meta[2]!);
@@ -148,6 +155,48 @@ String _metaComment(
       ' -->';
 }
 
+String checklistLabel(String text) =>
+    text.replaceAll(RegExp(r'[\r\n]+'), ' ').replaceAll(_metaTag, '').trim();
+
+/// Adds one checklist row, keeping the original note text intact. When a
+/// daily template still has its empty checkbox, fill that slot first.
+String? addChecklistTask(
+  Note note,
+  String text, {
+  required String id,
+  DateTime? due,
+  TaskPriority priority = TaskPriority.none,
+}) {
+  if (note.isLocked || note.trashed || note.kind != NoteKind.markdown) {
+    return null;
+  }
+  final label = checklistLabel(text);
+  if (label.isEmpty) return null;
+  final line = '- [ ] $label${_metaComment(id, due, priority, null)}';
+  final body = note.body;
+  final newline = body.contains('\r\n') ? '\r\n' : '\n';
+  if (note.dailyDate != null) {
+    final slot = noteTasks(
+      note,
+    ).where((t) => t.text.isEmpty && !t.done && t.id == null).firstOrNull;
+    if (slot != null) {
+      final lines = body.split('\n');
+      if (lines[slot.line].trim() == '- [ ]') {
+        lines[slot.line] = line + (lines[slot.line].endsWith('\r') ? '\r' : '');
+        return lines.join('\n');
+      }
+    }
+  }
+  final next = body.isEmpty || body.endsWith('\n')
+      ? '$body$line'
+      : '$body$newline$line';
+  // An unclosed code fence would turn the new task into a code sample.
+  if (noteTasks(note.copyWith(body: next)).length <= noteTasks(note).length) {
+    return null;
+  }
+  return next;
+}
+
 /// Rewrites the line of [task] in [note]. Returns the unchanged body when the
 /// line no longer holds that task (the note was edited meanwhile).
 String changeTask(
@@ -174,6 +223,8 @@ String changeTask(
     line = line.replaceFirst(RegExp(r'\[[ xX]\]'), done ? '[x]' : '[ ]');
   }
   if (setDate || priority != null || setRepeat) {
+    final cr = line.endsWith('\r');
+    if (cr) line = line.substring(0, line.length - 1);
     line = line.replaceAll(RegExp(r'\s*<!-- task:.*? -->'), '');
     line += _metaComment(
       current.id ?? id ?? task.id ?? _shortId(task),
@@ -181,6 +232,7 @@ String changeTask(
       priority ?? current.priority,
       setRepeat ? repeat : current.repeat,
     );
+    if (cr) line += '\r';
   }
   lines[task.line] = line;
   return lines.join('\n');

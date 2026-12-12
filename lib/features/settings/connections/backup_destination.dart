@@ -13,6 +13,8 @@ import '../../../core/widgets/kit/button.dart';
 import '../../../core/widgets/kit/modal.dart';
 import 'connection_detail_dialog.dart';
 import '../../../core/util/file_dialogs.dart';
+import '../../../core/util/time_ago.dart';
+import '../../../core/theme/tokens.dart';
 
 const backupDestinationBrands = [
   Brand.folder,
@@ -24,6 +26,16 @@ const backupDestinationBrands = [
 const _backupDestination = 'auto_backup_connection_destination';
 
 bool backupDestinationIsSelected(
+  SharedPreferences prefs,
+  AutoBackup backup,
+  Brand brand,
+) {
+  return backup.last != null &&
+      backup.error == null &&
+      backupDestinationConfigured(prefs, backup, brand);
+}
+
+bool backupDestinationConfigured(
   SharedPreferences prefs,
   AutoBackup backup,
   Brand brand,
@@ -108,6 +120,9 @@ class _BackupFolderState extends State<_BackupFolder> {
         }
         rethrow;
       }
+      if (backup.error != null || backup.last == null) {
+        throw StateError('Backup failed');
+      }
       if (mounted) Navigator.of(context).pop();
     } catch (_) {
       if (mounted) setState(() => _failed = true);
@@ -119,6 +134,11 @@ class _BackupFolderState extends State<_BackupFolder> {
   @override
   Widget build(BuildContext context) {
     final backup = widget.backup;
+    final configured = backupDestinationConfigured(
+      widget.prefs,
+      backup,
+      widget.brand,
+    );
     return ConnectionMethodPane(
       brand: widget.brand,
       mockIcon: LucideIcons.archive,
@@ -132,7 +152,30 @@ class _BackupFolderState extends State<_BackupFolder> {
       form: [
         if (backup.folder case final folder?)
           Text(context.tr('Current backup folder: {path}', {'path': folder})),
-        if (_failed)
+        if (configured && backup.last != null)
+          Text(
+            context.tr('Last backup: {time}', {'time': timeAgo(backup.last!)}),
+            style: TextStyle(
+              color: context.palette.textMuted,
+              fontSize: Fs.small,
+            ),
+          ),
+        if (configured && backup.error != null)
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: AppButton.secondary(
+              label: context.tr('Retry'),
+              onPressed: backup.busy
+                  ? null
+                  : () async {
+                      await backup.check(force: true);
+                      if (mounted) {
+                        setState(() => _failed = backup.error != null);
+                      }
+                    },
+            ),
+          ),
+        if (_failed || configured && backup.error != null)
           Text(
             context.tr('Could not set the backup folder.'),
             style: TextStyle(color: context.palette.danger),
@@ -140,7 +183,7 @@ class _BackupFolderState extends State<_BackupFolder> {
       ],
       action: AppButton.primary(
         label: context.tr('Choose backup folder'),
-        onPressed: _busy ? null : _choose,
+        onPressed: _busy || backup.busy ? null : _choose,
         leadingIcon: LucideIcons.folderOpen,
         busy: _busy,
       ),

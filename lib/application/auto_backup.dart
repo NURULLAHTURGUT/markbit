@@ -40,6 +40,11 @@ class AutoBackup extends ChangeNotifier {
   }
 
   Future<void> configure({bool? enabled, String? folder, int? keep}) async {
+    if (busy) throw StateError('Backup in progress');
+    final changed = folder != null && folder != this.folder;
+    if (changed && !await preferences.remove('auto_backup_last')) {
+      throw StateError('Could not reset backup time');
+    }
     if (folder != null &&
         !await preferences.setString('auto_backup_folder', folder)) {
       throw StateError('Could not save backup folder');
@@ -54,7 +59,9 @@ class AutoBackup extends ChangeNotifier {
     }
     error = null;
     _notify();
-    if (enabled == true) unawaited(check());
+    if (enabled == true || changed) {
+      await check(force: changed || folder != null);
+    }
   }
 
   Future<void> check({bool force = false}) async {
@@ -73,10 +80,15 @@ class AutoBackup extends ChangeNotifier {
       await directory.create(recursive: true);
       final resolved = await directory.resolveSymbolicLinks();
       final raw = await capture();
+      BackupService.validateHeader(raw);
       final stamp = now.toIso8601String().replaceAll(RegExp(r'[:.]'), '-');
       final file = File(p.join(resolved, 'Markbit-Auto-$stamp.markbit'));
       final temp = File('${file.path}.tmp');
       await temp.writeAsString(raw, flush: true);
+      if (await temp.readAsString() != raw) {
+        await temp.delete();
+        throw StateError('Backup verification failed');
+      }
       await temp.rename(file.path);
       final copies = <File>[];
       await for (final entity in directory.list(followLinks: false)) {

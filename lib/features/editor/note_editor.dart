@@ -1694,8 +1694,6 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
                   isCode: isCode,
                   mode: mode,
                   canSplit: canSplit,
-                  body: _previewText,
-                  outlineTapGroup: _outlineTapGroup,
                   onOpenNote: _openInPane,
                   onFlush: _flush,
                   onRun: _runAtCursor,
@@ -1744,6 +1742,7 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
                   ),
                 Expanded(
                   child: HeadingsMinimap(
+                    noteId: note.isLocked || note.trashed ? null : note.id,
                     enabled: !isCode,
                     body: _previewText,
                     scrollChanges: _headingScrollChanges,
@@ -1814,6 +1813,8 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
                 noteId: widget.noteId,
                 noteTitle: note.displayTitle,
                 width: wide ? aiWidth : cons.maxWidth,
+                isCode: note.kind == NoteKind.code,
+                allowHeaderEdits: !note.trashed && !note.isLocked,
                 noteContext: _contextForAi,
                 onInsert: _insertFromAi,
                 noteBody: () => _body?.text ?? '',
@@ -2253,8 +2254,6 @@ class _Header extends ConsumerWidget {
     required this.isCode,
     required this.mode,
     required this.canSplit,
-    required this.body,
-    required this.outlineTapGroup,
     required this.onOpenNote,
     required this.onFlush,
     required this.onRun,
@@ -2271,8 +2270,6 @@ class _Header extends ConsumerWidget {
   final bool isCode;
   final ViewMode mode;
   final bool canSplit;
-  final ValueListenable<String> body;
-  final Object outlineTapGroup;
   final ValueChanged<String> onOpenNote;
   final VoidCallback onFlush;
   final VoidCallback onRun;
@@ -2285,7 +2282,6 @@ class _Header extends ConsumerWidget {
     final p = context.palette;
     final nav = ref.watch(openNoteProvider);
     final ai = ref.watch(noteUiProvider(note.id).select((s) => s.ai));
-    final outline = ref.watch(noteUiProvider(note.id).select((s) => s.outline));
     final running = ref.watch(
       noteRunnerProvider(note.id).select((s) => s.isBusy),
     );
@@ -2377,8 +2373,6 @@ class _Header extends ConsumerWidget {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        if (!mobile && !compact && !isCode)
-                          _HeaderDivider(color: p.separator),
                         if (showRun && !compact)
                           Padding(
                             padding: const EdgeInsets.only(right: Sp.xs),
@@ -2386,29 +2380,6 @@ class _Header extends ConsumerWidget {
                               running: running,
                               onPressed: running ? null : onRun,
                             ),
-                          ),
-                        if (!mobile && !compact && !isCode)
-                          ValueListenableBuilder<String>(
-                            valueListenable: body,
-                            builder: (context, text, _) =>
-                                extractHeadings(text).length >= 2
-                                ? TapRegion(
-                                    groupId: outlineTapGroup,
-                                    child: _HeaderToggle(
-                                      key: const ValueKey('outline-toggle'),
-                                      icon: LucideIcons.list,
-                                      tooltip: context.tr(
-                                        'Toggle pinned contents',
-                                      ),
-                                      selected: outline,
-                                      onPressed: () => ref
-                                          .read(
-                                            noteUiProvider(note.id).notifier,
-                                          )
-                                          .toggleOutline(),
-                                    ),
-                                  )
-                                : const SizedBox.shrink(),
                           ),
                         if (!mobile)
                           _HeaderToggle(
@@ -2455,6 +2426,9 @@ class _Header extends ConsumerWidget {
                                 library.toggleStar(note.id);
                               case 'window':
                                 await openNoteWindow(context, ref, note.id);
+                              case 'canvas':
+                                onFlush();
+                                await addNotesToCanvas(context, [note.id]);
                               case 'graph':
                                 onFlush();
                                 await showGraphView(context, focusId: note.id);
@@ -2670,6 +2644,14 @@ class _Header extends ConsumerWidget {
                                 'window',
                                 LucideIcons.externalLink,
                                 ctx.tr('Open in new window'),
+                                p,
+                              ),
+                            if (!note.trashed &&
+                                ref.read(noteWindowProvider) == null)
+                              _item(
+                                'canvas',
+                                LucideIcons.shapes,
+                                ctx.tr('Add to canvas'),
                                 p,
                               ),
                             if (!isCode)
@@ -2890,7 +2872,6 @@ class _HeaderLayout extends MultiChildLayoutDelegate {
 
 class _HeaderToggle extends StatelessWidget {
   const _HeaderToggle({
-    super.key,
     required this.icon,
     required this.tooltip,
     required this.selected,
@@ -3059,7 +3040,11 @@ class _StatusBarState extends ConsumerState<_StatusBar> {
   Widget build(BuildContext context) {
     final p = context.palette;
     final backlinkCount = ref.watch(
-      libraryProvider.select((lib) => lib.backlinkCount(widget.note)),
+      libraryProvider.select(
+        (lib) =>
+            lib.backlinkCount(widget.note) +
+            lib.canvasReferencesTo(widget.note).length,
+      ),
     );
     final style = TextStyle(
       color: p.textFaint,

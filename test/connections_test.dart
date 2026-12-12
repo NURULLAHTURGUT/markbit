@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:http/testing.dart';
@@ -198,6 +199,25 @@ void main() {
     },
   );
 
+  testWidgets('Notion search opens separate filtered import and AI catalogs', (
+    t,
+  ) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    await settings(t, 0);
+    await t.enterText(find.byKey(const ValueKey('settings-search')), 'Notion');
+    await t.pumpAndSettle();
+    expect(find.text('Integrations'), findsOneWidget);
+    expect(find.text('Connectors'), findsOneWidget);
+    await t.tap(find.text('Integrations'));
+    await t.pumpAndSettle();
+    expect(find.text('Notion'), findsWidgets);
+    expect(find.text('Obsidian'), findsNothing);
+    await t.tap(find.text('Connectors').first);
+    await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('connection-Notion')), findsOneWidget);
+    expect(find.byKey(const ValueKey('connection-Linear')), findsNothing);
+  });
+
   testWidgets('Google card opens detail and exposes a working feed form', (
     tester,
   ) async {
@@ -210,8 +230,6 @@ void main() {
     await tester.tap(signIn);
     await tester.pumpAndSettle();
     expect(find.text('This build has no Google client yet.'), findsOneWidget);
-    await tester.tap(find.text('Use your own OAuth client'));
-    await tester.pumpAndSettle();
     expect(find.text('OAuth client ID'), findsOneWidget);
     await tester.tap(
       find.byKey(const ValueKey('connection-method-Secret iCal address')),

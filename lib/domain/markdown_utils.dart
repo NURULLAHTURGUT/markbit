@@ -45,7 +45,7 @@ class CodeSegment extends BodySegment {
 final RegExp _openFence = RegExp(r'^ {0,3}(`{3,}|~{3,})\s*([^\s`]*)');
 final RegExp _heading = RegExp(r'^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$');
 final RegExp _task = RegExp(r'^\s*(?:[-*+]|\d+[.)])\s+\[([ xX])\]');
-final RegExp _wiki = RegExp(r'\[\[([^\[\]\n|]+?)(?:\|[^\[\]\n]*)?\]\]');
+final RegExp _wiki = RegExp(r'\[\[([^\[\]\n|]+?)(?:\|([^\[\]\n]*))?\]\]');
 
 /// Splits a markdown body into prose and top-level fenced code blocks.
 List<BodySegment> splitSegments(String body) {
@@ -184,6 +184,25 @@ TaskProgress taskProgress(String body) {
   return TaskProgress(done, total);
 }
 
+final _inlineLink = RegExp(r'!?\[([^\]\n]*)\]\([^\n)]*\)');
+final _hiddenComment = RegExp(r'<!--.*?-->');
+
+/// Present labels, never the internal note or task metadata in card excerpts.
+String excerptLine(String raw) {
+  var line = raw.replaceAll(_hiddenComment, '');
+  if (line.contains('[[')) {
+    line = line.replaceAllMapped(
+      _wiki,
+      (m) => m[2]?.trim().isNotEmpty == true
+          ? m[2]!.trim()
+          : m[1]!.startsWith('id:')
+          ? ''
+          : m[1]!.trim(),
+    );
+  }
+  return line.replaceAllMapped(_inlineLink, (m) => m[1]!).trim();
+}
+
 String makeSnippet(String body, {int max = 160}) {
   final buf = StringBuffer();
   String? fence;
@@ -203,7 +222,7 @@ String makeSnippet(String body, {int max = 160}) {
       continue;
     }
     // Task dates and other HTML comments are not part of the text.
-    var line = raw.replaceAll(RegExp(r'<!--.*?-->'), '').trim();
+    var line = excerptLine(raw);
     if (line.isEmpty) continue;
     line = line
         .replaceFirst(RegExp(r'^#{1,6}\s+'), '')

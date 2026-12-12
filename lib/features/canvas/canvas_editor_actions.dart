@@ -9,6 +9,7 @@ extension _CanvasEditorActions on _CanvasEditorState {
     } else if (edge != null) {
       controller.select(edge: edge.id);
     }
+    if (hit == null && edge == null) controller.select();
     final selected =
         controller.selection.isNotEmpty || controller.edgeId != null;
     final nodes = controller.selection.isNotEmpty;
@@ -16,6 +17,25 @@ extension _CanvasEditorActions on _CanvasEditorState {
         nodes &&
         controller.selection.every((id) => doc.byId[id]?.locked == true);
     await _openMenu(global: global, [
+      if (!selected && writable) ...[
+        const _MenuItem('Sticky note', LucideIcons.stickyNote),
+        if (widget.onPickNote != null)
+          const _MenuItem('Insert note', LucideIcons.filePlus),
+        null,
+      ],
+      if (controller.selectedNode?.kind == CanvasKind.noteCard &&
+          widget.onPreview != null)
+        const _MenuItem('Preview', LucideIcons.eye, shortcut: 'Alt+Enter'),
+      if (controller.selectedNode case final n? when _canConvert(n))
+        const _MenuItem('Convert to note', LucideIcons.filePlus),
+      if (nodes)
+        const _MenuItem(
+          'Zoom to selection',
+          LucideIcons.scanSearch,
+          shortcut: 'Shift+2',
+        ),
+      if (writable && selected && !_showInspector)
+        const _MenuItem('Show properties', LucideIcons.slidersHorizontal),
       if (selected) ...[
         const _MenuItem('Copy', LucideIcons.copy, shortcut: 'Ctrl+C'),
         _MenuItem(
@@ -93,12 +113,59 @@ extension _CanvasEditorActions on _CanvasEditorState {
   }
 
   void _action(String action) {
+    final template = CanvasTemplate.values
+        .skip(1)
+        .where((t) => t.label == action)
+        .firstOrNull;
+    if (template != null && writable) {
+      final source = template.build(context.tr);
+      controller.paste(
+        source,
+        view.toWorld(_usableArea.center) -
+            source.bounds.size.center(Offset.zero),
+      );
+      controller.select();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _fit();
+      });
+      return;
+    }
     final align = canvasAlignLabels.indexOf(action);
     if (align >= 0) {
       if (writable) controller.align(CanvasAlign.values[align]);
       return;
     }
     switch (action) {
+      case 'Focus mode' || 'Exit focus mode':
+        _toggleZen();
+      case 'Show in link graph':
+        widget.onGraph?.call();
+      case 'Preview':
+        final selected = controller.selectedNode;
+        if (selected?.kind == CanvasKind.noteCard) {
+          widget.onPreview?.call(selected!);
+        }
+      case 'Find on canvas':
+        _openFind();
+      case 'Show grid':
+        refresh(() => showGrid = !showGrid);
+      case 'Minimap':
+        refresh(() {
+          minimap = !minimap;
+          if (minimap) inspectorOpen = false;
+        });
+      case 'AI assistant':
+        widget.onAi?.call();
+      case 'Export and share':
+        widget.onShare?.call();
+      case 'Show properties':
+        if (writable) _toggleInspector();
+      case 'Sticky note':
+        if (writable) _startNode(CanvasKind.sticky, local: cursor);
+      case 'Insert note':
+        if (writable) _insertNoteCard(local: cursor);
+      case 'Convert to note':
+        if (controller.selectedNode case final node?) _convert(node);
       case 'Select all':
         controller.select(ids: doc.byId.keys.toSet());
       case 'Undo':
@@ -179,12 +246,33 @@ extension _CanvasEditorActions on _CanvasEditorState {
     if (!focus.hasPrimaryFocus || event is KeyUpEvent || editing != null) {
       return KeyEventResult.ignored;
     }
+    if (!mod &&
+        shift &&
+        key == LogicalKeyboardKey.keyF &&
+        event is KeyDownEvent &&
+        !widget.readOnly) {
+      _toggleZen();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.enter &&
+        HardwareKeyboard.instance.isAltPressed &&
+        controller.selectedNode?.kind == CanvasKind.noteCard &&
+        widget.onPreview != null) {
+      if (event is KeyDownEvent) _action('Preview');
+      return KeyEventResult.handled;
+    }
     if (key == LogicalKeyboardKey.escape) {
       if (flyout != null) {
         // First Escape only closes the variant tray; the tool stays.
         refresh(() => flyout = null);
       } else if (drag != null) {
         _cancel();
+      } else if (finding) {
+        _closeFind();
+      } else if (zen) {
+        _toggleZen();
+      } else if (outlineOpen || libraryOpen || _showInspector) {
+        refresh(() => outlineOpen = libraryOpen = inspectorOpen = false);
       } else {
         controller.select();
         _choose(_Tool.select);
@@ -209,7 +297,24 @@ extension _CanvasEditorActions on _CanvasEditorState {
       _fit(selection: key == LogicalKeyboardKey.digit2);
       return KeyEventResult.handled;
     }
+    if (zen) {
+      if (key == LogicalKeyboardKey.arrowLeft ||
+          key == LogicalKeyboardKey.arrowRight) {
+        _stepSection(key == LogicalKeyboardKey.arrowLeft ? -1 : 1);
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
     if (!mod && !HardwareKeyboard.instance.isAltPressed) {
+      if (writable && key == LogicalKeyboardKey.enter && _hasSelection) {
+        final node = controller.selectedNode;
+        if (node?.kind == CanvasKind.noteCard) {
+          _openLinkedNote(node!);
+        } else if (node != null || controller.edgeId != null) {
+          _startEdit(node?.id ?? controller.edgeId!);
+        }
+        return KeyEventResult.handled;
+      }
       final choice = _Tool.values
           .where((t) => t.key.toLowerCase() == key.keyLabel.toLowerCase())
           .firstOrNull;
@@ -277,7 +382,9 @@ extension _CanvasEditorActions on _CanvasEditorState {
       return;
     }
     refresh(() {
+      presenting = null;
       finding = true;
+      outlineOpen = libraryOpen = false;
       flyout = null;
     });
   }
@@ -305,7 +412,7 @@ extension _CanvasEditorActions on _CanvasEditorState {
     if (event is! PointerScrollEvent) return;
     GestureBinding.instance.pointerSignalResolver.register(event, (_) {
       _stopAnimation();
-      if (mod) {
+      if (mod || space) {
         _zoom(
           view.zoom * math.exp(-event.scrollDelta.dy / 380),
           _screen(event),
@@ -346,20 +453,22 @@ extension _CanvasEditorActions on _CanvasEditorState {
     final bounds =
         around ?? (selection ? controller.selectedDocument.bounds : doc.bounds);
     if (bounds.isEmpty && selection) return;
-    final horizontal =
-        (libraryOpen ? 240 : 0) +
-        (inspectorOpen && controller.selection.isNotEmpty && area.width >= 650
-            ? 240
-            : 0);
-    final viewportSize = Size(
-      math.max(135, area.width - horizontal),
-      area.height,
+    if (around == null && presenting != null) refresh(() => presenting = null);
+    final available = _usableArea;
+    final target = fitCanvas(
+      bounds,
+      available.size,
+      maximum: zen && presenting != null ? 2.0 : 1.0,
+      padding: math.min(48, available.shortestSide / 5),
     );
-    final target = fitCanvas(bounds, viewportSize, maximum: 1.0, padding: 64);
     final begin = view;
-    final destination = target.offset + Offset(libraryOpen ? 240 : 0, 0);
+    final destination = target.offset + available.topLeft;
+    final fitted = !selection && around == null;
     if (!animate || MediaQuery.disableAnimationsOf(context)) {
-      controller.view(CanvasViewport(offset: destination, zoom: target.zoom));
+      controller.view(
+        CanvasViewport(offset: destination, zoom: target.zoom),
+        fitted: fitted,
+      );
       return;
     }
     _animate(
@@ -368,6 +477,7 @@ extension _CanvasEditorActions on _CanvasEditorState {
           offset: Offset.lerp(begin.offset, destination, t)!,
           zoom: begin.zoom + (target.zoom - begin.zoom) * t,
         ),
+        fitted: fitted,
       ),
     );
   }
@@ -811,38 +921,45 @@ extension _CanvasEditorActions on _CanvasEditorState {
         icon: LucideIcons.keyboard,
         title: context.tr('Keyboard shortcuts'),
         width: 560,
-        content: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          spacing: Sp.xl,
-          children: [
-            Expanded(
-              child: group('Tools', [
-                for (final t in _Tool.values) (t.label, t.key),
-              ]),
-            ),
-            Expanded(
-              child: Column(
-                children: [
-                  group('View', const [
-                    ('Pan', 'Space + Drag'),
-                    ('Zoom', 'Ctrl + Scroll'),
-                    ('Zoom to fit', 'Shift + 1'),
-                    ('Zoom to selection', 'Shift + 2'),
-                    ('Find on canvas', 'Ctrl + F'),
-                  ]),
-                  group('Edit', const [
-                    ('Duplicate', 'Ctrl + D'),
-                    ('Group', 'Ctrl + G'),
-                    ('Ungroup', 'Ctrl + Shift + G'),
-                    ('Undo', 'Ctrl + Z'),
-                    ('Redo', 'Ctrl + Shift + Z'),
-                    ('Edit label', 'Double-click'),
-                    ('Keyboard shortcuts', '?'),
-                  ]),
-                ],
-              ),
-            ),
-          ],
+        content: LayoutBuilder(
+          builder: (context, box) {
+            final tools = group('Tools', [
+              for (final t in _Tool.values) (t.label, t.key),
+            ]);
+            final actions = Column(
+              children: [
+                group('View', const [
+                  ('Focus mode', 'Shift + F'),
+                  ('Preview', 'Alt + Enter'),
+                  ('Previous', '←'),
+                  ('Next', '→'),
+                  ('Pan', 'Space + Drag'),
+                  ('Zoom', 'Ctrl + Scroll'),
+                  ('Zoom to fit', 'Shift + 1'),
+                  ('Zoom to selection', 'Shift + 2'),
+                  ('Find on canvas', 'Ctrl + F'),
+                ]),
+                group('Edit', const [
+                  ('Duplicate', 'Ctrl + D'),
+                  ('Group', 'Ctrl + G'),
+                  ('Ungroup', 'Ctrl + Shift + G'),
+                  ('Undo', 'Ctrl + Z'),
+                  ('Redo', 'Ctrl + Shift + Z'),
+                  ('Edit label', 'Double-click'),
+                  ('Keyboard shortcuts', '?'),
+                ]),
+              ],
+            );
+            if (box.maxWidth < 440) return Column(children: [tools, actions]);
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: Sp.xl,
+              children: [
+                Expanded(child: tools),
+                Expanded(child: actions),
+              ],
+            );
+          },
         ),
       );
     },

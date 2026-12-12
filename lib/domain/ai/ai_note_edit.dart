@@ -10,11 +10,18 @@ class AiTextChange {
 
 enum AiEditStatus { pending, applied, declined, stale, reverted }
 
+typedef AiNoteHeader = ({String title, String? coverImage});
+
+enum AiCover { mountains, sunset, forest, ocean, orbit, attachment, remove }
+
 class AiNoteEdit {
   const AiNoteEdit({
     required this.operation,
     this.content = '',
     this.edits = const [],
+    this.title,
+    this.cover,
+    this.headerHash,
     required this.summary,
     required this.baseHash,
     this.status = AiEditStatus.pending,
@@ -22,13 +29,32 @@ class AiNoteEdit {
   final String operation, content, summary, baseHash;
   final AiEditStatus status;
   final List<AiTextChange> edits;
-  String get preview => operation == 'patch'
+  final String? title, headerHash;
+  final AiCover? cover;
+  bool get changesHeader => title != null || cover != null;
+
+  // Bind only the fields being edited. Never put paths or image bytes
+  // into a proposal or the prompt.
+  static String _headerHash(AiNoteHeader header, bool title, bool cover) =>
+      hash(jsonEncode([if (title) header.title, if (cover) header.coverImage]));
+  bool matchesHeader(AiNoteHeader? current) =>
+      !changesHeader ||
+      current != null &&
+          headerHash == _headerHash(current, title != null, cover != null);
+
+  String get preview => [
+    if (title != null) 'Title: $title',
+    if (cover != null) 'Cover: ${cover!.name}',
+    if (operation != 'metadata') _bodyPreview,
+  ].join('\n');
+  String get _bodyPreview => operation == 'patch'
       ? edits.map((e) => '---\n${e.before}\n+++\n${e.after}').join('\n\n')
       : content;
   static String hash(String body) =>
       sha256.convert(utf8.encode(body)).toString();
   bool matches(String body) => hash(body) == baseHash;
   String applyTo(String body) {
+    if (operation == 'metadata') return body;
     if (operation == 'patch') {
       final ranges = _ranges(body);
       if (ranges == null) {
@@ -74,14 +100,20 @@ class AiNoteEdit {
     edits: edits,
     summary: summary,
     baseHash: baseHash,
+    title: title,
+    cover: cover,
+    headerHash: headerHash,
     status: next,
   );
   Map<String, dynamic> toJson() => {
     'operation': operation,
     if (operation == 'patch')
       'edits': edits.map((e) => e.toJson()).toList()
-    else
+    else if (operation != 'metadata')
       'content': content,
+    if (title != null) 'title': title,
+    if (cover != null) 'cover': cover!.name,
+    if (changesHeader) 'headerHash': headerHash,
     'summary': summary,
     'baseHash': baseHash,
     'status': status.name,
@@ -91,9 +123,33 @@ class AiNoteEdit {
         content = json['content'] ?? '',
         summary = json['summary'],
         hash = json['baseHash'];
-    if (op != 'append' && op != 'replace' && op != 'patch' ||
+    final title = json['title'];
+    final cover = AiCover.values
+        .where((v) => v.name == json['cover'])
+        .firstOrNull;
+    final headerHash = json['headerHash'];
+    final changesHeader = title != null || cover != null;
+    if (json.containsKey('title') &&
+            (title is! String ||
+                title.trim().isEmpty ||
+                title.length > 256 ||
+                RegExp(r'[\x00-\x1f\x7f]').hasMatch(title)) ||
+        json.containsKey('cover') && cover == null ||
+        changesHeader &&
+            (headerHash is! String ||
+                !RegExp(r'^[a-f0-9]{64}$').hasMatch(headerHash)) ||
+        op == 'metadata' &&
+            (!changesHeader ||
+                json.containsKey('content') ||
+                json.containsKey('edits'))) {
+      return null;
+    }
+    if (op != 'append' &&
+            op != 'replace' &&
+            op != 'patch' &&
+            op != 'metadata' ||
         content is! String ||
-        (op != 'patch' && content.trim().isEmpty) ||
+        (op != 'patch' && op != 'metadata' && content.trim().isEmpty) ||
         content.length > 100000 ||
         summary is! String ||
         summary.trim().isEmpty ||
@@ -126,6 +182,9 @@ class AiNoteEdit {
     if (status == null) return null;
     return AiNoteEdit(
       operation: op as String,
+      title: (title as String?)?.trim(),
+      cover: cover,
+      headerHash: changesHeader ? headerHash as String : null,
       content: content,
       edits: List.unmodifiable(changes),
       summary: summary,
@@ -147,22 +206,38 @@ final _editFence = RegExp(
   String text,
   String baseBody, {
   bool allowReplace = true,
+  AiNoteHeader? header,
+  bool hasImage = false,
 }) {
   AiNoteEdit? decode(String source) {
     try {
       final json = jsonDecode(source);
-      if (json is! Map<String, dynamic> ||
-          json.length != 3 ||
-          !json.keys.toSet().containsAll([
-            'operation',
-            json['operation'] == 'patch' ? 'edits' : 'content',
-            'summary',
-          ])) {
+      if (json is! Map<String, dynamic>) return null;
+      final keys = <String>{
+        'operation',
+        'summary',
+        if (json['operation'] == 'patch')
+          'edits'
+        else if (json['operation'] != 'metadata')
+          'content',
+        if (header != null && json.containsKey('title')) 'title',
+        if (header != null && json.containsKey('cover')) 'cover',
+      };
+      if (json.length != keys.length ||
+          !json.keys.toSet().containsAll(keys) ||
+          (json['cover'] == 'attachment' && !hasImage)) {
         return null;
       }
       final parsed = AiNoteEdit.fromJson({
         ...json,
         'baseHash': AiNoteEdit.hash(baseBody),
+        if (header != null &&
+            (keys.contains('title') || keys.contains('cover')))
+          'headerHash': AiNoteEdit._headerHash(
+            header,
+            keys.contains('title'),
+            keys.contains('cover'),
+          ),
         'status': 'pending',
       });
       if (parsed == null ||
@@ -172,6 +247,9 @@ final _editFence = RegExp(
       }
       return AiNoteEdit(
         operation: parsed.operation,
+        title: parsed.title,
+        cover: parsed.cover,
+        headerHash: parsed.headerHash,
         content: prepareAiNote(parsed.content),
         edits: parsed.edits
             .map((e) => AiTextChange(e.before, prepareAiNote(e.after)))
@@ -202,6 +280,19 @@ final _editFence = RegExp(
     prose: text.replaceRange(candidate.start, candidate.end, '').trim(),
   );
 }
+
+const aiHeaderInstructions = r'''
+The current note has a separate title field and a cover image. When the user asks you to set these, use the top-level fields "title" and/or "cover" in the same markbit-edit JSON. NEVER put a requested title or cover in the body as a Markdown heading, image, link or description.
+For changes to title or cover alone use operation "metadata" and omit content and edits. Example:
+```markbit-edit
+{"operation":"metadata","title":"Evening routine","cover":"sunset","summary":"Set the note title and cover"}
+```
+For a request that also changes the body, add those fields to append, patch or replace in ONE block. Example:
+```markbit-edit
+{"operation":"append","title":"Field notes","cover":"forest","content":"- [ ] Pack a notebook","summary":"Add a task, title and cover"}
+```
+Only include requested fields. Title must be a single plain line of at most 256 characters. Choose a cover artwork that fits the topic: "mountains", "sunset", "forest", "ocean" or "orbit". Use "attachment" for a user-supplied image in this message, or "remove" for explicit cover removal. No URLs, paths or base64. Do not claim to fetch external images.
+''';
 
 const aiNoteEditInstructions =
     '''You can propose changes to the current note, but cannot apply anything yourself.

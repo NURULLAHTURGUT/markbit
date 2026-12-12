@@ -141,6 +141,12 @@ class CalendarView extends ConsumerStatefulWidget {
 class _CalendarViewState extends ConsumerState<CalendarView> {
   DateTime _selected = _day(DateTime.now());
   _Mode _mode = _Mode.month;
+  CalendarSync? _activeSync;
+  @override
+  void dispose() {
+    _activeSync?.endNavigation();
+    super.dispose();
+  }
 
   void _open(String id) {
     ref.read(openNoteProvider.notifier).open(id);
@@ -161,6 +167,7 @@ class _CalendarViewState extends ConsumerState<CalendarView> {
         );
       }
     });
+    ref.read(calendarSyncProvider).showDate(_selected);
   }
 
   void _settings() =>
@@ -191,6 +198,7 @@ class _CalendarViewState extends ConsumerState<CalendarView> {
     final library = ref.watch(libraryProvider);
     final notifier = ref.read(libraryProvider.notifier);
     final sync = ref.watch(calendarSyncProvider);
+    _activeSync = sync;
     final locale = MaterialLocalizations.of(context);
     final firstWeekday = locale.firstDayOfWeekIndex;
     final today = _day(DateTime.now());
@@ -219,7 +227,10 @@ class _CalendarViewState extends ConsumerState<CalendarView> {
     final p = context.palette;
     final size = MediaQuery.sizeOf(context);
     final compact = size.width < 860;
-    void select(DateTime date) => setState(() => _selected = date);
+    void select(DateTime date) {
+      setState(() => _selected = date);
+      sync.showDate(date);
+    }
 
     return ListenableBuilder(
       listenable: sync,
@@ -338,12 +349,12 @@ class _CalendarViewState extends ConsumerState<CalendarView> {
           onChanged: (mode) => setState(() => _mode = mode),
         );
         final account = sync.account;
-        final integration = sync.connected
+        final integration = sync.hasConnections
             ? Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Tooltip(
-                    message: account ?? context.tr('Google Calendar'),
+                    message: account ?? context.tr('Calendar connected'),
                     child: AppPressable(
                       builder: (context, state) => SizedBox.square(
                         dimension: Density.controlSm,
@@ -424,7 +435,7 @@ class _CalendarViewState extends ConsumerState<CalendarView> {
                   value: 'settings',
                   child: Text(context.tr('Integrations')),
                 ),
-              if (sync.subscriptions.isNotEmpty || (compact && sync.connected))
+              if (sync.hasConnections && (compact || size.width < 530))
                 AppMenuItem(
                   value: 'sync',
                   enabled: !sync.busy,
@@ -494,6 +505,15 @@ class _CalendarViewState extends ConsumerState<CalendarView> {
                                       ? sync.syncGoogle
                                       : _settings),
                           ),
+                        for (final kind in sync.accountKinds)
+                          if (errors[kind.name] case final message?)
+                            CalendarIntegrationError(
+                              source: sync.accountFor(kind)?.label,
+                              message: message,
+                              onRetry: sync.busy
+                                  ? null
+                                  : () => sync.syncAccount(kind),
+                            ),
                         for (final s in sync.subscriptions)
                           if (errors[s.id] case final message?)
                             CalendarIntegrationError(
@@ -720,7 +740,9 @@ class _MonthGrid extends StatelessWidget {
           child: LayoutBuilder(
             builder: (context, constraints) {
               final weeks = days.length ~/ 7;
-              final height = math.max(68.0, constraints.maxHeight / weeks);
+              // Keep all weeks visible on short windows. A day with too
+              // little space for a title still shows its event colours.
+              final height = math.max(32.0, constraints.maxHeight / weeks);
               return ListView.builder(
                 padding: EdgeInsets.zero,
                 itemExtent: height,
@@ -752,14 +774,16 @@ class _MonthGrid extends StatelessWidget {
   Widget _cell(BuildContext context, DateTime date, int col, double height) {
     final p = context.palette;
     final entries = items(date);
-    final rows = ((height - 32) / 20).floor();
+    final compact = height < 60;
+    final rows = math.max(1, ((height - 36) / 20).floor());
     final shown = entries.length > rows ? rows - 1 : entries.length;
     return AppPressable(
       onTap: () => onSelect(date),
       selected: date == selected,
       semanticLabel: MaterialLocalizations.of(context).formatFullDate(date),
       builder: (context, state) => Container(
-        padding: const EdgeInsets.all(Sp.xs),
+        key: ValueKey('month-day-${date.year}-${date.month}-${date.day}'),
+        padding: compact ? EdgeInsets.zero : const EdgeInsets.all(Sp.xs),
         decoration: BoxDecoration(
           color: date == selected
               ? p.selection
@@ -769,29 +793,55 @@ class _MonthGrid extends StatelessWidget {
             left: col == 0 ? BorderSide.none : BorderSide(color: p.border),
           ),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _DateBadge(date, today: today, faint: date.month != month),
-            const SizedBox(height: Sp.xs),
-            for (final entry in entries.take(shown))
-              Padding(
-                padding: const EdgeInsets.only(bottom: 2),
-                child: SizedBox(
-                  height: 18,
-                  width: double.infinity,
-                  child: _Pill(entry),
-                ),
+        child: compact
+            ? Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  _DateBadge(date, today: today, faint: date.month != month),
+                  const SizedBox(height: 2),
+                  SizedBox(
+                    height: 4,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      spacing: 2,
+                      children: [
+                        for (final entry in entries.take(3))
+                          Container(
+                            width: 4,
+                            height: 4,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: entry.color,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              )
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _DateBadge(date, today: today, faint: date.month != month),
+                  const SizedBox(height: Sp.xs),
+                  for (final entry in entries.take(shown))
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 2),
+                      child: SizedBox(
+                        height: 18,
+                        width: double.infinity,
+                        child: _Pill(entry),
+                      ),
+                    ),
+                  if (entries.length > shown)
+                    Text(
+                      context.tr('+{n} more', {'n': entries.length - shown}),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: p.textMuted, fontSize: Fs.micro),
+                    ),
+                ],
               ),
-            if (entries.length > shown)
-              Text(
-                context.tr('+{n} more', {'n': entries.length - shown}),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: p.textMuted, fontSize: Fs.micro),
-              ),
-          ],
-        ),
       ),
     );
   }

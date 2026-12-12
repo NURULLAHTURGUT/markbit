@@ -22,7 +22,11 @@ Future<T?> showAppDialog<T>({
     _AppDialogRoute<T>(
       builder: (ctx) => themes.wrap(builder(ctx)),
       barrierDismissible: barrierDismissible,
-      barrierColor: barrierColor ?? Colors.black.withValues(alpha: .7),
+      barrierColor:
+          barrierColor ??
+          Colors.black.withValues(
+            alpha: Theme.of(context).brightness == Brightness.dark ? .54 : .34,
+          ),
       barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
       palette: palette,
     ),

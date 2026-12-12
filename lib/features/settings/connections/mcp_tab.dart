@@ -19,7 +19,8 @@ import 'mcp_detail.dart';
 import 'mcp_strings.dart';
 
 class McpTab extends ConsumerWidget {
-  const McpTab({super.key});
+  const McpTab({super.key, this.search = ''});
+  final String search;
 
   void _open(BuildContext context, McpServer? server) {
     showAppDialog<void>(
@@ -44,7 +45,11 @@ class McpTab extends ConsumerWidget {
               brand: mcpBrand(server.brand),
               title: server.name,
               description: mcpText(context, server.description),
-              connected: connections.containsKey(server.id),
+              connected: connections[server.id]?.failed == false,
+              status: connections[server.id]?.failed == true
+                  ? 'Needs attention'
+                  : null,
+              action: connections.containsKey(server.id) ? 'Manage' : 'Connect',
               open: () => _open(context, server),
             ),
           );
@@ -134,9 +139,13 @@ class McpTab extends ConsumerWidget {
                                 ),
                               ),
                               Icon(
-                                LucideIcons.circleCheck,
+                                connection.failed
+                                    ? LucideIcons.circleAlert
+                                    : LucideIcons.circleCheck,
                                 size: 13,
-                                color: palette.successFg,
+                                color: connection.failed
+                                    ? palette.danger
+                                    : palette.successFg,
                               ),
                             ],
                           ),
@@ -219,7 +228,12 @@ class McpTab extends ConsumerWidget {
             open: () => _open(context, null),
           ),
         ),
-        ConnectionCatalog(sections: sections, previewCount: 4),
+        ConnectionCatalog(
+          key: ValueKey(search),
+          initialQuery: search,
+          sections: sections,
+          previewCount: 4,
+        ),
       ],
     );
   }

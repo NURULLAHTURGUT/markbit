@@ -22,9 +22,14 @@ import '../../core/util/ids.dart';
 import '../../data/models/note.dart';
 import '../../domain/note_tasks.dart';
 import 'calendar_view.dart';
+import 'searchable_picker.dart';
+import '../../core/widgets/app_icon_button.dart';
+import '../../domain/search_query.dart';
 import 'dialogs.dart';
 import '../../core/widgets/kit/modal.dart';
 import '../../core/widgets/kit/toggles.dart';
+
+part 'task_capture.dart';
 
 Future<void> showTaskDashboard(BuildContext context) => showAppDialog<void>(
   context: context,
@@ -46,6 +51,12 @@ enum TaskView {
 
 DateTime _day(DateTime d) => DateTime(d.year, d.month, d.day);
 
+bool taskOverdue(NoteTask task, DateTime now) {
+  final due = task.due;
+  if (task.done || due == null) return false;
+  return due.isBefore(due.hour == 0 && due.minute == 0 ? _day(now) : now);
+}
+
 /// Whether [t] belongs in [view] at [now].
 bool taskInView(NoteTask t, TaskView view, DateTime now) {
   final today = _day(now);
@@ -59,7 +70,7 @@ bool taskInView(NoteTask t, TaskView view, DateTime now) {
       !t.done &&
           due != null &&
           due.isBefore(today.add(const Duration(days: 7))),
-    TaskView.overdue => !t.done && due != null && due.isBefore(now),
+    TaskView.overdue => taskOverdue(t, now),
     TaskView.open => !t.done,
     TaskView.done => t.done,
     TaskView.all => true,
@@ -107,7 +118,8 @@ class TaskDashboard extends ConsumerStatefulWidget {
 
 class _TaskDashboardState extends ConsumerState<TaskDashboard> {
   TaskView _view = TaskView.open;
-  String _search = '';
+  final _search = TextEditingController();
+  TaskPriority? _priority;
 
   /// Tasks ticked in this session stay in open-task views (struck through)
   /// until the view changes, so a click never makes a row jump away and it
@@ -126,6 +138,49 @@ class _TaskDashboardState extends ConsumerState<TaskDashboard> {
         .expand(noteTasks)
         .any((t) => taskInView(t, TaskView.today, now));
     if (hasToday) _view = TaskView.today;
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  Future<void> _capture() async {
+    ref.read(persistenceProvider).flushEditors();
+    final added = await showAppDialog<bool>(
+      context: context,
+      builder: (_) => const _TaskCapture(),
+    );
+    if (added != true || !mounted) return;
+    setState(() {
+      _search.clear();
+      _view = TaskView.open;
+      _priority = null;
+      _recentlyDone.clear();
+    });
+  }
+
+  void _openTask(NoteTask task) {
+    final lib = ref.read(libraryProvider.notifier);
+    final current = lib.readable(task.noteId);
+    if (current == null || current.trashed) return;
+    final lines = current.body.split('\n');
+    if (task.line < lines.length) {
+      final start = lines
+          .take(task.line)
+          .fold<int>(0, (v, line) => v + line.length + 1);
+      final offset = lines[task.line].indexOf(task.text);
+      if (offset >= 0) {
+        lib.queueReveal(
+          task.noteId,
+          start + offset,
+          start + offset + task.text.length,
+        );
+      }
+    }
+    ref.read(openNoteProvider.notifier).open(task.noteId);
+    Navigator.pop(context);
   }
 
   void _update(NoteTask t, String Function(Note note) change) {
@@ -207,20 +262,28 @@ class _TaskDashboardState extends ConsumerState<TaskDashboard> {
       for (final n in lib.notes.values)
         ...noteTasks(ref.read(libraryProvider.notifier).readable(n.id) ?? n),
     ];
+    final needle = foldSearch(_search.text.trim());
+    final matching = all
+        .where(
+          (t) =>
+              (_priority == null || t.priority == _priority) &&
+              (needle.isEmpty ||
+                  foldSearch(t.text).contains(needle) ||
+                  foldSearch(
+                    lib.notes[t.noteId]!.displayTitle,
+                  ).contains(needle)),
+        )
+        .toList();
     final counts = {
       for (final v in TaskView.values)
-        v: all.where((t) => taskInView(t, v, now)).length,
+        v: matching.where((t) => taskInView(t, v, now)).length,
     };
     final tasks =
-        all
+        matching
             .where(
               (t) =>
-                  (taskInView(t, _view, now) ||
-                      t.done && _recentlyDone.contains(t.key)) &&
-                  (t.text.toLowerCase().contains(_search) ||
-                      lib.notes[t.noteId]!.displayTitle.toLowerCase().contains(
-                        _search,
-                      )),
+                  taskInView(t, _view, now) ||
+                  t.done && _recentlyDone.contains(t.key),
             )
             .toList()
           ..sort(compareTasks);
@@ -244,7 +307,7 @@ class _TaskDashboardState extends ConsumerState<TaskDashboard> {
       final due = task.due;
       final bucket = due == null
           ? 'No due date'
-          : !task.done && due.isBefore(now)
+          : taskOverdue(task, now)
           ? 'Overdue'
           : _day(due) == _day(now)
           ? 'Today'
@@ -255,6 +318,23 @@ class _TaskDashboardState extends ConsumerState<TaskDashboard> {
           : 'Later';
       groups[bucket]!.add(task);
     }
+    Widget filters(Iterable<TaskView> views, {bool expand = false}) =>
+        SegmentedControl<TaskView>(
+          expand: expand,
+          selected: _view,
+          onChanged: (view) => setState(() {
+            _view = view;
+            _recentlyDone.clear();
+          }),
+          segments: [
+            for (final view in views)
+              Segment(
+                value: view,
+                label: context.tr(view.label),
+                count: counts[view],
+              ),
+          ],
+        );
     return AppDialog(
       icon: LucideIcons.listChecks,
       title: context.tr('Tasks'),
@@ -267,13 +347,31 @@ class _TaskDashboardState extends ConsumerState<TaskDashboard> {
       height: 760,
       scrollable: false,
       headerActions: [
+        if (MediaQuery.sizeOf(context).width >= 650)
+          FilledButton.icon(
+            key: const ValueKey('task-new'),
+            onPressed: _capture,
+            icon: const Icon(LucideIcons.plus, size: 16),
+            label: Text(context.tr('New task')),
+          )
+        else
+          AppIconButton(
+            key: const ValueKey('task-new'),
+            boxSize: Density.control,
+            icon: LucideIcons.plus,
+            tooltip: context.tr('New task'),
+            onPressed: _capture,
+          ),
         TextButton.icon(
+          key: const ValueKey('task-calendar'),
           onPressed: () {
             Navigator.pop(context);
             showCalendarView(context);
           },
           style: TextButton.styleFrom(
             foregroundColor: p.textMuted,
+            minimumSize: const Size(0, Density.control),
+            padding: const EdgeInsets.symmetric(horizontal: Sp.md),
             backgroundColor: Colors.transparent,
           ),
           icon: const Icon(LucideIcons.calendar, size: Density.icon),
@@ -283,6 +381,37 @@ class _TaskDashboardState extends ConsumerState<TaskDashboard> {
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (matching.isNotEmpty &&
+              MediaQuery.sizeOf(context).height > 540) ...[
+            Row(
+              spacing: 12,
+              children: [
+                Text(
+                  context.tr('Tasks done'),
+                  style: TextStyle(color: p.textMuted, fontSize: Fs.small),
+                ),
+                Expanded(
+                  child: LinearProgressIndicator(
+                    value: counts[TaskView.done]! / matching.length,
+                    minHeight: 5,
+                    color: p.success,
+                    backgroundColor: p.bgTertiary,
+                    borderRadius: BorderRadius.circular(5),
+                    semanticsLabel: context.tr('Tasks done'),
+                  ),
+                ),
+                Text(
+                  '${counts[TaskView.done]} / ${matching.length}',
+                  style: TextStyle(
+                    color: p.text,
+                    fontWeight: FontWeight.w600,
+                    fontSize: Fs.small,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: Sp.lg),
+          ],
           LayoutBuilder(
             builder: (context, constraints) => Wrap(
               spacing: Sp.md,
@@ -294,28 +423,69 @@ class _TaskDashboardState extends ConsumerState<TaskDashboard> {
                       ? constraints.maxWidth
                       : 260,
                   child: AppSearchField(
+                    controller: _search,
                     hint: context.tr('Search tasks'),
-                    onChanged: (v) => setState(() => _search = v.toLowerCase()),
-                  ),
-                ),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: SegmentedControl<TaskView>(
-                    selected: _view,
-                    onChanged: (view) => setState(() {
-                      _view = view;
-                      _recentlyDone.clear();
-                    }),
-                    segments: [
-                      for (final view in TaskView.values)
-                        Segment(
-                          value: view,
-                          label: context.tr(view.label),
-                          count: counts[view],
+                    onChanged: (_) => setState(() {}),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (_search.text.isNotEmpty)
+                          AppIconButton(
+                            icon: LucideIcons.x,
+                            tooltip: context.tr('Clear search'),
+                            onPressed: () => setState(_search.clear),
+                          ),
+                        PopupMenuButton<String>(
+                          tooltip: context.tr('Priority'),
+                          position: PopupMenuPosition.under,
+                          onSelected: (v) => setState(
+                            () => _priority = v == 'all'
+                                ? null
+                                : TaskPriority.parse(v),
+                          ),
+                          itemBuilder: (_) => [
+                            AppMenuItem(
+                              value: 'all',
+                              checked: _priority == null,
+                              child: Text(context.tr('All')),
+                            ),
+                            for (final pr in TaskPriority.values.reversed)
+                              AppMenuItem(
+                                value: pr.name,
+                                checked: _priority == pr,
+                                child: Text(context.tr(pr.label)),
+                              ),
+                          ],
+                          child: SizedBox.square(
+                            dimension: 32,
+                            child: Icon(
+                              LucideIcons.flag,
+                              size: 16,
+                              color: _priority == null
+                                  ? p.textMuted
+                                  : priorityColor(_priority!, p),
+                            ),
+                          ),
                         ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
+                if (constraints.maxWidth < 540 &&
+                    MediaQuery.sizeOf(context).height >= 440)
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: Sp.xs,
+                    children: [
+                      filters(TaskView.values.take(3), expand: true),
+                      filters(TaskView.values.skip(3), expand: true),
+                    ],
+                  )
+                else
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: filters(TaskView.values),
+                  ),
               ],
             ),
           ),
@@ -342,12 +512,7 @@ class _TaskDashboardState extends ConsumerState<TaskDashboard> {
                               note: lib.notes[task.noteId]!,
                               now: now,
                               onDone: (v) => _complete(task, v),
-                              onOpen: () {
-                                ref
-                                    .read(openNoteProvider.notifier)
-                                    .open(task.noteId);
-                                Navigator.pop(context);
-                              },
+                              onOpen: () => _openTask(task),
                               onDate: () => _date(task),
                               onClearDate: () => _update(
                                 task,
@@ -417,7 +582,7 @@ class _TaskRowState extends State<_TaskRow> {
   Widget build(BuildContext context) {
     final p = context.palette;
     final t = widget.task;
-    final overdue = t.due != null && !t.done && t.due!.isBefore(widget.now);
+    final overdue = taskOverdue(t, widget.now);
     final platform = Theme.of(context).platform;
     final touch =
         platform == TargetPlatform.android || platform == TargetPlatform.iOS;
@@ -434,7 +599,12 @@ class _TaskRowState extends State<_TaskRow> {
           hoverColor: p.hover,
           onTap: widget.onOpen,
           child: SizedBox(
-            height: Density.toolbar,
+            height:
+                50 +
+                (MediaQuery.textScalerOf(context).scale(32) - 32).clamp(
+                  0.0,
+                  double.infinity,
+                ),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: Sp.md),
               child: Row(
@@ -524,7 +694,7 @@ class _TaskRowState extends State<_TaskRow> {
                     ),
                   const SizedBox(width: Sp.sm),
                   AnimatedOpacity(
-                    opacity: _hover || _menuOpen || touch ? 1 : 0,
+                    opacity: _hover || _menuOpen || touch ? 1 : .65,
                     duration: Motion.fast,
                     child: Focus(
                       canRequestFocus: false,

@@ -39,10 +39,12 @@ import '../dialogs/import_dialog.dart';
 import 'shortcuts_tab.dart';
 import 'settings_section.dart';
 import 'integrations_tab.dart';
+import '../../data/mcp/mcp_catalogue.dart';
 import 'connections/ai_settings_tab.dart';
 import 'connections/mcp_strings.dart';
 import 'connections/mcp_tab.dart';
 import '../../core/widgets/kit/select.dart';
+import '../../domain/search_query.dart';
 import '../../core/widgets/kit/modal.dart';
 import '../../core/widgets/kit/pressable.dart';
 import '../../core/widgets/kit/theme_reveal.dart';
@@ -193,27 +195,36 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     });
   }
 
+  String _serviceQuery(Iterable<String> names) {
+    final query = _searchController.text.trim();
+    if (query.isEmpty) return '';
+    final needle = foldSearch(query);
+    return names.any(
+          (name) =>
+              foldSearch(name).contains(needle) ||
+              foldSearch(context.tr(name)).contains(needle),
+        )
+        ? query
+        : '';
+  }
+
   bool _matches(int index, String query) {
     if (query.isEmpty) return true;
-    final locale = Localizations.localeOf(context);
-    String fold(String value) {
-      if (locale.languageCode == 'tr') {
-        value = value.replaceAll('I', 'ı').replaceAll('İ', 'i');
-      }
-      return value.toLowerCase();
-    }
-
+    final needle = foldSearch(query);
     return [
       _tabs[index].$1,
       ..._settingTitles[index],
+      if (index == connectorsSettingsTab)
+        for (final s in mcpCatalogue) ...[s.name, s.category],
+      if (index == integrationsSettingsTab) ...integrationSearchNames,
       if (index == 5) ...[
         ...fixedShortcutTitles,
         for (final action in AppShortcut.values) action.label,
       ],
     ].any(
       (title) =>
-          fold(_tabText(index, title)).contains(fold(query)) ||
-          title.toLowerCase().contains(query.toLowerCase()),
+          foldSearch(_tabText(index, title)).contains(needle) ||
+          foldSearch(title).contains(needle),
     );
   }
 
@@ -285,10 +296,20 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                 color: p.textMuted,
               ),
               prefixIconConstraints: const BoxConstraints.tightFor(width: 32),
-              suffixIcon: const Padding(
-                padding: EdgeInsets.only(right: Sp.sm, left: Sp.xs),
-                child: Center(widthFactor: 1, child: KeyCap('/')),
-              ),
+              suffixIcon: query.isNotEmpty
+                  ? AppIconButton(
+                      icon: LucideIcons.x,
+                      tooltip: context.tr('Clear search'),
+                      onPressed: () {
+                        _searchController.clear();
+                        setState(() {});
+                        _searchFocus.requestFocus();
+                      },
+                    )
+                  : const Padding(
+                      padding: EdgeInsets.only(right: Sp.sm, left: Sp.xs),
+                      child: Center(widthFactor: 1, child: KeyCap('/')),
+                    ),
               suffixIconConstraints: const BoxConstraints(),
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(Rad.md),
@@ -315,7 +336,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         for (final (label, indexes) in groups)
           if (indexes.isNotEmpty) ...[
             Padding(
-              padding: const EdgeInsets.fromLTRB(Sp.sm, Sp.md, Sp.sm, Sp.xs),
+              padding: const EdgeInsets.fromLTRB(Sp.sm, Sp.lg, Sp.sm, Sp.xs),
               child: Text(
                 context.tr(label),
                 style: TextStyle(
@@ -347,9 +368,12 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       3 => const _ExecutionTab(),
       4 => const _DataTab(),
       integrationsSettingsTab => IntegrationsTab(
+        search: _serviceQuery(integrationSearchNames),
         openConnectors: () => _selectPage(connectorsSettingsTab),
       ),
-      connectorsSettingsTab => const McpTab(),
+      connectorsSettingsTab => McpTab(
+        search: _serviceQuery(mcpCatalogue.map((s) => s.name)),
+      ),
       _ => const ShortcutsTab(),
     };
 
@@ -370,7 +394,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
             children: [
               if (wide)
                 Container(
-                  width: 200,
+                  width: constraints.maxWidth >= 900 ? 224 : 200,
                   decoration: BoxDecoration(
                     color: p.sidebarBg,
                     border: Border(right: BorderSide(color: p.border)),
@@ -384,7 +408,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       SizedBox(
-                        height: 48,
+                        height: 60,
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
                             horizontal: Sp.lg,
@@ -400,6 +424,14 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                                   onPressed: () =>
                                       setState(() => _showNavigation = true),
                                 ),
+                              if (!showNavigation) ...[
+                                Icon(
+                                  _tabs[_tab].$2,
+                                  size: 17,
+                                  color: p.accentText,
+                                ),
+                                const SizedBox(width: Sp.md),
+                              ],
                               Expanded(
                                 child: Text.rich(
                                   TextSpan(
@@ -428,6 +460,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                                   ),
                                 ),
                               ),
+                              const DialogExpandButton(),
                               DialogCloseButton(
                                 onPressed: () => Navigator.of(context).pop(),
                               ),
@@ -502,7 +535,6 @@ class _SettingsNavItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final color = selected ? p.text : p.textMuted;
     return Semantics(
       selected: selected,
       child: AppPressable(
@@ -510,14 +542,15 @@ class _SettingsNavItem extends StatelessWidget {
         pressScale: 1,
         builder: (context, state) => AnimatedContainer(
           duration: Motion.fast,
-          height: Density.row,
+          height: Density.control,
+          margin: const EdgeInsets.symmetric(vertical: Sp.xs / 2),
           padding: const EdgeInsets.symmetric(horizontal: Sp.sm),
           decoration: BoxDecoration(
             color: selected
-                ? p.fill
+                ? p.elevated
                 : state.hover
-                ? p.menuHover
-                : null,
+                ? p.hover
+                : Colors.transparent,
             border: Border.all(
               color: state.focused ? p.focusRing : Colors.transparent,
             ),
@@ -525,7 +558,11 @@ class _SettingsNavItem extends StatelessWidget {
           ),
           child: Row(
             children: [
-              Icon(icon, color: color, size: Density.icon - 1),
+              Icon(
+                icon,
+                color: selected ? p.iconPrimary : p.iconSecondary,
+                size: Density.icon,
+              ),
               const SizedBox(width: Sp.sm),
               Expanded(
                 child: Text(
@@ -533,7 +570,7 @@ class _SettingsNavItem extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    color: color,
+                    color: p.text,
                     fontSize: Fs.small,
                     fontWeight: selected ? FontWeight.w500 : FontWeight.w400,
                   ),

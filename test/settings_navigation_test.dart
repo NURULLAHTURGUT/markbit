@@ -17,6 +17,7 @@ Future<void> _pumpSettings(
   WidgetTester tester, {
   required double width,
   Locale locale = const Locale('en'),
+  AppPalette palette = Palettes.dark,
   int initialTab = 0,
 }) async {
   tester.view.devicePixelRatio = 1;
@@ -36,7 +37,7 @@ Future<void> _pumpSettings(
           // ignore: deprecated_member_use
           ...GlobalMaterialLocalizations.delegates,
         ],
-        theme: AppTheme.build(Palettes.dark),
+        theme: AppTheme.build(palette),
         home: Scaffold(body: SettingsView(initialTab: initialTab)),
       ),
     ),
@@ -45,6 +46,28 @@ Future<void> _pumpSettings(
 }
 
 void main() {
+  for (final palette in [Palettes.light, Palettes.dark]) {
+    testWidgets('settings uses neutral sidebar selection in ${palette.id}', (
+      tester,
+    ) async {
+      await _pumpSettings(tester, width: 1000, palette: palette);
+      final editor = find.text('Editor');
+      final row = find
+          .ancestor(of: editor, matching: find.byType(AnimatedContainer))
+          .first;
+      final icon = find.descendant(of: row, matching: find.byType(Icon));
+      Color? background() =>
+          (tester.widget<AnimatedContainer>(row).decoration as BoxDecoration)
+              .color;
+      expect(background(), Colors.transparent);
+      expect(tester.widget<Icon>(icon).color, palette.iconSecondary);
+      await tester.tap(editor);
+      await tester.pumpAndSettle();
+      expect(background(), palette.elevated);
+      expect(tester.widget<Icon>(icon).color, palette.iconPrimary);
+    });
+  }
+
   testWidgets('slash focuses search and Enter selects a translated setting', (
     tester,
   ) async {

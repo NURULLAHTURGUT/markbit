@@ -4,6 +4,7 @@ import '../../core/widgets/app_menu_item.dart';
 import '../../core/widgets/window_frame.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../dialogs/note_picker.dart';
+import '../../domain/search_query.dart';
 import '../../application/persistence_coordinator.dart';
 import '../../core/l10n/app_strings.dart';
 import 'package:file_picker/file_picker.dart';
@@ -17,6 +18,7 @@ import 'package:markdown/markdown.dart' as md;
 import '../../core/util/external_links.dart';
 
 import '../../application/ai_notifier.dart';
+import '../../application/calendar_sync.dart';
 import '../../application/providers.dart';
 import '../../application/runner_notifier.dart';
 import '../../core/theme/app_palette.dart';
@@ -45,6 +47,8 @@ import '../editor/preview/mermaid_view.dart';
 import 'agent_blocks.dart';
 import 'canvas_diagram_card.dart';
 import 'ai_edit_card.dart';
+import 'ai_cover.dart';
+import '../../data/repository/library_repository.dart';
 import 'ai_work_log.dart';
 import 'composer_widgets.dart';
 import 'model_picker.dart';
@@ -54,6 +58,8 @@ import '../../core/widgets/brand_logo.dart';
 import '../../data/mcp/mcp_connectors.dart';
 import '../settings/connections/mcp_brand.dart';
 import '../settings/connections/mcp_strings.dart';
+
+part 'ai_workspace.dart';
 
 /// Chat with any OpenAI-compatible model about the current note.
 class AiPanel extends ConsumerStatefulWidget {
@@ -67,6 +73,8 @@ class AiPanel extends ConsumerStatefulWidget {
     this.noteBody,
     this.onApplyEdit,
     this.noteTitle = '',
+    this.isCode = false,
+    this.allowHeaderEdits = false,
     this.reserveCaption = false,
     this.contextInstructions,
     this.onCanvasDiagram,
@@ -87,6 +95,7 @@ class AiPanel extends ConsumerStatefulWidget {
 
   /// Shown on the composer's context chip (what the assistant can see).
   final String noteTitle;
+  final bool isCode, allowHeaderEdits;
 
   /// Extra system guidance for this surface (for example, a canvas).
   final String? contextInstructions;
@@ -106,7 +115,13 @@ class _AiPanelState extends ConsumerState<AiPanel> {
   ({String char, String query, int start, int end})? _trigger;
   int _highlight = 0;
   AiPermission _permission = AiPermission.ask;
+  bool _noConnectors = false;
+  final _knownMentions = <String, String>{};
   final _scroll = ScrollController();
+  final _messageKeys = <int, GlobalKey>{};
+  final _search = TextEditingController();
+  bool _searching = false;
+  int _result = 0;
 
   final _showLatest = ValueNotifier<bool>(false);
   bool _followTail = true, _tailScheduled = false, _scrollingToTail = false;
@@ -159,6 +174,11 @@ class _AiPanelState extends ConsumerState<AiPanel> {
   List<Widget> _messages(AiState state) {
     final result = <Widget>[];
     final present = state.items.toSet();
+    _messageKeys.removeWhere((index, _) => index >= state.items.length);
+    final matches = _matching(state);
+    final selected = matches.isEmpty
+        ? -1
+        : matches[_result.clamp(0, matches.length - 1)];
     _bubbleCache.removeWhere((item, _) => !present.contains(item));
     final lastUser = state.items.lastIndexWhere(
       (item) => item.role == ChatRole.user,
@@ -202,6 +222,9 @@ class _AiPanelState extends ConsumerState<AiPanel> {
           undo: undo,
           drawn: drawn,
           child: _Bubble(
+            coverAttachment: item.edit?.cover == AiCover.attachment
+                ? _coverAttachment(state, index)
+                : null,
             drawn: drawn,
             onDraw: widget.onCanvasDiagram == null || streaming
                 ? null
@@ -227,22 +250,40 @@ class _AiPanelState extends ConsumerState<AiPanel> {
       result.add(
         Padding(
           padding: EdgeInsets.only(
-            bottom: i == state.items.length - 1 ? 0 : Sp.lg,
+            bottom: i == state.items.length - 1 ? 0 : Sp.sm,
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: Sp.sm,
-            children: [
-              if (item.role == ChatRole.assistant && !item.isError)
-                AiWorkLog(
-                  item: item,
-                  streaming: streaming,
-                  onDecision: (id, decision) => ref
-                      .read(aiProvider(widget.noteId).notifier)
-                      .decideTool(id, decision),
-                ),
-              RepaintBoundary(child: cached.child),
-            ],
+          child: Container(
+            key: _messageKeys.putIfAbsent(i, GlobalKey.new),
+            padding: const EdgeInsets.symmetric(
+              horizontal: Sp.sm,
+              vertical: Sp.xs,
+            ),
+            decoration: BoxDecoration(
+              color: i == selected
+                  ? context.palette.accent.withValues(alpha: .09)
+                  : null,
+              borderRadius: BorderRadius.circular(Rad.md),
+              border: Border.all(
+                color: i == selected
+                    ? context.palette.accent.withValues(alpha: .5)
+                    : Colors.transparent,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: Sp.sm,
+              children: [
+                if (item.role == ChatRole.assistant && !item.isError)
+                  AiWorkLog(
+                    item: item,
+                    streaming: streaming,
+                    onDecision: (id, decision) => ref
+                        .read(aiProvider(widget.noteId).notifier)
+                        .decideTool(id, decision),
+                  ),
+                RepaintBoundary(child: cached.child),
+              ],
+            ),
           ),
         ),
       );
@@ -264,7 +305,7 @@ class _AiPanelState extends ConsumerState<AiPanel> {
     var remaining = 20000;
     for (final id in _sourceIds) {
       final n = lib.notes[id];
-      if (n == null || n.trashed || remaining <= 200) continue;
+      if (n == null || n.trashed || n.isLocked || remaining <= 200) continue;
       final heading = '\n[READ-ONLY SOURCE] ${n.displayTitle} (ID: ${n.id})\n';
       remaining -= heading.length;
       final content = n.readableBody;
@@ -282,6 +323,7 @@ class _AiPanelState extends ConsumerState<AiPanel> {
       context,
       selected: _sourceIds.toList(),
       exclude: widget.noteId,
+      skipLocked: true,
     );
     if (ids != null && mounted) {
       setState(() {
@@ -312,7 +354,12 @@ class _AiPanelState extends ConsumerState<AiPanel> {
     if (state.activeId != _draftChatId) return;
     ref
         .read(aiProvider(widget.noteId).notifier)
-        .saveDraft(_input.plainText, _attachments);
+        .saveDraft(
+          _input.plainText,
+          _attachments,
+          connectors: _mentionedConnectors(),
+          noConnectors: _noConnectors,
+        );
   }
 
   void _restoreDraft() {
@@ -320,11 +367,25 @@ class _AiPanelState extends ConsumerState<AiPanel> {
     if (_draftChatId == state.activeId) return;
     _restoringDraft = true;
     _sourceIds.clear();
+    _searching = false;
+    _result = 0;
     _draftChatId = state.activeId;
     _bubbleCache.clear();
+    _messageKeys.clear();
     _followTail = true;
     _toBottom();
     final draft = state.active.draft;
+    _noConnectors = draft?.noConnectors ?? false;
+    _knownMentions.clear();
+    for (final id in draft?.connectorIds ?? const <String>{}) {
+      _knownMentions[id] =
+          _connections()
+              .where((c) => c.server.id == id)
+              .firstOrNull
+              ?.server
+              .name ??
+          '';
+    }
     _input.text = draft?.text ?? '';
     _input.selection = TextSelection.collapsed(offset: _input.text.length);
     _attachments
@@ -482,6 +543,7 @@ class _AiPanelState extends ConsumerState<AiPanel> {
 
   @override
   void dispose() {
+    _search.dispose();
     _input.dispose();
     _scroll.removeListener(_scrollChanged);
     _scroll.dispose();
@@ -508,38 +570,164 @@ class _AiPanelState extends ConsumerState<AiPanel> {
     return parts.isEmpty ? null : parts.join('\n\n');
   }
 
-  /// Note text from before each edit applied in this session, so the card
-  /// can offer Undo. Keyed by `chatId:messageIndex`.
-  final Map<String, String> _beforeEdit = {};
+  // Keep pre-edit values in memory only, as with body-only edits.
+  final _beforeEdit =
+      <
+        String,
+        ({String body, AiNoteHeader? previous, AiNoteHeader? written})
+      >{};
+  final _preparing = <AiNoteEdit>{};
 
-  /// Writes the edit straight from the chat card (no extra review dialog:
-  /// the card already shows the changed lines).
-  void _approveEdit(int index) {
-    final state = ref.read(aiProvider(widget.noteId));
-    final apply = widget.onApplyEdit;
-    final body = widget.noteBody;
-    if (apply == null || body == null || index >= state.items.length) return;
-    ref.read(persistenceProvider).flushEditors();
-    final before = body();
-    if (ref
-        .read(aiProvider(widget.noteId).notifier)
-        .applyNoteEdit(index, before, apply)) {
-      _beforeEdit['${state.activeId}:$index'] = before;
-      if (mounted) setState(() {});
+  AiNoteHeader? _headerSnapshot() {
+    if (!widget.allowHeaderEdits) return null;
+    final note = ref.read(libraryProvider).notes[widget.noteId];
+    if (note == null ||
+        note.trashed ||
+        note.isLocked ||
+        note.kind == NoteKind.canvas) {
+      return null;
+    }
+    return (title: note.title, coverImage: note.coverImage);
+  }
+
+  String? _coverAttachment(AiState state, int index) {
+    for (var i = index - 1; i >= 0; i--) {
+      final item = state.items[i];
+      if (item.role == ChatRole.user) {
+        return item.attachments.where((a) => a.isImage).firstOrNull?.data;
+      }
+    }
+    return null;
+  }
+
+  bool _write(
+    AiNoteEdit edit,
+    String expected,
+    String updated,
+    AiNoteHeader? target,
+  ) {
+    if (!edit.changesHeader) return widget.onApplyEdit!(expected, updated);
+    if (target == null || _headerSnapshot() == null) return false;
+    final library = ref.read(libraryProvider.notifier);
+    if (library.readable(widget.noteId)?.body != expected) return false;
+    // One update so title, cover and text share a single history revision.
+    library.updateContent(
+      widget.noteId,
+      body: updated,
+      title: edit.title == null ? null : target.title,
+      cover: edit.cover == null ? null : (value: target.coverImage),
+    );
+    return true;
+  }
+
+  Future<void> _approveEdit(int index) async {
+    final id = widget.noteId;
+    final state = ref.read(aiProvider(id));
+    if (widget.onApplyEdit == null ||
+        widget.noteBody == null ||
+        index >= state.items.length ||
+        state.busy) {
+      return;
+    }
+    final edit = state.items[index].edit;
+    if (edit == null ||
+        edit.status != AiEditStatus.pending ||
+        !_preparing.add(edit)) {
+      return;
+    }
+    try {
+      String? coverImage;
+      if (edit.cover case final artwork?
+          when artwork != AiCover.remove &&
+              edit.matchesHeader(_headerSnapshot())) {
+        final repo = ref.read(libraryRepositoryProvider);
+        try {
+          final data = await AiCoverArt.png(
+            artwork,
+            attachment: artwork == AiCover.attachment
+                ? _coverAttachment(state, index)
+                : null,
+          );
+          coverImage = repo is FileLibraryRepository
+              ? await repo.storeCover(data)
+              : data;
+        } catch (_) {
+          if (mounted) {
+            showToast(context, context.tr('Could not open this image.'));
+          }
+          return;
+        }
+      }
+      if (!mounted ||
+          id != widget.noteId ||
+          widget.noteBody == null ||
+          widget.onApplyEdit == null) {
+        return;
+      }
+      ref.read(persistenceProvider).flushEditors();
+      final latest = ref.read(aiProvider(id));
+      if (latest.activeId != state.activeId ||
+          index >= latest.items.length ||
+          !identical(latest.items[index].edit, edit)) {
+        return;
+      }
+      final before = widget.noteBody!();
+      final previous = edit.changesHeader ? _headerSnapshot() : null;
+      final written = previous == null
+          ? null
+          : (
+              title: edit.title ?? previous.title,
+              coverImage: edit.cover == null ? previous.coverImage : coverImage,
+            );
+      if (ref
+          .read(aiProvider(id).notifier)
+          .applyNoteEdit(
+            index,
+            before,
+            (expected, updated) => _write(edit, expected, updated, written),
+            header: previous,
+          )) {
+        _beforeEdit['${state.activeId}:$index'] = (
+          body: before,
+          previous: previous,
+          written: written,
+        );
+        if (mounted) setState(() {});
+      }
+    } finally {
+      _preparing.remove(edit);
     }
   }
 
   void _undoEdit(int index) {
     final state = ref.read(aiProvider(widget.noteId));
     final key = '${state.activeId}:$index';
-    final previous = _beforeEdit[key];
-    final apply = widget.onApplyEdit;
-    final body = widget.noteBody;
-    if (previous == null || apply == null || body == null) return;
+    final saved = _beforeEdit[key];
+    if (saved == null ||
+        widget.onApplyEdit == null ||
+        widget.noteBody == null ||
+        index >= state.items.length) {
+      return;
+    }
+    final edit = state.items[index].edit;
+    if (edit == null) return;
     ref.read(persistenceProvider).flushEditors();
-    final undone = ref
-        .read(aiProvider(widget.noteId).notifier)
-        .revertNoteEdit(index, body(), previous, apply);
+    final current = edit.changesHeader ? _headerSnapshot() : null;
+    final unchanged =
+        (edit.title == null || saved.written?.title == current?.title) &&
+        (edit.cover == null ||
+            saved.written?.coverImage == current?.coverImage);
+    final undone =
+        unchanged &&
+        ref
+            .read(aiProvider(widget.noteId).notifier)
+            .revertNoteEdit(
+              index,
+              widget.noteBody!(),
+              saved.body,
+              (expected, updated) =>
+                  _write(edit, expected, updated, saved.previous),
+            );
     _beforeEdit.remove(key);
     if (!undone && mounted) {
       showToast(
@@ -555,7 +743,10 @@ class _AiPanelState extends ConsumerState<AiPanel> {
       ref
           .read(aiProvider(widget.noteId).notifier)
           .retryLast(
+            noConnectors: _noConnectors,
+            readOnlyTools: !_permission.edits,
             noteContext: _contextWithSources(),
+            header: _permission.edits ? _headerSnapshot() : null,
             referenceContext: _references(),
             noteBody: widget.onApplyEdit == null || !_permission.edits
                 ? null
@@ -585,11 +776,11 @@ class _AiPanelState extends ConsumerState<AiPanel> {
   List<TokenSuggestion> _suggestions() {
     final trigger = _trigger;
     if (trigger == null) return const [];
-    final q = trigger.query.toLowerCase();
+    final q = foldSearch(trigger.query);
     if (trigger.char == '/') {
       return [
-        for (final c in _quick)
-          if (context.tr(c.$1).toLowerCase().contains(q))
+        for (final c in _availableActions)
+          if (foldSearch(context.tr(c.$1)).contains(q))
             TokenSuggestion(
               token: AiToken.command(context.tr(c.$2), context.tr(c.$1)),
               icon: c.$3,
@@ -611,9 +802,10 @@ class _AiPanelState extends ConsumerState<AiPanel> {
             .where(
               (n) =>
                   !n.trashed &&
+                  !n.isLocked &&
                   n.id != widget.noteId &&
                   !taken.contains(n.id) &&
-                  n.displayTitle.toLowerCase().contains(q),
+                  foldSearch(n.displayTitle).contains(q),
             )
             .toList()
           ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
@@ -638,8 +830,12 @@ class _AiPanelState extends ConsumerState<AiPanel> {
       [...?ref.read(mcpProvider).value?.connections.values]
         ..sort((a, b) => a.server.name.compareTo(b.server.name));
 
-  int _enabledTools(McpConnection c) =>
-      c.tools.where((t) => !c.disabled.contains(t.name)).length;
+  int _enabledTools(McpConnection c) => c.tools
+      .where(
+        (t) =>
+            !c.disabled.contains(t.name) && (_permission.edits || t.readOnly),
+      )
+      .length;
 
   TokenSuggestion _connectorSuggestion(McpConnection c) => TokenSuggestion(
     token: AiToken.connector(c.server.id, c.server.name, brand: c.server.brand),
@@ -652,7 +848,9 @@ class _AiPanelState extends ConsumerState<AiPanel> {
   void _mentionConnector(String id) {
     final c = _connections().where((c) => c.server.id == id).firstOrNull;
     if (c == null) return;
+    setState(() => _noConnectors = false);
     if (_input.tokens.any((t) => t.connector && t.id == id)) {
+      _saveDraft();
       _focus.requestFocus();
       return;
     }
@@ -676,20 +874,26 @@ class _AiPanelState extends ConsumerState<AiPanel> {
   /// restored from a draft (only in plain text, never inside a note chip).
   Set<String> _mentionedConnectors() {
     final typed = _input.text.toLowerCase();
+    if (typed.isEmpty) _knownMentions.clear();
+    for (final c in _connections()) {
+      _knownMentions[c.server.id] = c.server.name;
+    }
     return {
       for (final t in _input.tokens)
         if (t.connector) t.id,
-      for (final c in _connections())
-        if (RegExp(
-          '(^|\\s)@${RegExp.escape(c.server.name.toLowerCase())}(?![\\w.-])',
-        ).hasMatch(typed))
-          c.server.id,
+      for (final entry in _knownMentions.entries)
+        if (entry.value.isEmpty ||
+            RegExp(
+              '(^|\\s)@${RegExp.escape(entry.value.toLowerCase())}(?![\\w.-])',
+            ).hasMatch(typed))
+          entry.key,
     };
   }
 
   void _pickSuggestion(TokenSuggestion item) {
     final trigger = _trigger;
     if (trigger == null) return;
+    if (item.token.connector) _noConnectors = false;
     _input.insertToken(item.token, trigger.start, trigger.end);
     setState(() => _trigger = null);
     _focus.requestFocus();
@@ -754,13 +958,21 @@ class _AiPanelState extends ConsumerState<AiPanel> {
     if (ref.read(aiProvider(widget.noteId)).busy) return;
     final value = (text ?? _expandedPrompt()).trim();
     if (_picking || value.isEmpty && _attachments.isEmpty) return;
+    if (_searching) _toggleSearch();
     final mentioned = text != null
         ? const <String>[]
         : [
             for (final t in _input.tokens)
               if (t.note) t.id,
           ];
-    final connectors = text != null ? const <String>{} : _mentionedConnectors();
+    final prior = text == null
+        ? null
+        : ref
+              .read(aiProvider(widget.noteId))
+              .items
+              .where((i) => i.role == ChatRole.user)
+              .lastOrNull;
+    final connectors = prior?.connectorIds ?? _mentionedConnectors();
     final added = mentioned.where((id) => !_sourceIds.contains(id)).toList();
     _sourceIds.addAll(added);
     try {
@@ -769,6 +981,7 @@ class _AiPanelState extends ConsumerState<AiPanel> {
           .send(
             value,
             noteContext: _contextWithSources(),
+            header: _permission.edits ? _headerSnapshot() : null,
             referenceContext: _references(),
             noteBody: widget.onApplyEdit == null || !_permission.edits
                 ? null
@@ -777,6 +990,11 @@ class _AiPanelState extends ConsumerState<AiPanel> {
             capabilities: _modelInfo(),
             modeInstructions: _instructions,
             connectors: connectors,
+            explicitScope: prior?.explicitScope,
+            readOnlyTools:
+                !_permission.edits || (prior?.readOnlyTools ?? false),
+            noConnectors:
+                _noConnectors || (prior != null && connectors.isEmpty),
           );
     } catch (e) {
       _sourceIds.removeAll(added);
@@ -785,6 +1003,7 @@ class _AiPanelState extends ConsumerState<AiPanel> {
     }
     setState(() {
       _attachments.clear();
+      _noConnectors = false;
       _trigger = null;
     });
     _input.clear();
@@ -794,12 +1013,14 @@ class _AiPanelState extends ConsumerState<AiPanel> {
   }
 
   void _toBottom() {
-    if (_tailScheduled) return;
+    if (_tailScheduled || _searching) return;
     _tailScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _tailScheduled = false;
       if (!mounted || !_scroll.hasClients) return;
-      if (_followTail && !_scroll.position.isScrollingNotifier.value) {
+      if (!_searching &&
+          _followTail &&
+          !_scroll.position.isScrollingNotifier.value) {
         _scrollingToTail = true;
         _scroll.jumpTo(_scroll.position.maxScrollExtent);
         _scrollingToTail = false;
@@ -809,6 +1030,14 @@ class _AiPanelState extends ConsumerState<AiPanel> {
   }
 
   Future<void> _conversationAction(String action) async {
+    if (action == 'find') {
+      _toggleSearch();
+      return;
+    }
+    if (action == 'rename') {
+      await _renameChat(ref.read(aiProvider(widget.noteId)).active.id);
+      return;
+    }
     if (action == 'close') {
       widget.onClose();
       return;
@@ -833,6 +1062,7 @@ class _AiPanelState extends ConsumerState<AiPanel> {
       _restoreDraft();
     } else {
       notifier.clear();
+      _searching = false;
       _attachments.clear();
       _input.clear();
       _saveDraft();
@@ -846,16 +1076,179 @@ class _AiPanelState extends ConsumerState<AiPanel> {
     setState(() {});
   }
 
-  void _addAction(String action) {
-    switch (action) {
-      case 'files':
-        _pickFiles();
-      case 'sources':
-        _pickSources();
-      default:
-        final quick = _quick.where((q) => q.$1 == action).firstOrNull;
-        if (quick != null) _send(context.tr(quick.$2));
+  String? _example(String id) {
+    if (widget.onCanvasDiagram != null) {
+      return 'Map the project documents on this canvas.';
     }
+    if (widget.isCode) return null;
+    return switch (id) {
+      'linear' =>
+        'Turn my open Linear issues into task checkboxes in this note.',
+      'notion' => 'Find my project page in Notion and add it to this note.',
+      'todoist' => 'Create Todoist tasks from this note.',
+      _ => null,
+    };
+  }
+
+  void _planDay() {
+    final now = DateTime.now();
+    final start = DateTime(now.year, now.month, now.day);
+    final end = DateTime(now.year, now.month, now.day + 1);
+    final events =
+        ref
+            .read(calendarSyncProvider)
+            .events
+            .where(
+              (e) =>
+                  e.start.isBefore(end) &&
+                  e.end.isAfter(start) &&
+                  e.markbitTaskKey == null,
+            )
+            .toList()
+          ..sort((a, b) => a.start.compareTo(b.start));
+    if (events.isEmpty) {
+      showToast(context, context.tr('No events today'));
+      return;
+    }
+    String hour(DateTime date) => MaterialLocalizations.of(
+      context,
+    ).formatTimeOfDay(TimeOfDay.fromDateTime(date.toLocal()));
+    setState(() => _noConnectors = true);
+    _draftPrompt(
+      [
+        context.tr('Plan my day around these meetings.'),
+        for (final e in events)
+          [
+            if (!e.allDay) '${hour(e.start)}–${hour(e.end)}',
+            e.title
+                .replaceAll(
+                  RegExp(r'(?:https?|webcal)://\S+', caseSensitive: false),
+                  '…',
+                )
+                .replaceAll(RegExp(r'[\r\n]+'), ' '),
+          ].join(' '),
+      ].join('\n'),
+    );
+  }
+
+  void _chooseConnector(String id) {
+    if (id == '_manage') {
+      showSettingsDialog(context, initialTab: connectorsSettingsTab);
+      return;
+    }
+    if (id == '_off') {
+      setState(() => _noConnectors = !_noConnectors);
+      _saveDraft();
+      return;
+    }
+    if (id.startsWith('_example/')) {
+      final service = id.substring(9);
+      _mentionConnector(service);
+      _draftPrompt(context.tr(_example(service)!));
+      return;
+    }
+    final token = _input.tokens.indexWhere((t) => t.connector && t.id == id);
+    if (!_noConnectors && token >= 0) {
+      final i = TokenTextController.mark
+          .allMatches(_input.text)
+          .elementAt(token)
+          .start;
+      _input.value = TextEditingValue(
+        text: _input.text.replaceRange(i, i + 1, ''),
+        selection: TextSelection.collapsed(offset: i),
+      );
+      if (_mentionedConnectors().isEmpty) setState(() => _noConnectors = true);
+      _saveDraft();
+      _focus.requestFocus();
+      return;
+    }
+    _mentionConnector(id);
+  }
+
+  List<(String, String, IconData)> get _starters {
+    if (widget.onCanvasDiagram != null) {
+      return [
+        for (final entry in const [
+          ('Flowchart', LucideIcons.workflow),
+          ('Mind map', LucideIcons.network),
+          ('System architecture', LucideIcons.box),
+        ])
+          (
+            entry.$1,
+            context.tr('Draw a {type} on this canvas.', {
+              'type': context.tr(entry.$1),
+            }),
+            entry.$2,
+          ),
+      ];
+    }
+    return widget.isCode
+        ? [_quick[1], _quick[3], _quick[0]]
+        : [_quick[4], _quick[0], _quick[2]];
+  }
+
+  List<(String, String, IconData)> get _availableActions =>
+      widget.onCanvasDiagram == null ? _quick : _starters;
+
+  // Suggestions are drafts. Preserve mentions, attachments and anything typed.
+  void _draftPrompt(String prompt) {
+    final text = _input.text;
+    final next = text.isEmpty ? prompt : '$text\n$prompt';
+    _input.value = TextEditingValue(
+      text: next,
+      selection: TextSelection.collapsed(offset: next.length),
+    );
+    _focus.requestFocus();
+  }
+
+  List<int> _matching(AiState state) {
+    if (!_searching) return const [];
+    final query = foldSearch(_search.text.trim());
+    if (query.isEmpty) return const [];
+    return [
+      for (final (i, item) in state.items.indexed)
+        if (foldSearch(item.text).contains(query)) i,
+    ];
+  }
+
+  void _toggleSearch() {
+    _search.clear();
+    setState(() {
+      _result = 0;
+      _searching = !_searching;
+    });
+    if (!_searching) {
+      _focus.requestFocus();
+      _scrollChanged();
+    }
+  }
+
+  Widget _findBar(AiState state) {
+    final total = _matching(state).length;
+    void go(int delta) {
+      final count = delta == 0 ? _matching(state).length : total;
+      setState(
+        () =>
+            _result = delta == 0 || count == 0 ? 0 : (_result + delta) % count,
+      );
+      if (count == 0) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_searching) return;
+        final matches = _matching(ref.read(aiProvider(widget.noteId)));
+        if (_result >= matches.length) return;
+        final target = _messageKeys[matches[_result]]?.currentContext;
+        if (target == null) return;
+        Scrollable.ensureVisible(target, alignment: 0.08);
+      });
+    }
+
+    return _MessageSearch(
+      controller: _search,
+      count: total,
+      index: _result,
+      onMove: go,
+      onClose: _toggleSearch,
+    );
   }
 
   @override
@@ -878,7 +1271,13 @@ class _AiPanelState extends ConsumerState<AiPanel> {
           next.items.last.edit?.status == AiEditStatus.pending) {
         final index = next.items.length - 1;
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _approveEdit(index);
+          if (!mounted || !_permission.autoApply) return;
+          final live = ref.read(aiProvider(widget.noteId));
+          if (live.activeId == next.activeId &&
+              index < live.items.length &&
+              identical(live.items[index].edit, next.items.last.edit)) {
+            _approveEdit(index);
+          }
         });
       }
       // Full access on a canvas: a finished diagram is drawn right away.
@@ -912,25 +1311,47 @@ class _AiPanelState extends ConsumerState<AiPanel> {
         color: p.editorBg,
         border: Border(left: BorderSide(color: p.separator)),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _header(context, state, started),
-          Divider(height: 1, thickness: 1, color: p.separator),
-          if (needsSetup)
-            _SetupBanner(
-              onOpen: () => showSettingsDialog(context, initialTab: 2),
-            ),
-          Expanded(
-            child: state.items.isEmpty
-                ? _Empty(
-                    quick: [_quick[4], _quick[0], _quick[2]],
-                    onPick: _send,
-                  )
-                : _messageList(context, state),
-          ),
-          _composer(context, state, info, noteTitle),
-        ],
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final compact = box.maxHeight < 500;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _header(context, state, started),
+              Divider(height: 1, thickness: 1, color: p.separator),
+              if (_searching && started) _findBar(state),
+              if (needsSetup && !compact)
+                _SetupBanner(
+                  onOpen: () => showSettingsDialog(context, initialTab: 2),
+                ),
+              Expanded(
+                child: state.items.isEmpty
+                    ? _Empty(
+                        quick: _starters,
+                        canvas: widget.onCanvasDiagram != null,
+                        noteTitle: noteTitle,
+                        onPick: _draftPrompt,
+                      )
+                    : _messageList(context, state),
+              ),
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight:
+                      (box.maxHeight -
+                              64 -
+                              (started && _searching ? 48 : 0) -
+                              (needsSetup && !compact ? 106 : 0))
+                          .clamp(0.0, box.maxHeight),
+                ),
+                child: SingleChildScrollView(
+                  primary: false,
+                  reverse: true,
+                  child: _composer(context, state, info, noteTitle),
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -996,6 +1417,14 @@ class _AiPanelState extends ConsumerState<AiPanel> {
                   ),
                 ),
               ),
+              if (started && (!widget.reserveCaption || widget.width >= 370))
+                AppIconButton(
+                  key: const ValueKey('ai-find'),
+                  icon: LucideIcons.search,
+                  tooltip: context.tr('Search'),
+                  active: _searching,
+                  onPressed: _toggleSearch,
+                ),
               AppIconButton(
                 key: const ValueKey('ai-new-chat'),
                 icon: LucideIcons.squarePen,
@@ -1015,6 +1444,15 @@ class _AiPanelState extends ConsumerState<AiPanel> {
                 ),
                 onSelected: _conversationAction,
                 itemBuilder: (_) => [
+                  if (started && widget.reserveCaption && widget.width < 370)
+                    _menuItem(context, 'find', LucideIcons.search, 'Search'),
+                  if (started)
+                    _menuItem(
+                      context,
+                      'rename',
+                      LucideIcons.pencil,
+                      'Rename chat',
+                    ),
                   _menuItem(
                     context,
                     'clear',
@@ -1038,6 +1476,12 @@ class _AiPanelState extends ConsumerState<AiPanel> {
                   ),
                   _menuItem(context, 'close', LucideIcons.x, 'Close assistant'),
                 ],
+              ),
+              AppIconButton(
+                key: const ValueKey('ai-close'),
+                icon: LucideIcons.x,
+                tooltip: context.tr('Close assistant'),
+                onPressed: widget.onClose,
               ),
               if (widget.reserveCaption) const CaptionSpace(),
             ],
@@ -1074,7 +1518,7 @@ class _AiPanelState extends ConsumerState<AiPanel> {
                 controller: _scroll,
                 primary: false,
                 physics: const ClampingScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(Sp.lg, Sp.lg, Sp.lg, 48),
+                padding: const EdgeInsets.fromLTRB(Sp.sm, Sp.md, Sp.sm, 48),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: _messages(state),
@@ -1131,11 +1575,24 @@ class _AiPanelState extends ConsumerState<AiPanel> {
     final effort = info.efforts.contains(state.active.effort)
         ? state.active.effort
         : '';
-    const radius = 20.0;
+    const radius = 16.0;
+    final short =
+        MediaQuery.sizeOf(context).height -
+            MediaQuery.viewInsetsOf(context).bottom <
+        570;
     final suggestions = _trigger == null ? null : _suggestions();
     final connections = [...?ref.watch(mcpProvider).value?.connections.values]
       ..sort((a, b) => a.server.name.compareTo(b.server.name));
 
+    final scoped = _mentionedConnectors();
+    final offered = connections
+        .where(
+          (c) =>
+              !_noConnectors &&
+              (scoped.isEmpty || scoped.contains(c.server.id)) &&
+              _enabledTools(c) > 0,
+        )
+        .toList();
     final input = Focus(
       onKeyEvent: _menuKeys,
       skipTraversal: true,
@@ -1160,11 +1617,13 @@ class _AiPanelState extends ConsumerState<AiPanel> {
           controller: _input,
           focusNode: _focus,
           minLines: 1,
-          maxLines: 8,
+          maxLines: short ? 3 : 7,
           textInputAction: TextInputAction.newline,
-          style: TextStyle(color: p.text, fontSize: Fs.small, height: 1.55),
+          style: TextStyle(color: p.text, fontSize: Fs.body, height: 1.5),
           decoration: InputDecoration(
-            hintText: connections.isEmpty
+            hintText: widget.onCanvasDiagram != null
+                ? context.tr('Ask about this canvas')
+                : connections.isEmpty
                 ? context.tr(
                     'Ask about this note. @ adds a note, / runs a command',
                   )
@@ -1195,47 +1654,6 @@ class _AiPanelState extends ConsumerState<AiPanel> {
         return Row(
           spacing: Sp.xs,
           children: [
-            PopupMenuButton<String>(
-              key: const ValueKey('ai-add'),
-              tooltip: context.tr('Add context'),
-              enabled: !busy && !_picking,
-              borderRadius: BorderRadius.circular(Rad.pill),
-              position: PopupMenuPosition.over,
-              padding: EdgeInsets.zero,
-              onSelected: _addAction,
-              itemBuilder: (_) => [
-                _menuItem(
-                  context,
-                  'files',
-                  LucideIcons.paperclip,
-                  'Attach files',
-                ),
-                _menuItem(
-                  context,
-                  'sources',
-                  LucideIcons.libraryBig,
-                  'Choose source notes',
-                ),
-                const PopupMenuDivider(),
-                for (final q in _quick) _menuItem(context, q.$1, q.$3, q.$1),
-              ],
-              child: MouseRegion(
-                cursor: SystemMouseCursors.click,
-                child: Container(
-                  width: Density.controlSm,
-                  height: Density.controlSm,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(color: p.border),
-                  ),
-                  child: Icon(
-                    LucideIcons.plus,
-                    size: Density.icon,
-                    color: busy || _picking ? p.textFaint : p.textMuted,
-                  ),
-                ),
-              ),
-            ),
             PopupMenuButton<AiPermission>(
               key: const ValueKey('ai-permission'),
               tooltip: context.tr('Permissions'),
@@ -1314,18 +1732,13 @@ class _AiPanelState extends ConsumerState<AiPanel> {
                 borderRadius: BorderRadius.circular(Rad.pill),
                 position: PopupMenuPosition.over,
                 constraints: const BoxConstraints(minWidth: 240, maxWidth: 320),
-                onSelected: (id) => id == '_manage'
-                    ? showSettingsDialog(
-                        context,
-                        initialTab: connectorsSettingsTab,
-                      )
-                    : _mentionConnector(id),
+                onSelected: _chooseConnector,
                 itemBuilder: (_) => [
                   PopupMenuItem<String>(
                     enabled: false,
                     height: 28,
                     child: Text(
-                      mcpText(context, 'Use in this message'),
+                      '${mcpText(context, 'Use in this message')} · ${offered.length}/${connections.length}',
                       style: TextStyle(
                         color: p.textFaint,
                         fontSize: Fs.caption,
@@ -1333,10 +1746,25 @@ class _AiPanelState extends ConsumerState<AiPanel> {
                       ),
                     ),
                   ),
+                  if (!_permission.edits)
+                    PopupMenuItem<String>(
+                      enabled: false,
+                      child: Text(
+                        context.tr(
+                          'Only read-only tools are available in this mode.',
+                        ),
+                        style: TextStyle(
+                          color: p.textMuted,
+                          fontSize: Fs.caption,
+                        ),
+                      ),
+                    ),
                   for (final c in connections)
                     AppMenuItem(
                       key: ValueKey('ai-connector-${c.server.id}'),
                       value: c.server.id,
+                      checked: offered.contains(c),
+                      enabled: _enabledTools(c) > 0,
                       height: 38,
                       child: Row(
                         spacing: Sp.md,
@@ -1344,7 +1772,10 @@ class _AiPanelState extends ConsumerState<AiPanel> {
                           BrandLogo(mcpBrand(c.server.brand), 20),
                           Expanded(
                             child: Text(
-                              c.server.name,
+                              [
+                                c.server.name,
+                                if (c.label.isNotEmpty) c.label,
+                              ].join(' · '),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -1368,19 +1799,51 @@ class _AiPanelState extends ConsumerState<AiPanel> {
                   const PopupMenuDivider(),
                   _menuItem(
                     context,
+                    '_off',
+                    _noConnectors ? LucideIcons.check : LucideIcons.unplug,
+                    'Without connectors',
+                  ),
+                  for (final c in connections)
+                    if (_example(c.server.id) case final prompt?)
+                      if (_enabledTools(c) > 0 && _permission.edits)
+                        AppMenuItem(
+                          value: '_example/${c.server.id}',
+                          height: 56,
+                          child: Row(
+                            spacing: Sp.sm,
+                            children: [
+                              BrandLogo(mcpBrand(c.server.brand), 18),
+                              Expanded(
+                                child: Text(
+                                  context.tr(prompt),
+                                  style: TextStyle(
+                                    fontSize: Fs.small,
+                                    color: p.text,
+                                  ),
+                                  maxLines: 3,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                  _menuItem(
+                    context,
                     '_manage',
                     LucideIcons.settings2,
                     mcpText(context, 'Manage connectors'),
                   ),
                 ],
                 child: Tooltip(
-                  message: mcpText(context, 'Connected: {names}', {
-                    'names': connections.map((c) => c.server.name).join(', '),
-                  }),
+                  message: offered.isEmpty
+                      ? context.tr('Without connectors')
+                      : mcpText(context, 'Connected: {names}', {
+                          'names': offered.map((c) => c.server.name).join(', '),
+                        }),
                   child: MouseRegion(
                     cursor: SystemMouseCursors.click,
                     child: _ConnectorsPill(
-                      brands: [for (final c in connections) c.server.brand],
+                      brands: [for (final c in offered) c.server.brand],
                       enabled: !busy,
                       compact: compact,
                     ),
@@ -1459,7 +1922,9 @@ class _AiPanelState extends ConsumerState<AiPanel> {
           color: p.bgPrimary,
           borderRadius: BorderRadius.circular(radius),
           border: Border.all(
-            color: _focus.hasFocus && !busy ? p.borderBtnHover : p.border,
+            color: _focus.hasFocus && !busy
+                ? p.accent.withValues(alpha: .64)
+                : p.border,
           ),
           boxShadow: p.isDark
               ? null
@@ -1490,30 +1955,34 @@ class _AiPanelState extends ConsumerState<AiPanel> {
           if (_sourceIds.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: Sp.sm),
-              child: Wrap(
-                spacing: Sp.xs,
-                runSpacing: Sp.xs,
-                children: [
-                  for (final id in _sourceIds)
-                    _ContextChip(
-                      icon: LucideIcons.fileText,
-                      label:
-                          ref.watch(
-                            libraryProvider.select(
-                              (l) => l.notes[id]?.displayTitle,
-                            ),
-                          ) ??
-                          context.tr('Deleted note'),
-                      tooltip: context.tr('Source note (read only)'),
-                      onRemove: busy
-                          ? null
-                          : () => setState(() => _sourceIds.remove(id)),
-                    ),
-                ],
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  spacing: Sp.xs,
+                  children: [
+                    for (final id in _sourceIds)
+                      _ContextChip(
+                        icon: LucideIcons.fileText,
+                        label:
+                            ref.watch(
+                              libraryProvider.select(
+                                (l) => l.notes[id]?.displayTitle,
+                              ),
+                            ) ??
+                            context.tr('Deleted note'),
+                        tooltip: context.tr('Source note (read only)'),
+                        onRemove: busy
+                            ? null
+                            : () => setState(() => _sourceIds.remove(id)),
+                      ),
+                  ],
+                ),
               ),
             ),
           input,
           const SizedBox(height: Sp.xs),
+          Divider(height: 1, color: p.separator),
+          const SizedBox(height: Sp.sm),
           controls,
         ],
       ),
@@ -1527,31 +1996,73 @@ class _AiPanelState extends ConsumerState<AiPanel> {
           if (suggestions != null)
             Padding(
               padding: const EdgeInsets.only(bottom: Sp.sm),
-              child: TokenSuggestionMenu(
-                title: _trigger!.char == '/'
-                    ? context.tr('Commands')
-                    : suggestions.any((s) => s.token.connector)
-                    ? mcpText(context, 'Connectors and notes')
-                    : context.tr('Notes'),
-                items: suggestions,
-                highlighted: suggestions.isEmpty
-                    ? 0
-                    : _highlight.clamp(0, suggestions.length - 1),
-                onPick: _pickSuggestion,
-                onHover: (i) => setState(() => _highlight = i),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: short ? 102 : 220),
+                child: TokenSuggestionMenu(
+                  title: _trigger!.char == '/'
+                      ? context.tr('Commands')
+                      : suggestions.any((s) => s.token.connector)
+                      ? mcpText(context, 'Connectors and notes')
+                      : context.tr('Notes'),
+                  items: suggestions,
+                  highlighted: suggestions.isEmpty
+                      ? 0
+                      : _highlight.clamp(0, suggestions.length - 1),
+                  onPick: _pickSuggestion,
+                  onHover: (i) => setState(() => _highlight = i),
+                ),
               ),
             ),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Padding(
-              padding: const EdgeInsets.only(left: Sp.lg),
-              child: ComposerStatusTab(
-                noteTitle: noteTitle,
-                used: _contextUsed(state),
-                limit: 128000,
-                sources: _sourceIds.length,
+          Row(
+            children: [
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: Sp.sm),
+                    child: ComposerStatusTab(
+                      noteTitle: noteTitle,
+                      used: _contextUsed(state),
+                      limit: 128000,
+                      sources: _sourceIds.length,
+                    ),
+                  ),
+                ),
               ),
-            ),
+              if (connections.isEmpty)
+                AppIconButton(
+                  key: const ValueKey('ai-add-connector'),
+                  icon: LucideIcons.plug,
+                  tooltip: context.tr('Add connector'),
+                  onPressed: busy ? null : () => _chooseConnector('_manage'),
+                ),
+              ListenableBuilder(
+                listenable: ref.watch(calendarSyncProvider),
+                builder: (context, _) =>
+                    ref.read(calendarSyncProvider).hasConnections
+                    ? AppIconButton(
+                        key: const ValueKey('ai-day-plan'),
+                        icon: LucideIcons.calendarDays,
+                        tooltip: context.tr(
+                          'Plan my day around these meetings.',
+                        ),
+                        onPressed: busy ? null : _planDay,
+                      )
+                    : const SizedBox.shrink(),
+              ),
+              AppIconButton(
+                key: const ValueKey('ai-sources'),
+                icon: LucideIcons.libraryBig,
+                tooltip: context.tr('Choose source notes'),
+                onPressed: busy || _picking ? null : _pickSources,
+              ),
+              AppIconButton(
+                key: const ValueKey('ai-attach'),
+                icon: LucideIcons.paperclip,
+                tooltip: context.tr('Attach files'),
+                onPressed: busy || _picking ? null : _pickFiles,
+              ),
+            ],
           ),
           Transform.translate(
             offset: const Offset(0, -1),
@@ -1651,22 +2162,25 @@ class _ConnectorsPill extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          SizedBox(
-            width: size + step * (shown.length - 1),
-            height: size,
-            child: Stack(
-              children: [
-                for (final (i, brand) in shown.indexed)
-                  Positioned(
-                    left: i * step,
-                    child: Opacity(
-                      opacity: enabled ? 1 : .5,
-                      child: BrandLogo(mcpBrand(brand), size),
+          if (shown.isEmpty)
+            Icon(LucideIcons.unplug, size: 16, color: color)
+          else
+            SizedBox(
+              width: size + step * (shown.length - 1),
+              height: size,
+              child: Stack(
+                children: [
+                  for (final (i, brand) in shown.indexed)
+                    Positioned(
+                      left: i * step,
+                      child: Opacity(
+                        opacity: enabled ? 1 : .5,
+                        child: BrandLogo(mcpBrand(brand), size),
+                      ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
-          ),
           if (!compact && brands.length > shown.length) ...[
             const SizedBox(width: 4),
             Text(
@@ -1814,13 +2328,13 @@ class _SetupBanner extends StatelessWidget {
       margin: const EdgeInsets.all(Sp.md),
       padding: const EdgeInsets.all(Sp.md),
       decoration: BoxDecoration(
-        color: p.warning.withValues(alpha: 0.12),
+        color: p.fill,
         borderRadius: BorderRadius.circular(Rad.md),
-        border: Border.all(color: p.warning.withValues(alpha: 0.4)),
+        border: Border.all(color: p.border),
       ),
       child: Row(
         children: [
-          Icon(LucideIcons.keyRound, size: 18, color: p.warning),
+          Icon(LucideIcons.keyRound, size: 16, color: p.textMuted),
           const SizedBox(width: Sp.sm),
           Expanded(
             child: Text(
@@ -1835,97 +2349,9 @@ class _SetupBanner extends StatelessWidget {
   }
 }
 
-class _Empty extends StatelessWidget {
-  const _Empty({required this.quick, required this.onPick});
-  final List<(String, String, IconData)> quick;
-  final void Function(String prompt) onPick;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.palette;
-    return LayoutBuilder(
-      builder: (context, constraints) => SingleChildScrollView(
-        padding: const EdgeInsets.all(Sp.lg),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            minHeight: (constraints.maxHeight - 2 * Sp.lg).clamp(
-              0,
-              double.infinity,
-            ),
-          ),
-          child: Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: Density.toolbar,
-                  height: Density.toolbar,
-                  decoration: Squircle.decoration(Rad.lg, color: p.fill),
-                  child: Icon(MarkbitIcons.ai, size: 20, color: p.textMuted),
-                ),
-                const SizedBox(height: Sp.md),
-                Text(
-                  context.tr('Ask about this note'),
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: p.text,
-                    fontSize: Fs.label,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: Sp.md),
-                Text(
-                  context.tr('Quick actions'),
-                  style: TextStyle(color: p.textMuted, fontSize: Fs.caption),
-                ),
-                const SizedBox(height: Sp.xs),
-                Wrap(
-                  alignment: WrapAlignment.center,
-                  spacing: Sp.xs,
-                  runSpacing: Sp.xs,
-                  children: [
-                    for (final q in quick)
-                      Tooltip(
-                        message: context.tr(q.$2),
-                        child: ActionChip(
-                          mouseCursor: WidgetStateMouseCursor.clickable,
-                          avatar: Icon(
-                            q.$3,
-                            size: Density.iconSm,
-                            color: p.textMuted,
-                          ),
-                          backgroundColor: p.editorBg,
-                          side: BorderSide(color: p.border),
-                          shape: Squircle.border(Rad.sm),
-                          materialTapTargetSize:
-                              MaterialTapTargetSize.shrinkWrap,
-                          visualDensity: VisualDensity.compact,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: Sp.xs,
-                          ),
-                          label: Text(
-                            context.tr(q.$1),
-                            style: TextStyle(
-                              color: p.text,
-                              fontSize: Fs.caption,
-                            ),
-                          ),
-                          onPressed: () => onPick(context.tr(q.$2)),
-                        ),
-                      ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _Bubble extends ConsumerWidget {
   const _Bubble({
+    this.coverAttachment,
     required this.item,
     required this.noteId,
     required this.streaming,
@@ -1952,6 +2378,7 @@ class _Bubble extends ConsumerWidget {
   final VoidCallback onApprove, onDecline;
   final String noteId;
   final AiChatItem item;
+  final String? coverAttachment;
   final bool streaming;
   final void Function(String text) onInsert;
 
@@ -1964,14 +2391,19 @@ class _Bubble extends ConsumerWidget {
         builder: (context, constraints) => Align(
           alignment: Alignment.centerRight,
           child: Container(
-            constraints: BoxConstraints(maxWidth: constraints.maxWidth * .8),
+            constraints: BoxConstraints(maxWidth: constraints.maxWidth * .86),
             padding: const EdgeInsets.symmetric(
               horizontal: Sp.md,
               vertical: Sp.sm,
             ),
             decoration: BoxDecoration(
-              color: p.fill,
-              borderRadius: BorderRadius.circular(Rad.lg),
+              color: p.accent.withValues(alpha: p.isDark ? .15 : .085),
+              borderRadius: const BorderRadius.only(
+                topLeft: Radius.circular(14),
+                topRight: Radius.circular(14),
+                bottomLeft: Radius.circular(14),
+                bottomRight: Radius.circular(4),
+              ),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -2103,6 +2535,7 @@ class _Bubble extends ConsumerWidget {
               agentCard(segment)!,
           AiEditCard(
             edit: edit,
+            coverAttachment: coverAttachment,
             canApprove: canApprove,
             onApply: onApprove,
             onReject: onDecline,

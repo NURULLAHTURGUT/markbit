@@ -464,8 +464,7 @@ abstract final class AppTheme {
           shape: sq(Rad.btn),
         ).merge(builder(AppButtonVariant.secondary)),
       ),
-      // Quiet text actions: the link button (accent text that
-      // underlines on hover).
+      // Quiet actions keep their typography stable on hover.
       textButtonTheme: TextButtonThemeData(
         style:
             TextButton.styleFrom(
@@ -481,14 +480,8 @@ abstract final class AppTheme {
                 )
                 .merge(builder(AppButtonVariant.link))
                 .copyWith(
-                  textStyle: WidgetStateProperty.resolveWith(
-                    (s) =>
-                        s.contains(WidgetState.hovered) &&
-                            !s.contains(WidgetState.disabled)
-                        ? buttonText.copyWith(
-                            decoration: TextDecoration.underline,
-                          )
-                        : buttonText,
+                  textStyle: WidgetStatePropertyAll(
+                    buttonText.copyWith(decoration: TextDecoration.none),
                   ),
                 ),
       ),
@@ -690,7 +683,13 @@ class _AppButtonBackground extends StatelessWidget {
           curve: Motion.curve,
           decoration: BoxDecoration(
             borderRadius: const BorderRadius.all(Radius.circular(Rad.md)),
-            color: Colors.transparent,
+            color: disabled
+                ? Colors.transparent
+                : pressed
+                ? p.fill2
+                : hovered
+                ? p.hover
+                : Colors.transparent,
           ),
           child: child,
         );

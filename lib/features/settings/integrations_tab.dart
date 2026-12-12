@@ -31,6 +31,7 @@ import 'connections/connection_catalog.dart';
 import 'connections/connection_detail_dialog.dart';
 import 'connections/backup_destination.dart';
 import '../../core/util/file_dialogs.dart';
+import '../../core/util/time_ago.dart';
 
 part 'connections/calendar_account_widgets.dart';
 
@@ -100,8 +101,35 @@ Future<void> exportCalendarTasks(BuildContext context, WidgetRef ref) async {
   }
 }
 
+Iterable<String> get integrationSearchNames sync* {
+  for (final f in _feeds) {
+    yield f.brand.name;
+    if (f.cardTitle != null) yield f.cardTitle!;
+  }
+  for (final item in integrationImports) {
+    yield item.$1.name;
+  }
+  for (final b in backupDestinationBrands) {
+    yield b.name;
+  }
+  yield 'ICS';
+  yield 'CalDAV';
+  yield 'iCal';
+  yield 'Microsoft 365';
+}
+
+bool _needsAttention(CalendarSync sync, _FeedConnection feed) =>
+    (feed.brand == Brand.googleCalendar &&
+        sync.errors.containsKey(CalendarSync.googleError)) ||
+    sync.errors.containsKey(feed.account?.name) ||
+    _subscriptions(
+      sync,
+      feed,
+    ).any((s) => sync.errors.containsKey(s.id) || sync.lastSync(s.id) == null);
+
 class IntegrationsTab extends ConsumerWidget {
-  const IntegrationsTab({super.key, this.openConnectors});
+  const IntegrationsTab({super.key, this.openConnectors, this.search = ''});
+  final String search;
 
   final VoidCallback? openConnectors;
 
@@ -121,6 +149,8 @@ class IntegrationsTab extends ConsumerWidget {
             'Connect calendars, bring in notes, and choose where backups are saved.',
           ),
           ConnectionCatalog(
+            key: ValueKey(search),
+            initialQuery: search,
             showTypes: true,
             previewCount: 4,
             sections: {
@@ -130,12 +160,17 @@ class IntegrationsTab extends ConsumerWidget {
                     brand: feed.brand,
                     title: feed.cardTitle,
                     description: feed.description,
+                    status: _needsAttention(sync, feed)
+                        ? 'Needs attention'
+                        : null,
+                    action: _needsAttention(sync, feed) ? 'Manage' : 'Connect',
                     connected:
-                        _subscriptions(sync, feed).isNotEmpty ||
-                        (feed.brand == Brand.googleCalendar &&
-                            sync.connected) ||
-                        (feed.account != null &&
-                            sync.accountFor(feed.account!) != null),
+                        !_needsAttention(sync, feed) &&
+                        (_subscriptions(sync, feed).isNotEmpty ||
+                            (feed.brand == Brand.googleCalendar &&
+                                sync.connected) ||
+                            (feed.account != null &&
+                                sync.accountFor(feed.account!) != null)),
                     types: {
                       if (feed.brand == Brand.googleCalendar ||
                           feed.account != null)
@@ -170,6 +205,11 @@ class IntegrationsTab extends ConsumerWidget {
                     description: brand == Brand.folder
                         ? 'Save automatic backups to a folder on this computer.'
                         : 'Save automatic backups via the desktop app folder.',
+                    status:
+                        backupDestinationConfigured(prefs, backup, brand) &&
+                            backup.error != null
+                        ? 'Needs attention'
+                        : null,
                     action: 'Choose folder',
                     connected: backupDestinationIsSelected(
                       prefs,
@@ -230,7 +270,9 @@ class IntegrationsTab extends ConsumerWidget {
                   'Sync with Google Calendar',
                   LucideIcons.userRound,
                   (_) => _GoogleAccount(sync),
-                  connected: sync.connected,
+                  connected:
+                      sync.connected &&
+                      !sync.errors.containsKey(CalendarSync.googleError),
                   heading: 'Bring Google Calendar into Markbit',
                 ),
               if (accountKind != null)
@@ -243,7 +285,9 @@ class IntegrationsTab extends ConsumerWidget {
                   'Choose calendars to show',
                   LucideIcons.userRound,
                   (_) => _ReadOnlyAccount(sync, accountKind, feed.brand),
-                  connected: sync.accountFor(accountKind) != null,
+                  connected:
+                      sync.accountFor(accountKind) != null &&
+                      !sync.errors.containsKey(accountKind.name),
                   heading: switch (accountKind) {
                     CalendarAccountKind.outlook =>
                       'Bring Outlook Calendar into Markbit',
@@ -262,7 +306,13 @@ class IntegrationsTab extends ConsumerWidget {
                     feed: feed,
                     subscriptions: subscriptions,
                   ),
-                  connected: subscriptions.isNotEmpty,
+                  connected:
+                      subscriptions.isNotEmpty &&
+                      subscriptions.every(
+                        (s) =>
+                            sync.lastSync(s.id) != null &&
+                            !sync.errors.containsKey(s.id),
+                      ),
                 ),
             ],
           );
@@ -381,7 +431,7 @@ class _GoogleAccountState extends State<_GoogleAccount> {
   final _credentialFields = GlobalKey();
   bool get _bundled => widget.sync.googleCredentials.clientId.isNotEmpty;
   bool _own = false;
-  bool _notice = false;
+
   bool _helpFailed = false;
   bool _started = false;
 
@@ -669,7 +719,7 @@ class _GoogleAccountState extends State<_GoogleAccount> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               spacing: Sp.sm,
               children: [
-                if (_notice && !_own)
+                if (!_bundled)
                   _ConnectionNotice(
                     context.tr('This build has no Google client yet.'),
                   ),
@@ -702,7 +752,7 @@ class _GoogleAccountState extends State<_GoogleAccount> {
                                 if (_bundled) {
                                   _connect();
                                 } else {
-                                  setState(() => _notice = true);
+                                  _toggleOwnClient();
                                 }
                               },
                       ),
@@ -735,6 +785,8 @@ class _FeedMethodState extends State<_FeedMethod> {
   final _url = TextEditingController();
   final _formStart = GlobalKey();
   Color _color = AppPalette.tagColors.first;
+  String? _editing;
+  bool _failed = false;
 
   @override
   void dispose() {
@@ -752,13 +804,17 @@ class _FeedMethodState extends State<_FeedMethod> {
       );
       return;
     }
-    await widget.sync.addSubscription(
+    final ok = await widget.sync.addSubscription(
       _name.text,
       IcalSubscription.feedUri(_url.text)!,
       _color.toARGB32(),
       provider: widget.feed.provider,
+      replaceId: _editing,
     );
-    if (mounted) {
+    if (!mounted) return;
+    setState(() => _failed = !ok);
+    if (ok) {
+      _editing = null;
       _name.clear();
       _url.clear();
     }
@@ -774,8 +830,8 @@ class _FeedMethodState extends State<_FeedMethod> {
         'Show events from a read-only calendar feed, including offline.',
       ],
       action: AppButton.primary(
-        label: context.tr('Add feed'),
-        leadingIcon: LucideIcons.plus,
+        label: context.tr(_editing == null ? 'Add feed' : 'Save'),
+        leadingIcon: _editing == null ? LucideIcons.plus : LucideIcons.check,
         onPressed: sync.busy ? null : _add,
       ),
       form: [
@@ -786,17 +842,46 @@ class _FeedMethodState extends State<_FeedMethod> {
               for (final s in widget.subscriptions)
                 SettingsRow(
                   s.name,
-                  description: s.url.host,
+                  description: [
+                    s.url.host,
+                    if (sync.lastSync(s.id) case final stamp?)
+                      context.tr('Last synced {time}', {
+                        'time': timeAgo(stamp),
+                      }),
+                  ].join(' · '),
                   leading: _ColorDot(Color(s.color)),
                   trailing: PopupMenuButton<String>(
                     tooltip:
                         '${context.tr('Subscription options')} · ${s.name}',
                     enabled: !sync.busy,
                     icon: const Icon(LucideIcons.ellipsis, size: Density.icon),
-                    onSelected: (value) => value == 'sync'
-                        ? sync.retrySubscription(s.id)
-                        : sync.removeSubscription(s.id),
+                    onSelected: (value) {
+                      if (value == 'sync') {
+                        sync.retrySubscription(s.id);
+                      }
+                      if (value == 'remove') {
+                        sync.removeSubscription(s.id);
+                        if (_editing == s.id) setState(() => _editing = null);
+                      }
+                      if (value == 'edit') {
+                        setState(() {
+                          _editing = s.id;
+                          _failed = false;
+                          _name.text = s.name;
+                          _url.clear();
+                          _color = Color(s.color);
+                        });
+                        Scrollable.ensureVisible(
+                          _formStart.currentContext!,
+                          duration: Motion.normal,
+                        );
+                      }
+                    },
                     itemBuilder: (context) => [
+                      AppMenuItem(
+                        value: 'edit',
+                        child: Text(context.tr('Edit')),
+                      ),
                       AppMenuItem(
                         value: 'sync',
                         child: Text(context.tr('Sync now')),
@@ -818,6 +903,26 @@ class _FeedMethodState extends State<_FeedMethod> {
                 ),
             ],
           ),
+        if (_editing != null)
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: AppButton.secondary(
+              label: context.tr('Cancel'),
+              onPressed: sync.busy
+                  ? null
+                  : () => setState(() {
+                      _editing = null;
+                      _url.clear();
+                      _name.clear();
+                      _failed = false;
+                    }),
+            ),
+          ),
+        if (_failed)
+          CalendarIntegrationError(
+            message: 'Could not sync the calendar feed.',
+            onRetry: sync.busy ? null : _add,
+          ),
         KeyedSubtree(
           key: _formStart,
           child: Form(
@@ -838,6 +943,7 @@ class _FeedMethodState extends State<_FeedMethod> {
                 ),
                 TextFormField(
                   controller: _url,
+                  obscureText: true,
                   keyboardType: TextInputType.url,
                   enabled: !sync.busy,
                   autocorrect: false,

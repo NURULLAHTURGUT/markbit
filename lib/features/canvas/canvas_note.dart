@@ -3,31 +3,28 @@ import 'dart:async';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../application/persistence_coordinator.dart';
 import '../../application/providers.dart';
+import '../../application/heading_bookmarks.dart';
 import '../../application/ui_providers.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/widgets/resize_handle.dart';
 import '../../data/models/note.dart';
 import '../../domain/markdown_utils.dart';
 import '../ai/ai_panel.dart';
+import '../dialogs/dialogs.dart' show showToast, promptText;
+import '../graph/graph_view.dart';
 import '../dialogs/searchable_picker.dart';
+import '../dialogs/note_preview.dart';
 import '../editor/share_dialog.dart';
 import 'canvas_ai.dart';
 import 'canvas_controller.dart';
 import 'canvas_editor.dart';
 import 'canvas_model.dart';
 
-final _noteSnippets = Expando<String>();
-final _markdownLink = RegExp(r'!?\[([^\]\n]*)\]\([^\n)]*\)');
-
-String _noteSnippet(Note note) => _noteSnippets[note] ??= makeSnippet(
-  linkifyWikiLinks(
-    note.body,
-    (_) => null,
-  ).replaceAllMapped(_markdownLink, (match) => match[1]!),
-);
+part 'canvas_links.dart';
 
 final _canvasSession = Provider.autoDispose.family<CanvasController, String>((
   ref,
@@ -48,7 +45,7 @@ final _canvasSession = Provider.autoDispose.family<CanvasController, String>((
     if (timer == null) return;
     timer?.cancel();
     timer = null;
-    final body = controller.document.encode();
+    final body = controller.documentForStorage.encode();
     if (!ref.mounted) return;
     if (saved != body) {
       saved = body;
@@ -137,7 +134,7 @@ class _CanvasNoteState extends ConsumerState<CanvasNote> {
     final notes = ref.watch(libraryProvider.select((library) => library.notes));
     CanvasNoteCardContent? resolveCard(String id) {
       final target = notes[id];
-      if (target == null || target.trashed) return null;
+      if (target == null || target.trashed || id == noteId) return null;
       return (
         title: target.displayTitle,
         snippet: target.isLocked
@@ -146,8 +143,74 @@ class _CanvasNoteState extends ConsumerState<CanvasNote> {
             ? context.tr('Canvas · {n} items', {
                 'n': target.canvas?.nodes.length ?? 0,
               })
-            : _noteSnippet(target),
+            : NoteDigest.of(target).snippet,
       );
+    }
+
+    CanvasNoteCardContent? resolveSection(String id, String key) {
+      final target = notes[id];
+      final full = resolveCard(id);
+      if (target == null || full == null || target.isLocked) return full;
+      final section = noteHeadings(target)[key];
+      if (section == null) {
+        return (title: full.title, snippet: context.tr('Heading not found'));
+      }
+      return (
+        title: section.heading.text,
+        snippet: makeSnippet(sectionBody(section)),
+      );
+    }
+
+    Future<String?> pickHeading(CanvasNode node) async {
+      final target = ref.read(libraryProvider).notes[node.noteId];
+      if (target == null || target.trashed || target.isLocked) {
+        showToast(
+          context,
+          context.tr(target?.isLocked == true ? 'Locked' : 'Note not found'),
+        );
+        return null;
+      }
+      final sections = noteHeadings(target);
+      if (sections.isEmpty && node.heading.isEmpty) {
+        showToast(context, context.tr('Heading not found'));
+        return null;
+      }
+      return showSearchablePicker(
+        context,
+        title: context.tr('Show section'),
+        selected: node.heading,
+        options: [
+          PickerOption('', target.displayTitle, icon: LucideIcons.fileText),
+          for (final h in sections.values)
+            PickerOption(
+              h.key,
+              '${h.heading.text} · ${h.heading.line + 1}',
+              icon: LucideIcons.heading,
+            ),
+        ],
+      );
+    }
+
+    void openNote(String id, [String? key, bool beside = false]) {
+      ref.read(persistenceProvider).flushEditors();
+      final target = ref.read(noteProvider(id));
+      if (target == null || target.trashed || id == noteId) {
+        showToast(context, context.tr('Note not found'));
+        return;
+      }
+      final heading = key == null ? null : noteHeadings(target)[key];
+      if (heading != null) {
+        final end = target.body.indexOf('\n', heading.start);
+        ref
+            .read(libraryProvider.notifier)
+            .queueReveal(id, heading.start, end < 0 ? target.body.length : end);
+      }
+      final tabs = ref.read(openNoteProvider.notifier);
+      if (beside) {
+        tabs.openSideBySide(id);
+      } else {
+        tabs.open(id);
+      }
     }
 
     Future<({String id, String title})?> pickNote() async {
@@ -184,13 +247,31 @@ class _CanvasNoteState extends ConsumerState<CanvasNote> {
           title: note.displayTitle,
           readOnly: note.trashed,
           onPickNote: pickNote,
-          onOpenNote: (id) {
-            final target = ref.read(noteProvider(id));
-            if (target != null && !target.trashed) {
-              ref.read(persistenceProvider).flushEditors();
-              ref.read(openNoteProvider.notifier).open(id);
-            }
+          onGraph: () {
+            ref.read(persistenceProvider).flushEditors();
+            showGraphView(context, focusId: note.id);
           },
+          onCreateNote: note.isLocked || note.trashed
+              ? null
+              : (title, body) => ref
+                    .read(libraryProvider.notifier)
+                    .createNote(
+                      notebookId: note.notebookId,
+                      title: title,
+                      body: body,
+                    )
+                    .id,
+          onOpenNote: openNote,
+          onPreview: (node) => showNotePreview(
+            context,
+            node.noteId,
+            heading: node.heading,
+            onOpen: () => openNote(node.noteId, node.heading),
+            onOpenBeside: () => openNote(node.noteId, node.heading, true),
+          ),
+          onOpenHeading: openNote,
+          onPickHeading: pickHeading,
+          sectionContent: resolveSection,
           noteCardContent: resolveCard,
           // The assistant covers the window buttons' corner when it is open.
           atWindowEdge: widget.atWindowEdge && !(ai && wide),
@@ -222,7 +303,11 @@ class _CanvasNoteState extends ConsumerState<CanvasNote> {
           reserveCaption: widget.atWindowEdge,
           noteContext: () {
             final outline = controller.document
-                .resolveNoteCards(resolveCard, context.tr('Note not found'))
+                .resolveNoteCards(
+                  resolveCard,
+                  context.tr('Note not found'),
+                  resolveSection: resolveSection,
+                )
                 .outline(context.tr);
             return '${note.displayTitle}\n${outline.length > 12000 ? outline.substring(0, 12000) : outline}';
           },

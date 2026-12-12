@@ -50,6 +50,14 @@ Color canvasBorder(AppPalette p, CanvasNode n) {
   if (n.style.stroke != CanvasTone.neutral) {
     return canvasTone(p, n.style.stroke);
   }
+  if (n.style.fill != CanvasTone.neutral &&
+      n.style.fill != CanvasTone.none &&
+      n.kind != CanvasKind.section) {
+    return Color.alphaBlend(
+      canvasTone(p, n.style.fill).withValues(alpha: .36),
+      p.border,
+    );
+  }
   return n.style.pattern == CanvasStroke.solid
       ? p.border
       : Color.lerp(p.border, p.textFaint, .56)!;
@@ -319,6 +327,7 @@ class CanvasScenePainter extends CustomPainter {
     this.hideLabel,
     this.hideCell,
     this.focusRect,
+    this.presentedSection,
     this.fontFamily,
     Listenable? repaint,
   }) : super(repaint: Listenable.merge([assets, repaint]));
@@ -332,7 +341,7 @@ class CanvasScenePainter extends CustomPainter {
 
   /// The table cell being edited inline: (node id, row, type column).
   final (String, int, bool)? hideCell;
-  final Rect? marquee, focusRect;
+  final Rect? marquee, focusRect, presentedSection;
   final CanvasNode? inProgress;
   final (Offset, Offset)? connecting;
   final List<CanvasGuide> guides;
@@ -423,6 +432,31 @@ class CanvasScenePainter extends CustomPainter {
           ..strokeWidth = 1 / viewport.zoom,
       );
     }
+    if (presentedSection case final rect?) {
+      // Leave the section label visible. Fade the mask away on a manual pan
+      // so the user can still explore adjacent content without leaving focus.
+      final center = viewport.toWorld(surface.center);
+      final distance = (center - rect.center).distance * viewport.zoom;
+      final fade = (distance / math.max(1.0, size.shortestSide * .45)).clamp(
+        0.0,
+        1.0,
+      );
+      if (fade < 1) {
+        final window = Rect.fromLTRB(
+          rect.left - 6,
+          rect.top - 30,
+          rect.right + 6,
+          rect.bottom + 6,
+        );
+        canvas.save();
+        canvas.clipRect(window, clipOp: ui.ClipOp.difference);
+        canvas.drawRect(
+          visible,
+          Paint()..color = palette.editorBg.withValues(alpha: .84 * (1 - fade)),
+        );
+        canvas.restore();
+      }
+    }
     if (focusRect case final rect?) {
       canvas.drawRect(
         rect,
@@ -441,11 +475,11 @@ class CanvasScenePainter extends CustomPainter {
 
   void _drawGrid(Canvas canvas, Size size, CanvasViewport viewport) {
     var spacing = 20 * viewport.zoom;
-    while (spacing < 7) {
+    while (spacing < 13) {
       spacing *= 2;
     }
     final paint = Paint()
-      ..color = palette.textFaint.withValues(alpha: palette.isDark ? .27 : .25);
+      ..color = palette.textMuted.withValues(alpha: palette.isDark ? .22 : .24);
     final points = <Offset>[];
     for (var y = viewport.offset.dy % spacing; y < size.height; y += spacing) {
       for (var x = viewport.offset.dx % spacing; x < size.width; x += spacing) {
@@ -542,9 +576,22 @@ class CanvasScenePainter extends CustomPainter {
       );
     }
     if (n.kind != CanvasKind.text && !line) {
-      if (n.kind.isCard && !preview) {
+      if ((n.kind.isCard ||
+              n.kind == CanvasKind.sticky ||
+              n.kind == CanvasKind.table) &&
+          !preview &&
+          n.style.fill != CanvasTone.none) {
         final shadow = palette.shadowSm.last;
         c.drawPath(path.shift(shadow.offset), shadow.toPaint());
+      }
+      if (active && !preview) {
+        c.drawPath(
+          path,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 6
+            ..color = palette.accent.withValues(alpha: .13),
+        );
       }
       c.drawPath(path, Paint()..color = canvasFill(palette, n));
       canvasStroke(c, path, stroke, n.style.pattern);
@@ -726,7 +773,7 @@ class CanvasScenePainter extends CustomPainter {
     final maxDescriptionY = r.bottom - (n.footer.isEmpty ? 6 : 29);
     final lines = n.description.split('\n');
     final checklist = RegExp(r'^-\s*\[([xX ])\]\s*(.*)$');
-    var remainingLines = 3;
+    var remainingLines = math.max(1, ((maxDescriptionY - y) / 15).floor());
     for (final line in lines) {
       if (remainingLines == 0 || y + 13 > maxDescriptionY) break;
       final match = checklist.firstMatch(line);
@@ -1045,6 +1092,7 @@ class _CanvasThumbnailState extends State<CanvasThumbnail> {
         palette: context.palette,
         assets: assets,
         preview: true,
+        fontFamily: Theme.of(context).textTheme.bodyMedium?.fontFamily,
         focusRect: widget.viewportRect,
       ),
       child: const SizedBox.expand(),

@@ -282,6 +282,51 @@ END:VCALENDAR
   );
 
   test(
+    'CalDAV REPORT applies a change to this and future meetings even when the anchor is outside the view',
+    () async {
+      final client = MockClient((request) async {
+        expect(request.method, 'REPORT');
+        return _dav('''<cal:calendar-data><![CDATA[BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:weekly
+RECURRENCE-ID;RANGE=THISANDFUTURE:20261202T100000Z
+DTSTART:20261202T140000Z
+DURATION:PT90M
+END:VEVENT
+BEGIN:VEVENT
+UID:weekly
+DTSTART:20261125T100000Z
+RRULE:FREQ=WEEKLY;COUNT=4
+SUMMARY:Team
+END:VEVENT
+END:VCALENDAR
+]]></cal:calendar-data>''');
+      });
+      final api = CalDavApi(
+        client,
+        Uri.https('calendar.example.test', '/'),
+        'alice',
+        'test-pass',
+      );
+      final events = await api.events(
+        const AccountCalendar(
+          'https://calendar.example.test/cal/',
+          'Office',
+          0,
+        ),
+        CalendarRange(_now, DateTime.utc(2026, 12, 20)),
+      );
+      expect(events.map((e) => e.start.toUtc()), [
+        DateTime.utc(2026, 12, 9, 14),
+        DateTime.utc(2026, 12, 16, 14),
+      ]);
+      expect(events.last.end.toUtc(), DateTime.utc(2026, 12, 16, 15, 30));
+      expect(events.last.title, 'Team');
+    },
+  );
+
+  test(
     'CalDAV never forwards credentials to another origin during discovery',
     () async {
       final api = CalDavApi(

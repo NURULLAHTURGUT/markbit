@@ -9,6 +9,8 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../core/l10n/app_strings.dart';
 import '../../../core/theme/app_palette.dart';
 import '../../../core/theme/tokens.dart';
+import '../../../core/util/time_ago.dart';
+import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/brand_logo.dart';
 import '../../../core/widgets/kit/button.dart';
@@ -35,6 +37,9 @@ class _McpDetailState extends ConsumerState<McpDetail> {
   bool _busy = false;
   bool _browser = false;
   bool _showToken = false;
+  bool _reconnecting = false;
+  String _filter = '';
+  String? _label;
   String? _error;
 
   @override
@@ -87,6 +92,7 @@ class _McpDetailState extends ConsumerState<McpDetail> {
         .connect(
           server,
           bearer: _token.text,
+          reconnect: _reconnecting,
           operation: operation,
           openBrowser: (uri) async {
             if (!mounted || operation.cancelled) return false;
@@ -96,7 +102,13 @@ class _McpDetailState extends ConsumerState<McpDetail> {
         );
     if (mounted) {
       _token.clear();
-      setState(() => _server = server);
+      setState(() {
+        _server = server;
+        _reconnecting = false;
+        _showToken = false;
+        _filter = '';
+        _label = null;
+      });
     }
   }, failure: 'Could not reach the connector.');
 
@@ -152,15 +164,154 @@ class _McpDetailState extends ConsumerState<McpDetail> {
               ),
               if (connection != null)
                 Icon(
-                  LucideIcons.circleCheck,
+                  connection.failed
+                      ? LucideIcons.circleAlert
+                      : LucideIcons.circleCheck,
                   size: 20,
-                  color: p.successFg,
-                  semanticLabel: context.tr('Connected'),
+                  color: connection.failed ? p.danger : p.successFg,
+                  semanticLabel: context.tr(
+                    connection.failed ? 'Needs attention' : 'Connected',
+                  ),
                 ),
             ],
           ),
           Divider(height: 1, color: p.border),
-          if (connection == null) ...[
+          if (_browser || _operation != null)
+            Text(
+              mcpText(
+                context,
+                _browser
+                    ? 'Finish signing in in your browser.'
+                    : 'Waiting for connector…',
+              ),
+              style: TextStyle(color: p.textMuted),
+            ),
+          if (_error case final error?)
+            Text(mcpText(context, error), style: TextStyle(color: p.errorFg)),
+          if (connection != null && !_reconnecting) ...[
+            Wrap(
+              spacing: Sp.sm,
+              runSpacing: Sp.sm,
+              children: [
+                AppButton.secondary(
+                  key: const ValueKey('mcp-test'),
+                  label: context.tr('Test connection'),
+                  leadingIcon: LucideIcons.refreshCw,
+                  size: AppButtonSize.small,
+                  onPressed: _busy
+                      ? null
+                      : () => _perform(
+                          () => controller.refreshTools(
+                            connection,
+                            _operation = McpOperation(),
+                          ),
+                          failure: 'Could not reach the connector.',
+                        ),
+                ),
+                if (!connection.server.isPublic)
+                  AppButton.secondary(
+                    label: context.tr('Reconnect'),
+                    size: AppButtonSize.small,
+                    onPressed: _busy
+                        ? null
+                        : () => setState(() {
+                            _reconnecting = true;
+                            _showToken = connection.bearer != null;
+                            _error = null;
+                          }),
+                  ),
+              ],
+            ),
+            if (connection.failed)
+              Text(
+                context.tr('Needs attention'),
+                style: TextStyle(color: p.errorFg, fontSize: Fs.small),
+              ),
+            if (connection.activity.isNotEmpty)
+              ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                dense: true,
+                shape: const Border(),
+                title: Text(
+                  context.tr('Recent activity'),
+                  style: TextStyle(
+                    color: p.text,
+                    fontSize: Fs.small,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                subtitle: Text(
+                  timeAgo(connection.activity.first.at),
+                  style: TextStyle(fontSize: Fs.caption, color: p.textMuted),
+                ),
+                children: [
+                  for (final e in connection.activity)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: Sp.xs),
+                      child: Row(
+                        spacing: Sp.sm,
+                        children: [
+                          Icon(
+                            e.success
+                                ? LucideIcons.circleCheck
+                                : LucideIcons.circleAlert,
+                            size: 14,
+                            color: e.success ? p.successFg : p.errorFg,
+                          ),
+                          Expanded(
+                            child: Text(
+                              e.tool ?? context.tr('Test connection'),
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: Fs.small,
+                                color: p.text,
+                              ),
+                            ),
+                          ),
+                          Text(
+                            timeAgo(e.at),
+                            style: TextStyle(
+                              color: p.textMuted,
+                              fontSize: Fs.caption,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            if (!connection.server.isPublic)
+              TextFormField(
+                key: ValueKey(connection.tools),
+                initialValue: connection.label,
+                onChanged: (value) => _label = value,
+                maxLength: 60,
+                enabled: !_busy,
+                decoration: InputDecoration(
+                  counterText: '',
+                  labelText: context.tr('Account or workspace label'),
+                  suffixIcon: AppIconButton(
+                    icon: LucideIcons.check,
+                    tooltip: context.tr('Save'),
+                    onPressed: () => _perform(
+                      () => controller.setLabel(
+                        connection,
+                        _label ?? connection.label,
+                      ),
+                    ),
+                  ),
+                ),
+                onFieldSubmitted: (v) =>
+                    _perform(() => controller.setLabel(connection, v)),
+              ),
+            Divider(height: 1, color: p.border),
+          ],
+          if (connection == null || _reconnecting) ...[
+            if (_reconnecting)
+              Text(
+                context.tr('Reconnecting resets permanent approvals.'),
+                style: TextStyle(color: p.textMuted, fontSize: Fs.small),
+              ),
             if (custom && server == null)
               TextField(
                 key: const ValueKey('mcp-url'),
@@ -175,13 +326,20 @@ class _McpDetailState extends ConsumerState<McpDetail> {
                   if (!_busy) unawaited(_connect());
                 },
               ),
-            if (server != null)
+            if (server != null && server.id != 'notion')
               Text(
                 mcpText(
                   context,
                   server.isPublic
                       ? 'This connector works without an account.'
                       : 'Sign in through your browser to connect.',
+                ),
+                style: TextStyle(color: p.textMuted, fontSize: Fs.small),
+              ),
+            if (server?.id == 'notion')
+              Text(
+                context.tr(
+                  'Use browser sign-in. Only Business and Enterprise workspace owners can create Notion MCP tokens.',
                 ),
                 style: TextStyle(color: p.textMuted, fontSize: Fs.small),
               ),
@@ -215,14 +373,15 @@ class _McpDetailState extends ConsumerState<McpDetail> {
                 ),
               ),
           ],
-          Text(
-            mcpText(context, 'What it can do'),
-            style: TextStyle(
-              fontWeight: FontWeight.w600,
-              color: p.text,
-              fontSize: Fs.title,
+          if (!_reconnecting)
+            Text(
+              mcpText(context, 'What it can do'),
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                color: p.text,
+                fontSize: Fs.title,
+              ),
             ),
-          ),
           if (connection == null || connection.tools.isEmpty)
             Text(
               mcpText(
@@ -233,42 +392,56 @@ class _McpDetailState extends ConsumerState<McpDetail> {
               ),
               style: TextStyle(color: p.textMuted),
             ),
-          if (connection != null)
+          if (!_reconnecting &&
+              connection != null &&
+              connection.tools.length > 7)
+            TextField(
+              decoration: InputDecoration(
+                prefixIcon: const Icon(LucideIcons.search, size: 16),
+                hintText: context.tr('Search'),
+              ),
+              onChanged: (s) =>
+                  setState(() => _filter = s.trim().toLowerCase()),
+            ),
+          if (!_reconnecting && connection != null)
             for (final tool in connection.tools)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: Sp.xs),
-                child: Row(
-                  spacing: Sp.sm,
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        spacing: Sp.xs,
-                        children: [
-                          Text(
-                            tool.name,
-                            style: TextStyle(
-                              color: p.text,
-                              fontSize: Fs.small,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          if (tool.description.isNotEmpty)
+              if (connection.tools.length <= 7 ||
+                  tool.name.toLowerCase().contains(_filter) ||
+                  tool.description.toLowerCase().contains(_filter))
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: Sp.xs),
+                  child: Row(
+                    spacing: Sp.sm,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          spacing: Sp.xs,
+                          children: [
                             Text(
-                              tool.description,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
+                              tool.name,
                               style: TextStyle(
-                                color: p.textMuted,
-                                fontSize: Fs.caption,
+                                color: p.text,
+                                fontSize: Fs.small,
+                                fontWeight: FontWeight.w600,
                               ),
                             ),
-                          if (tool.readOnly ||
-                              connection.always.contains(tool.name))
+                            if (tool.description.isNotEmpty)
+                              Text(
+                                tool.description,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: p.textMuted,
+                                  fontSize: Fs.caption,
+                                ),
+                              ),
                             Text(
                               [
                                 if (tool.readOnly)
-                                  mcpText(context, 'Read-only'),
+                                  mcpText(context, 'Read-only')
+                                else
+                                  context.tr('May make changes'),
                                 if (connection.always.contains(tool.name))
                                   mcpText(context, 'Always allowed'),
                               ].join(' · '),
@@ -277,52 +450,40 @@ class _McpDetailState extends ConsumerState<McpDetail> {
                                 fontSize: Fs.caption,
                               ),
                             ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-                    if (connection.always.contains(tool.name))
-                      AppButton(
-                        variant: AppButtonVariant.ghost,
-                        size: AppButtonSize.small,
-                        label: mcpText(context, 'Remove always-allow'),
-                        onPressed: _busy
+                      if (connection.always.contains(tool.name))
+                        AppButton(
+                          variant: AppButtonVariant.ghost,
+                          size: AppButtonSize.small,
+                          label: mcpText(context, 'Remove always-allow'),
+                          onPressed: _busy
+                              ? null
+                              : () => _perform(
+                                  () => controller.resetApproval(
+                                    connection.server.id,
+                                    tool.name,
+                                  ),
+                                ),
+                        ),
+                      AppSwitch(
+                        value: !connection.disabled.contains(tool.name),
+                        semanticLabel: tool.name,
+                        size: AppToggleSize.sm,
+                        onChanged: _busy
                             ? null
-                            : () => _perform(
-                                () => controller.resetApproval(
+                            : (enabled) => _perform(
+                                () => controller.enable(
                                   connection.server.id,
                                   tool.name,
+                                  enabled,
                                 ),
                               ),
                       ),
-                    AppSwitch(
-                      value: !connection.disabled.contains(tool.name),
-                      semanticLabel: tool.name,
-                      size: AppToggleSize.sm,
-                      onChanged: _busy
-                          ? null
-                          : (enabled) => _perform(
-                              () => controller.enable(
-                                connection.server.id,
-                                tool.name,
-                                enabled,
-                              ),
-                            ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-          if (_browser || (_busy && connection == null))
-            Text(
-              mcpText(
-                context,
-                _browser
-                    ? 'Finish signing in in your browser.'
-                    : 'Waiting for connector…',
-              ),
-              style: TextStyle(color: p.textMuted),
-            ),
-          if (_error case final error?)
-            Text(mcpText(context, error), style: TextStyle(color: p.errorFg)),
         ],
       ),
       actions: [
@@ -331,7 +492,23 @@ class _McpDetailState extends ConsumerState<McpDetail> {
             label: context.tr('Cancel'),
             onPressed: _operation!.cancel,
           )
-        else if (connection != null)
+        else if (_reconnecting) ...[
+          AppButton.secondary(
+            label: context.tr('Cancel'),
+            onPressed: _busy
+                ? null
+                : () => setState(() {
+                    _reconnecting = false;
+                    _showToken = false;
+                    _token.clear();
+                    _error = null;
+                  }),
+          ),
+          AppButton.primary(
+            label: context.tr('Reconnect'),
+            onPressed: _busy ? null : _connect,
+          ),
+        ] else if (connection != null)
           AppButton(
             label: context.tr('Disconnect'),
             variant: AppButtonVariant.danger,

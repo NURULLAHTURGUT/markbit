@@ -110,7 +110,7 @@ class _SidebarRowState extends State<SidebarRow> {
     final platform = Theme.of(context).platform;
     final touch =
         platform == TargetPlatform.android || platform == TargetPlatform.iOS;
-    final height = touch ? 44.0 : Density.row;
+    final height = touch ? 44.0 : Density.row - 2;
     final selected = widget.selected;
     final count = widget.count;
     final fg = p.text;
@@ -132,7 +132,7 @@ class _SidebarRowState extends State<SidebarRow> {
           );
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: Sp.sm),
+      padding: const EdgeInsets.symmetric(horizontal: Sp.sm, vertical: 1.5),
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         onEnter: (_) => setState(() => _hover = true),

@@ -8,6 +8,7 @@ import '../../core/theme/app_palette.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/app_icon_button.dart';
 import '../../core/widgets/app_search_field.dart';
+import '../../domain/search_query.dart';
 import 'canvas_controller.dart';
 import 'canvas_geometry.dart';
 import 'canvas_model.dart';
@@ -18,9 +19,9 @@ typedef CanvasFindHit = ({String id, bool edge, Rect bounds});
 /// Every node and connector label containing [query], top to bottom and
 /// left to right, so Next walks the board in reading order.
 List<CanvasFindHit> findOnCanvas(CanvasDocument doc, String query) {
-  final q = query.trim().toLowerCase();
+  final q = foldSearch(query.trim());
   if (q.isEmpty) return const [];
-  bool has(String text) => text.toLowerCase().contains(q);
+  bool has(String text) => foldSearch(text).contains(q);
   final hits = <CanvasFindHit>[
     for (final n in doc.nodes)
       if (has(n.title) ||
@@ -46,11 +47,13 @@ class CanvasFindBar extends StatefulWidget {
   const CanvasFindBar({
     super.key,
     required this.controller,
+    this.scene,
     required this.onReveal,
     required this.onClose,
   });
 
   final CanvasController controller;
+  final CanvasDocument? scene;
 
   /// Brings [bounds] (world coordinates) into view.
   final ValueChanged<Rect> onReveal;
@@ -90,9 +93,24 @@ class CanvasFindBarState extends State<CanvasFindBar> {
     super.dispose();
   }
 
+  @override
+  void didUpdateWidget(CanvasFindBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.scene?.nodes != widget.scene?.nodes ||
+        oldWidget.scene?.edges != widget.scene?.edges) {
+      final current = _hits.isEmpty ? null : _hits[_index].id;
+      _hits = findOnCanvas(
+        widget.scene ?? widget.controller.document,
+        _text.text,
+      );
+      _index = _hits.indexWhere((hit) => hit.id == current);
+      if (_index < 0) _index = 0;
+    }
+  }
+
   void _search(String query) {
     setState(() {
-      _hits = findOnCanvas(widget.controller.document, query);
+      _hits = findOnCanvas(widget.scene ?? widget.controller.document, query);
       _index = 0;
     });
     _show();
@@ -134,14 +152,16 @@ class CanvasFindBarState extends State<CanvasFindBar> {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            SizedBox(
-              width: 220,
-              child: AppSearchField(
-                key: const ValueKey('canvas-find-field'),
-                hint: context.tr('Find on canvas'),
-                controller: _text,
-                focusNode: _focus,
-                onChanged: _search,
+            Flexible(
+              child: SizedBox(
+                width: 220,
+                child: AppSearchField(
+                  key: const ValueKey('canvas-find-field'),
+                  hint: context.tr('Find on canvas'),
+                  controller: _text,
+                  focusNode: _focus,
+                  onChanged: _search,
+                ),
               ),
             ),
             const SizedBox(width: Sp.sm),

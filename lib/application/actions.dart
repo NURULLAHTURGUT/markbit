@@ -8,11 +8,13 @@ import 'providers.dart';
 import 'ui_providers.dart';
 
 /// Creates a note that inherits the current navigation context (notebook,
-/// tag or status the user is browsing) and opens it.
+/// tag or status the user is browsing). Inline capture leaves navigation alone.
 Note createNoteInContext(
   ProviderContainer c, {
   NoteKind kind = NoteKind.markdown,
   String? language,
+  NoteStatus? status,
+  bool open = true,
   String? title,
   String? body,
 }) {
@@ -26,9 +28,11 @@ Note createNoteInContext(
     language: kind == NoteKind.code ? (lang?.id ?? 'python') : null,
     notebookId: nav.kind == NavKind.notebook ? nav.id : null,
     tagIds: tagId != null && !tagId.startsWith('path:') ? [tagId] : const [],
-    status: nav.kind == NavKind.status
-        ? (nav.status ?? NoteStatus.none)
-        : NoteStatus.none,
+    status:
+        status ??
+        (nav.kind == NavKind.status
+            ? (nav.status ?? NoteStatus.none)
+            : NoteStatus.none),
     title:
         title ??
         (kind == NoteKind.code
@@ -44,6 +48,8 @@ Note createNoteInContext(
             ? CanvasDocument().encode()
             : ''),
   );
+
+  if (!open) return note;
 
   // A new note should be visible in the list that is currently shown.
   // Canvases are listed on the Canvas page only.

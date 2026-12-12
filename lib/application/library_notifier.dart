@@ -228,6 +228,14 @@ class Library {
     }
   }
 
+  /// Canvases reference a note by card id, without a text range to reveal.
+  Iterable<Note> canvasReferencesTo(Note note) => notes.values.where(
+    (source) =>
+        source.id != note.id &&
+        !source.trashed &&
+        source.canvas?.linkedNoteIds.contains(note.id) == true,
+  );
+
   /// How many notes link to [note]; the same notes [backlinkReferencesTo]
   /// lists. Saving a note makes a new library, so this runs after every
   /// save: each source's answer is remembered per note instance and only
@@ -472,6 +480,8 @@ class LibraryNotifier extends Notifier<Library> {
   void updateContent(
     String id, {
     String? title,
+    // Omitted leaves the existing cover untouched. An explicit null clears it.
+    ({String? value})? cover,
     String? body,
     Map<String, String>? images,
     Map<String, NoteAttachment>? attachments,
@@ -479,6 +489,7 @@ class LibraryNotifier extends Notifier<Library> {
     final n = readable(id);
     if (n == null || n.trashed) return;
     if ((title == null || title == n.title) &&
+        (cover == null || cover.value == n.coverImage) &&
         (body == null || body == n.body) &&
         (images == null || mapEquals(images, n.images)) &&
         (attachments == null || mapEquals(attachments, n.attachments))) {
@@ -500,6 +511,7 @@ class LibraryNotifier extends Notifier<Library> {
       n.copyWith(
         title: title,
         body: body,
+        coverImage: cover == null ? n.coverImage : cover.value,
         images: images,
         attachments: attachments,
         updatedAt: DateTime.now(),

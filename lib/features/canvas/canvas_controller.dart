@@ -21,6 +21,27 @@ class CanvasController extends ChangeNotifier {
   CanvasController(this.document);
 
   CanvasDocument document;
+  CanvasViewport? _editingView;
+  bool _fitted = false;
+  bool get fittedToContent => _fitted;
+
+  /// Presenting or reviewing sections must not change the saved camera.
+  CanvasDocument get documentForStorage => _fitted
+      ? document.copyWith(viewport: const CanvasViewport())
+      : document.copyWith(viewport: _editingView ?? document.viewport);
+
+  void enterFocus() => _editingView ??= document.viewport;
+
+  void exitFocus({bool notify = true}) {
+    if (_editingView == null) return;
+    document = document.copyWith(viewport: _editingView);
+    _editingView = null;
+    if (notify) {
+      _viewportChanges.value++;
+      notifyListeners();
+    }
+  }
+
   final _sceneChanges = ValueNotifier(0);
   final _viewportChanges = ValueNotifier(0);
 
@@ -41,6 +62,22 @@ class CanvasController extends ChangeNotifier {
 
   /// Set by the editor: brings the selection into view.
   VoidCallback? reveal;
+  bool _revealPending = false;
+
+  /// A note may be sent to a canvas before its editor has mounted.
+  void revealSelection() {
+    if (reveal == null) {
+      _revealPending = true;
+    } else {
+      reveal!();
+    }
+  }
+
+  bool takePendingReveal() {
+    final pending = _revealPending;
+    _revealPending = false;
+    return pending;
+  }
 
   @override
   void dispose() {
@@ -143,6 +180,8 @@ class CanvasController extends ChangeNotifier {
   }
 
   void replaceFromStorage(CanvasDocument next) {
+    _fitted = false;
+    if (_editingView != null) _editingView = next.viewport;
     _gesture = null;
     _gestureChanged = false;
     _undo.clear();
@@ -150,11 +189,19 @@ class CanvasController extends ChangeNotifier {
     _replace(next);
   }
 
-  void view(CanvasViewport viewport) {
+  void view(CanvasViewport viewport, {bool fitted = false}) {
+    // Auto-fit depends on the host window. Persist only the intent to fit
+    // and keep an explicit pan or zoom exactly where the user left it.
+    final changed =
+        !fitted ||
+        (!_fitted &&
+            (document.viewport.offset != Offset.zero ||
+                document.viewport.zoom != 1));
+    if (_editingView == null) _fitted = fitted;
     document = document.copyWith(viewport: viewport);
     _viewportChanges.value++;
     notifyListeners();
-    onEdit?.call();
+    if (_editingView == null && changed) onEdit?.call();
   }
 
   void undo() {
@@ -327,7 +374,7 @@ class CanvasController extends ChangeNotifier {
         ? document.viewport.toWorld(const Offset(80, 96))
         : Offset(document.bounds.right + 160, document.bounds.top);
     paste(source, topLeft);
-    reveal?.call();
+    revealSelection();
   }
 
   void duplicate() {
@@ -388,6 +435,41 @@ class CanvasController extends ChangeNotifier {
         ),
       ),
     );
+  }
+
+  void recolor(CanvasTone tone) {
+    final edge = selectedEdge;
+    if (edge != null) {
+      if (tone != CanvasTone.none && edge.tone != tone) {
+        updateEdge(edge.copyWith(tone: tone));
+      }
+      return;
+    }
+    final updates = <String, CanvasNode>{};
+    for (final id in selection) {
+      final node = document.byId[id];
+      if (node == null ||
+          node.locked ||
+          node.kind == CanvasKind.text ||
+          node.kind == CanvasKind.image) {
+        continue;
+      }
+      final line = node.kind == CanvasKind.pen || node.kind == CanvasKind.line;
+      if (line && tone == CanvasTone.none ||
+          (line ? node.style.stroke : node.style.fill) == tone) {
+        continue;
+      }
+      updates[id] = node.copyWith(
+        style: line
+            ? node.style.copyWith(stroke: tone)
+            : node.style.copyWith(fill: tone),
+      );
+    }
+    if (updates.isNotEmpty) {
+      commit(
+        document.copyWith(nodes: document.nodes.map((n) => updates[n.id] ?? n)),
+      );
+    }
   }
 
   void lock() {

@@ -165,44 +165,41 @@ void main() {
     );
   });
 
-  test(
-    'falls back on HTTP 400 and remembers a model that succeeds without tools',
-    () async {
-      final offered = <bool>[];
-      AiClient model() => AiClient(
-        baseUrl: 'https://mock-tools-fallback.example/v1',
-        model: 'the-model-without-tools',
-        createClient: () => MockClient((incoming) async {
-          final body = jsonDecode(incoming.body) as Map;
-          final tools = body.containsKey('tools');
-          offered.add(tools);
-          if (tools) {
-            return http.Response(
-              '{"error":{"message":"tools are not supported"}}',
-              400,
-            );
-          }
+  test('HTTP 400 reports failure and allows retry with tools', () async {
+    final offered = <bool>[];
+    AiClient model() => AiClient(
+      baseUrl: 'https://mock-tools-fallback.example/v1',
+      model: 'the-model-without-tools',
+      createClient: () => MockClient((incoming) async {
+        final body = jsonDecode(incoming.body) as Map;
+        final tools = body.containsKey('tools');
+        offered.add(tools);
+        if (tools) {
           return http.Response(
-            '{"choices":[{"message":{"content":"Text reply"}}]}',
-            200,
-            headers: {'content-type': 'application/json'},
+            '{"error":{"message":"tools are not supported"}}',
+            400,
           );
-        }),
-      );
-      for (var turn = 0; turn < 2; turn++) {
-        final events = await model()
-            .streamWithTools(
-              [const ChatMessage(ChatRole.user, 'Answer')],
-              tools: [
-                const AiToolDefinition('lookup', 'Look up', {'type': 'object'}),
-              ],
-            )
-            .toList();
-        expect((events.single as AiTextDelta).text, 'Text reply');
-      }
-      expect(offered, [true, false, false]);
-    },
-  );
+        }
+        return http.Response(
+          '{"choices":[{"message":{"content":"Text reply"}}]}',
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    );
+    for (var turn = 0; turn < 2; turn++) {
+      final events = model()
+          .streamWithTools(
+            [const ChatMessage(ChatRole.user, 'Answer')],
+            tools: [
+              const AiToolDefinition('lookup', 'Look up', {'type': 'object'}),
+            ],
+          )
+          .toList();
+      await expectLater(events, throwsA(isA<AiException>()));
+    }
+    expect(offered, [true, true]);
+  });
 
   late ProviderContainer container;
   late AiNotifier notifier;

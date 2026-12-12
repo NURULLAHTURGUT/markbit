@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:markbit/data/mcp/mcp_client.dart';
 import 'package:markbit/data/mcp/mcp_connectors.dart';
 import 'package:markbit/data/mcp/mcp_oauth.dart';
@@ -120,6 +121,98 @@ void main() {
         'tools/call',
         'DELETE',
       ]);
+    },
+  );
+
+  test(
+    'refresh, reconnect and activity preserve only valid grants and never store payloads',
+    () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      var changed = false;
+      var failure = false;
+      server.listen((request) async {
+        final json = await _read(request);
+        if (failure) {
+          request.response.statusCode = 503;
+        } else {
+          final result = switch (json['method']) {
+            'tools/list' => {
+              'tools': [
+                _tool('lookup'),
+                _tool(
+                  'update',
+                  properties: changed
+                      ? {
+                          'newField': {'type': 'string'},
+                        }
+                      : null,
+                ),
+                _tool('off'),
+              ],
+            },
+            'tools/call' => {
+              'content': [
+                {'type': 'text', 'text': 'private-result'},
+              ],
+            },
+            _ => <String, dynamic>{},
+          };
+          _json(request.response, _rpc(json, result));
+        }
+        await request.response.close();
+      });
+      final c = ProviderContainer();
+      addTearDown(c.dispose);
+      final controller = c.read(mcpProvider.notifier);
+      final s = McpServer.custom(endpoint);
+      McpConnection current() =>
+          c.read(mcpProvider).requireValue.connections[s.id]!;
+      Future<void> connect(String token) => controller.connect(
+        s,
+        bearer: token,
+        reconnect: true,
+        openBrowser: (_) async => false,
+        operation: McpOperation(),
+      );
+      await connect('original');
+      final initial = current();
+      await controller.setLabel(initial, 'Work');
+      await controller.alwaysAllow(initial, 'lookup');
+      await controller.alwaysAllow(initial, 'update');
+      await controller.enable(s.id, 'off', false);
+      changed = true;
+      await controller.refreshTools(initial, McpOperation());
+      expect(current().always, {'lookup'});
+      expect(current().disabled, {'off'});
+      expect(current().label, 'Work');
+      await expectLater(
+        controller.call(initial, initial.tools.first, {}, McpOperation()),
+        throwsA(isA<McpException>()),
+      );
+      final refreshed = current();
+      for (var i = 0; i < 9; i++) {
+        await controller.call(refreshed, refreshed.tools.first, {
+          'query': 'private-input',
+        }, McpOperation());
+      }
+      final stored = await c.read(mcpStoreProvider).read();
+      expect(stored.connections[s.id]!.activity.length, 8);
+      expect(jsonEncode(stored.toJson()), isNot(contains('private-')));
+      failure = true;
+      await expectLater(
+        controller.refreshTools(current(), McpOperation()),
+        throwsA(isA<McpException>()),
+      );
+      expect(current().failed, isTrue);
+      await expectLater(connect('invalid'), throwsA(isA<McpException>()));
+      expect(current().bearer, 'original');
+      failure = false;
+      await connect('replacement');
+      expect(current().bearer, 'replacement');
+      expect(current().always, isEmpty);
+      expect(current().label, isEmpty);
+      expect(current().disabled, {'off'});
+      expect(current().failed, isFalse);
     },
   );
 

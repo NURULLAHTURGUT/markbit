@@ -82,11 +82,14 @@ class AppDialog extends StatelessWidget {
     final media = MediaQuery.of(context);
     final available =
         media.size.height - media.viewInsets.bottom - media.padding.vertical;
-    final double ceiling = (available - 88).clamp(160.0, double.infinity);
+    final double ceiling = (available - _dialogInsets(media).vertical).clamp(
+      160.0,
+      double.infinity,
+    );
     final double limit = (maxHeight ?? 760.0).clamp(160.0, ceiling);
     final titleStyle = TextStyle(
       color: p.text,
-      fontSize: 15,
+      fontSize: Fs.title,
       fontWeight: FontWeight.w600,
     );
     final titleText = Text(
@@ -100,7 +103,7 @@ class AppDialog extends StatelessWidget {
     final header = _Header(
       subtitle: subtitle,
       builder: (context, open, toggle) => SizedBox(
-        height: 52,
+        height: available < 460 ? 46 : 60,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: Sp.lg),
           child: LayoutBuilder(
@@ -125,12 +128,24 @@ class AppDialog extends StatelessWidget {
                           subtitleStyle,
                         ))) ...[
                   // A plain info glyph would repeat the "i" button on the right.
-                  Icon(
-                    icon,
-                    size: Density.icon,
-                    color: iconColor ?? p.textMuted,
-                  ),
-                  const SizedBox(width: Sp.sm),
+                  if (constraints.maxWidth > 375 || headerActions.isEmpty) ...[
+                    Container(
+                      width: 30,
+                      height: 30,
+                      decoration: BoxDecoration(
+                        color: (iconColor ?? p.accent).withValues(
+                          alpha: p.isDark ? .16 : .09,
+                        ),
+                        borderRadius: BorderRadius.circular(Rad.md),
+                      ),
+                      child: Icon(
+                        icon,
+                        size: 16,
+                        color: iconColor ?? p.accentText,
+                      ),
+                    ),
+                    const SizedBox(width: Sp.md),
+                  ],
                 ],
                 if (subtitle == null && flexibleActions)
                   ConstrainedBox(
@@ -153,21 +168,24 @@ class AppDialog extends StatelessWidget {
                               titleStyle,
                               subtitleStyle,
                             )) {
-                          return Row(
+                          if (subtitle == null) {
+                            return Align(
+                              alignment: Alignment.centerLeft,
+                              child: titleText,
+                            );
+                          }
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              Flexible(child: titleText),
-                              if (subtitle != null) ...[
-                                const SizedBox(width: Sp.sm),
-                                Flexible(
-                                  flex: 3,
-                                  child: Text(
-                                    subtitle!,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: subtitleStyle,
-                                  ),
-                                ),
-                              ],
+                              titleText,
+                              const SizedBox(height: 2),
+                              Text(
+                                subtitle!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: subtitleStyle,
+                              ),
                             ],
                           );
                         }
@@ -188,8 +206,15 @@ class AppDialog extends StatelessWidget {
                   ),
                 if (headerActions.isNotEmpty) ...[
                   const SizedBox(width: Sp.sm),
-                  ...headerActions,
+                  for (final (i, action) in headerActions.indexed) ...[
+                    if (i > 0) const SizedBox(width: Sp.sm),
+                    action,
+                  ],
                 ],
+                if (height != null &&
+                    width >= 620 &&
+                    constraints.maxWidth >= 530)
+                  const DialogExpandButton(),
                 if (showClose) ...[
                   const SizedBox(width: Sp.xs),
                   DialogCloseButton(
@@ -267,7 +292,16 @@ class AppDialog extends StatelessWidget {
         children: [
           header,
           if (body != null) ...[const Divider(), body],
-          if (footer != null) ...[const Divider(), footer],
+          if (footer != null) ...[
+            const Divider(),
+            ColoredBox(
+              color: Color.alphaBlend(
+                p.fill.withValues(alpha: p.isDark ? .24 : .32),
+                p.surface,
+              ),
+              child: footer,
+            ),
+          ],
         ],
       ),
     );
@@ -280,7 +314,7 @@ extension on AppDialog {
   /// leading info glyph stays; the exact fit is measured in the title area.
   double get _chromeWidth =>
       Sp.lg * 2 +
-      (icon != null ? Density.icon + Sp.sm : 0) +
+      (icon != null ? 30 + Sp.md : 0) +
       headerActions.length * (Density.controlSm + Sp.sm) +
       (showClose ? Density.controlSm + Sp.xs : 0);
 
@@ -305,10 +339,8 @@ extension on AppDialog {
       return w;
     }
 
-    return measure(title, titleStyle) +
-            Sp.sm +
-            measure(subtitle!, subtitleStyle) <=
-        width;
+    return measure(title, titleStyle) <= width &&
+        measure(subtitle!, subtitleStyle) <= width;
   }
 }
 
@@ -350,12 +382,19 @@ class _HeaderState extends State<_Header> {
               ? Padding(
                   key: const ValueKey('dialog-info-card'),
                   padding: const EdgeInsets.fromLTRB(Sp.lg, 0, Sp.lg, Sp.md),
-                  child: SelectableText(
-                    widget.subtitle!,
-                    style: TextStyle(
-                      color: p.textMuted,
-                      fontSize: Fs.small,
-                      height: Fs.lineHeight(Fs.small),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: MediaQuery.sizeOf(context).height * .18,
+                    ),
+                    child: SingleChildScrollView(
+                      child: SelectableText(
+                        widget.subtitle!,
+                        style: TextStyle(
+                          color: p.textMuted,
+                          fontSize: Fs.small,
+                          height: Fs.lineHeight(Fs.small),
+                        ),
+                      ),
                     ),
                   ),
                 )
@@ -366,8 +405,20 @@ class _HeaderState extends State<_Header> {
   }
 }
 
+EdgeInsets _dialogInsets(MediaQueryData media) {
+  final compact = media.size.width < 600;
+  final short = media.size.height - media.viewInsets.bottom < 540;
+  final horizontal = compact ? 10.0 : Sp.xl;
+  return EdgeInsets.fromLTRB(
+    horizontal,
+    short && compact ? 10 : 44,
+    horizontal,
+    short ? 8 : 32,
+  );
+}
+
 /// Shared surface and shadow for tool dialogs and settings.
-class AppDialogSurface extends StatelessWidget {
+class AppDialogSurface extends StatefulWidget {
   const AppDialogSurface({
     super.key,
     required this.width,
@@ -380,41 +431,93 @@ class AppDialogSurface extends StatelessWidget {
   final double? height;
   final double maxHeight;
   final Widget child;
+  @override
+  State<AppDialogSurface> createState() => _DialogSurfaceState();
+}
+
+class _DialogSurfaceState extends State<AppDialogSurface> {
+  bool expanded = false;
 
   @override
   Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    final margin = _dialogInsets(media);
+    final canGrow =
+        widget.height != null &&
+        (media.size.width > widget.width + 80 ||
+            media.size.height - media.viewInsets.bottom > widget.height! + 105);
+    final large = expanded && canGrow;
     final p = context.palette;
     final shape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(Rad.dialog),
       side: BorderSide(color: p.border),
     );
-    return Center(
-      child: Padding(
-        // Keeps the dialog's header (and its close button) below the window
-        // caption buttons, which are drawn over everything on Windows.
-        padding: const EdgeInsets.symmetric(horizontal: Sp.xl, vertical: 44),
-        child: Container(
-          width: width,
-          height: height,
-          constraints: BoxConstraints(maxHeight: maxHeight),
-          decoration: ShapeDecoration(
-            shadows: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: p.isDark ? .5 : .18),
-                blurRadius: 48,
-                offset: const Offset(0, 16),
-              ),
-            ],
-            shape: shape.copyWith(side: BorderSide.none),
+    return _DialogSize(
+      expanded: large,
+      toggle: canGrow ? () => setState(() => expanded = !expanded) : null,
+      child: Center(
+        child: Padding(
+          padding: margin.copyWith(
+            bottom: margin.bottom + media.viewInsets.bottom,
           ),
-          child: Material(
-            color: p.surface,
-            elevation: 0,
-            shape: shape,
-            clipBehavior: Clip.antiAlias,
-            child: child,
+          child: Container(
+            width: large ? double.infinity : widget.width,
+            height: large ? double.infinity : widget.height,
+            constraints: BoxConstraints(
+              maxHeight: large ? double.infinity : widget.maxHeight,
+            ),
+            decoration: ShapeDecoration(
+              shadows: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: p.isDark ? .5 : .18),
+                  blurRadius: 48,
+                  offset: const Offset(0, 16),
+                ),
+              ],
+              shape: shape.copyWith(side: BorderSide.none),
+            ),
+            child: Material(
+              color: p.surface,
+              elevation: 0,
+              shape: shape,
+              clipBehavior: Clip.antiAlias,
+              child: widget.child,
+            ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _DialogSize extends InheritedWidget {
+  const _DialogSize({
+    required this.expanded,
+    required this.toggle,
+    required super.child,
+  });
+  final bool expanded;
+  final VoidCallback? toggle;
+  @override
+  bool updateShouldNotify(_DialogSize oldWidget) =>
+      expanded != oldWidget.expanded ||
+      (toggle == null) != (oldWidget.toggle == null);
+}
+
+class DialogExpandButton extends StatelessWidget {
+  const DialogExpandButton({super.key});
+  @override
+  Widget build(BuildContext context) {
+    final size = context.dependOnInheritedWidgetOfExactType<_DialogSize>();
+    if (size == null || size.toggle == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(left: Sp.sm),
+      child: AppIconButton(
+        boxSize: Density.control,
+        key: const ValueKey('dialog-expand'),
+        icon: size.expanded ? LucideIcons.minimize2 : LucideIcons.maximize2,
+        tooltip: context.tr(size.expanded ? 'Collapse' : 'Expand'),
+        onPressed: size.toggle,
       ),
     );
   }
@@ -428,6 +531,7 @@ class DialogCloseButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => AppIconButton(
     icon: LucideIcons.x,
+    boxSize: Density.control,
     onPressed: onPressed,
     tooltip: context.tr('Close'),
   );
@@ -601,7 +705,15 @@ class DialogEmptyState extends StatelessWidget {
             if (loading)
               const AppSpinner(size: 24)
             else
-              Icon(icon, size: 28, color: p.textFaint),
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: p.fill,
+                  borderRadius: BorderRadius.circular(Rad.lg),
+                ),
+                child: Icon(icon, size: 23, color: p.textMuted),
+              ),
             const SizedBox(height: Sp.md),
             Text(
               message,

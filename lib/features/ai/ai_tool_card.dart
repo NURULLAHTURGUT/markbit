@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/theme/app_palette.dart';
+import '../../core/l10n/app_strings.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/brand_logo.dart';
 import '../../core/widgets/kit/button.dart';
@@ -24,7 +25,7 @@ class AiToolCard extends StatefulWidget {
 }
 
 class _AiToolCardState extends State<AiToolCard> {
-  bool _arguments = false;
+  late bool _arguments = widget.run.status == AiToolStatus.pending;
   bool _result = false;
   bool _submitted = false;
 
@@ -108,6 +109,17 @@ class _AiToolCardState extends State<AiToolCard> {
               ),
             ],
           ),
+          if (pending)
+            Text(
+              run.readOnly
+                  ? mcpText(context, 'Read-only')
+                  : context.tr('May make changes'),
+              style: TextStyle(
+                color: run.readOnly ? p.textMuted : p.text,
+                fontWeight: FontWeight.w600,
+                fontSize: Fs.small,
+              ),
+            ),
           if (pending)
             Text(
               mcpText(

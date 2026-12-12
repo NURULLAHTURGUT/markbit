@@ -10,10 +10,29 @@ import 'mcp_server.dart';
 
 export 'mcp_server.dart';
 
+/// Local, bounded log. Never store prompts, arguments or response payloads.
+class McpActivity {
+  McpActivity(this.tool, this.success) : at = DateTime.now();
+  McpActivity.fromJson(Map row)
+    : tool = row['tool'] as String?,
+      success = row['ok'] == true,
+      at = DateTime.parse(row['at'] as String);
+  final String? tool;
+  final bool success;
+  final DateTime at;
+  Map<String, dynamic> toJson() => {
+    'tool': tool,
+    'ok': success,
+    'at': at.toIso8601String(),
+  };
+}
+
 class McpConnection {
   const McpConnection(
     this.server,
     this.tools, {
+    this.label = '',
+    this.activity = const [],
     this.disabled = const {},
     this.always = const {},
     this.bearer,
@@ -25,6 +44,12 @@ class McpConnection {
     (json['tools'] as List)
         .map((t) => McpTool.fromJson(Map<String, dynamic>.from(t as Map)))
         .toList(),
+    label: json['label'] as String? ?? '',
+    activity: [
+      for (final row
+          in (json['activity'] as List? ?? const []).whereType<Map>().take(8))
+        McpActivity.fromJson(row),
+    ],
     disabled: Set<String>.from(json['disabled'] as List? ?? const []),
     always: Set<String>.from(json['always'] as List? ?? const []),
     bearer: json['bearer'] as String?,
@@ -34,6 +59,9 @@ class McpConnection {
   );
 
   final McpServer server;
+  final String label;
+  final List<McpActivity> activity;
+  bool get failed => activity.firstOrNull?.success == false;
   final List<McpTool> tools;
   final Set<String> disabled;
   final Set<String> always;
@@ -41,12 +69,17 @@ class McpConnection {
   final McpTokens? oauth;
 
   McpConnection copyWith({
+    String? label,
+    List<McpTool>? tools,
+    McpActivity? event,
     Set<String>? disabled,
     Set<String>? always,
     McpTokens? oauth,
   }) => McpConnection(
     server,
-    tools,
+    tools ?? this.tools,
+    label: label ?? this.label,
+    activity: event == null ? activity : [event, ...activity.take(7)],
     disabled: disabled ?? this.disabled,
     always: always ?? this.always,
     bearer: bearer,
@@ -55,6 +88,8 @@ class McpConnection {
 
   Map<String, dynamic> toJson() => {
     'server': server.toJson(),
+    'label': label,
+    'activity': [for (final e in activity) e.toJson()],
     'tools': tools.map((t) => t.toJson()).toList(),
     'disabled': disabled.toList(),
     'always': always.toList(),
@@ -180,6 +215,7 @@ class McpController extends AsyncNotifier<McpSettings> {
   Future<void> connect(
     McpServer server, {
     String? bearer,
+    bool reconnect = false,
     required OpenMcpBrowser openBrowser,
     required McpOperation operation,
   }) async {
@@ -188,7 +224,8 @@ class McpController extends AsyncNotifier<McpSettings> {
     }
     try {
       final start = await future;
-      if (start.connections.containsKey(server.id)) {
+      final prior = start.connections[server.id];
+      if (prior != null && !reconnect) {
         throw const McpException('This connector is already connected.');
       }
       final endpoint = mcpUrl(server.url);
@@ -235,12 +272,18 @@ class McpController extends AsyncNotifier<McpSettings> {
       }
       await _update((settings) {
         operation.check();
+        final existing = settings.connections[server.id];
+        if (!identical(prior?.tools, existing?.tools)) {
+          throw const McpException('This connector tool is no longer enabled.');
+        }
         return settings.copyWith(
           connections: {
             ...settings.connections,
             server.id: McpConnection(
               server,
-              tools,
+              List.unmodifiable(tools),
+              activity: [McpActivity(null, true)],
+              disabled: existing?.disabled ?? const {},
               bearer: manuallyAuthenticated ? token : null,
               oauth: tokens,
             ),
@@ -315,20 +358,95 @@ class McpController extends AsyncNotifier<McpSettings> {
     Map<String, dynamic> arguments,
     McpOperation operation,
   ) async {
-    final settings = await future;
-    var connection = _enabledConnection(settings, owner, tool);
+    try {
+      final result = await _request(
+        owner,
+        operation,
+        (client) => client.call(tool, arguments),
+        tool: tool,
+      );
+      await _record(
+        owner,
+        McpActivity(
+          tool.name,
+          result['isError'] != true && !result.containsKey('inputRequests'),
+        ),
+      );
+      return result;
+    } catch (_) {
+      if (!operation.cancelled) {
+        await _record(owner, McpActivity(tool.name, false));
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> _record(McpConnection owner, McpActivity event) async {
+    // A logging failure must never cause a remote mutation to be repeated.
+    try {
+      await _change(owner, (c) => c.copyWith(event: event));
+    } catch (_) {}
+  }
+
+  Future<void> _change(
+    McpConnection owner,
+    McpConnection Function(McpConnection) change,
+  ) => _update((settings) {
+    final c = _current(settings, owner);
+    return settings.copyWith(
+      connections: {...settings.connections, c.server.id: change(c)},
+    );
+  });
+
+  Future<void> setLabel(McpConnection owner, String label) =>
+      _change(owner, (c) => c.copyWith(label: label.trim()));
+
+  Future<void> refreshTools(McpConnection owner, McpOperation operation) async {
+    try {
+      final tools = await _request(
+        owner,
+        operation,
+        (client) => client.listTools(),
+      );
+      await _change(owner, (c) {
+        operation.check();
+        final unchanged = {for (final t in c.tools) jsonEncode(t.toJson())};
+        return c.copyWith(
+          tools: List.unmodifiable(tools),
+          always: {
+            for (final t in tools)
+              if (c.always.contains(t.name) &&
+                  unchanged.contains(jsonEncode(t.toJson())))
+                t.name,
+          },
+          event: McpActivity(null, true),
+        );
+      });
+    } catch (_) {
+      if (!operation.cancelled) await _record(owner, McpActivity(null, false));
+      rethrow;
+    }
+  }
+
+  Future<T> _request<T>(
+    McpConnection owner,
+    McpOperation operation,
+    Future<T> Function(McpClient) action, {
+    McpTool? tool,
+  }) async {
+    var connection = _current(await future, owner, tool);
     final endpoint = mcpUrl(connection.server.url);
     if (connection.oauth?.expiring == true &&
         connection.oauth!.refresh != null) {
       connection = await _refresh(connection);
     }
-    Future<Map<String, dynamic>> run() {
-      _enabledConnection(state.requireValue, owner, tool);
+    Future<T> run() {
+      _current(state.requireValue, owner, tool);
       return _withClient(
         endpoint,
         connection.oauth?.access ?? connection.bearer,
         operation,
-        (client) => client.call(tool, arguments),
+        action,
       );
     }
 
@@ -345,16 +463,17 @@ class McpController extends AsyncNotifier<McpSettings> {
     }
   }
 
-  static McpConnection _enabledConnection(
+  static McpConnection _current(
     McpSettings settings,
-    McpConnection owner,
-    McpTool tool,
-  ) {
+    McpConnection owner, [
+    McpTool? tool,
+  ]) {
     final connection = settings.connections[owner.server.id];
     if (connection == null ||
         !identical(connection.tools, owner.tools) ||
-        connection.disabled.contains(tool.name) ||
-        !connection.tools.contains(tool)) {
+        tool != null &&
+            (connection.disabled.contains(tool.name) ||
+                !connection.tools.contains(tool))) {
       throw const McpException('This connector tool is no longer enabled.');
     }
     return connection;

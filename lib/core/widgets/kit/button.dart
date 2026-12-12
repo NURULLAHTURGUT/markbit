@@ -162,7 +162,11 @@ class AppButton extends StatelessWidget {
           AppButtonVariant.link =>
             disabled
                 ? p.textFaint
-                : (s.press ? p.accentShade(800) : p.accentShade(600)),
+                : (s.press
+                      ? p.accentShade(800)
+                      : s.hover
+                      ? p.accentText
+                      : p.accentShade(600)),
         };
         final style = TextStyle(
           fontFamily: AppTheme.uiFont,
@@ -171,10 +175,7 @@ class AppButton extends StatelessWidget {
           letterSpacing: Fs.tracking(fontSize),
           fontWeight: FontWeight.values[weight ~/ 100 - 1],
           color: fg,
-          decoration: link && s.hover
-              ? TextDecoration.underline
-              : TextDecoration.none,
-          decorationColor: fg,
+          decoration: TextDecoration.none,
         );
         final leading = busy
             ? AppSpinner(size: iconSize - 4, color: fg, track: false)

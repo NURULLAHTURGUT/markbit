@@ -1,6 +1,6 @@
 /// Turkish UI translations.
 const Map<String, String> trEditor = {
-  'Ask about this note': 'Bu not hakkında soru sorun',
+  'Ask about this note': 'Bu not hakkında soru sor',
   '{done}/{total} done': '{done}/{total} tamamlandı',
   'In progress': 'Sürüyor',
   'Pending': 'Bekliyor',

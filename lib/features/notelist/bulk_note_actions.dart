@@ -1,4 +1,5 @@
 import '../../core/widgets/app_menu_item.dart';
+import '../canvas/canvas_note.dart' show addNotesToCanvas;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../core/theme/tokens.dart';
 // ignore: deprecated_member_use
@@ -44,7 +45,8 @@ final noteSelectionProvider =
     );
 
 class BulkNoteActions extends ConsumerStatefulWidget {
-  const BulkNoteActions({super.key, this.visibleIds});
+  const BulkNoteActions({super.key, this.visibleIds, this.onShowEditor});
+  final VoidCallback? onShowEditor;
   final List<String>? visibleIds;
   @override
   ConsumerState<BulkNoteActions> createState() => _BulkNoteActionsState();
@@ -63,6 +65,15 @@ class _BulkNoteActionsState extends ConsumerState<BulkNoteActions> {
     final notifier = ref.read(libraryProvider.notifier);
     setState(() => _busy = true);
     try {
+      if (action == 'canvas') {
+        final selection = ref.read(noteSelectionProvider.notifier);
+        final showEditor = widget.onShowEditor;
+        if (await addNotesToCanvas(context, ids)) {
+          selection.clear();
+          showEditor?.call();
+        }
+        return;
+      }
       if (action == 'move') {
         final destination = await showSearchablePicker<String>(
           context,
@@ -176,6 +187,9 @@ class _BulkNoteActionsState extends ConsumerState<BulkNoteActions> {
                   in trash
                       ? [('restore', 'Restore'), ('export', 'Export selected')]
                       : [
+                          if (ref.read(navFilterProvider).kind !=
+                              NavKind.canvas)
+                            ('canvas', 'Add to canvas'),
                           ('move', 'Move to notebook'),
                           ('tag', 'Add Tags'),
                           ('trash', 'Move to trash'),

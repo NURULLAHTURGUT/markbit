@@ -926,9 +926,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Add context'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Choose source notes'));
+      expect(find.byTooltip('Add context'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('ai-sources')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Second'));
       await tester.pump();

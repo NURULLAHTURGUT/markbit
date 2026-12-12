@@ -11,12 +11,14 @@ class AiToolRun {
     required this.tool,
     required this.arguments,
     required this.status,
+    this.readOnly = false,
     this.result,
     this.startMs = 0,
     this.endMs,
   });
 
   final int id;
+  final bool readOnly;
   final String server;
   final String? brand;
   final String host;
@@ -36,6 +38,7 @@ class AiToolRun {
       AiToolRun(
         id: id,
         server: server,
+        readOnly: readOnly,
         brand: brand,
         host: host,
         tool: tool,

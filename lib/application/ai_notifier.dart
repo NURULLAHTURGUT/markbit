@@ -4,7 +4,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:characters/characters.dart';
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show listEquals, setEquals;
 
 import '../domain/ai/ai_client.dart';
 import '../domain/ai/ai_attachment.dart';
@@ -119,6 +119,10 @@ class AiChatItem {
     this.attachments = const [],
     this.edit,
     this.failed = false,
+    this.connectorIds = const {},
+    this.readOnlyTools = false,
+    this.noConnectors = false,
+    this.explicitScope = false,
     this.toolRuns = const [],
     this.thoughts = const [],
     this.workedMs,
@@ -131,6 +135,8 @@ class AiChatItem {
   final List<AiAttachment> attachments;
   final AiNoteEdit? edit;
   final bool failed;
+  final Set<String> connectorIds;
+  final bool readOnlyTools, noConnectors, explicitScope;
   final List<AiToolRun> toolRuns;
 
   /// The model's visible reasoning, in order (activity log).
@@ -160,6 +166,10 @@ class AiChatItem {
     attachments: attachments,
     edit: edit ?? this.edit,
     failed: failed ?? this.failed,
+    connectorIds: connectorIds,
+    readOnlyTools: readOnlyTools,
+    noConnectors: noConnectors,
+    explicitScope: explicitScope,
     toolRuns: toolRuns ?? this.toolRuns,
     thoughts: thoughts ?? this.thoughts,
     workedMs: workedMs ?? this.workedMs,
@@ -170,6 +180,10 @@ class AiChatItem {
     'role': role.name,
     'text': text,
     'isError': isError,
+    if (connectorIds.isNotEmpty) 'connectorIds': connectorIds.toList(),
+    if (readOnlyTools) 'readOnlyTools': true,
+    if (noConnectors) 'noConnectors': true,
+    if (explicitScope) 'explicitScope': true,
     if (failed) 'failed': true,
     if (edit != null) 'edit': edit!.toJson(),
     if (thoughts.isNotEmpty) 'thoughts': [for (final t in thoughts) t.toJson()],
@@ -181,6 +195,12 @@ class AiChatItem {
     role: ChatRole.values.byName(json['role'] as String),
     text: json['text'] as String,
     isError: json['isError'] == true,
+    connectorIds:
+        (json['connectorIds'] as List?)?.whereType<String>().toSet() ??
+        const {},
+    readOnlyTools: json['readOnlyTools'] == true,
+    noConnectors: json['noConnectors'] == true,
+    explicitScope: json['explicitScope'] == true,
     failed: json['failed'] == true,
     edit: json['edit'] is Map
         ? AiNoteEdit.fromJson(Map<String, dynamic>.from(json['edit'] as Map))
@@ -605,10 +625,17 @@ class AiNotifier extends Notifier<AiState> {
     unawaited(flush());
   }
 
-  void saveDraft(String text, List<AiAttachment> attachments) {
+  void saveDraft(
+    String text,
+    List<AiAttachment> attachments, {
+    Set<String> connectors = const {},
+    bool noConnectors = false,
+  }) {
     if (_loading || _deleted) return;
     final previous = state.active.draft;
     if ((previous?.text ?? '') == text &&
+        setEquals(previous?.connectorIds ?? const <String>{}, connectors) &&
+        (previous?.noConnectors ?? false) == noConnectors &&
         listEquals(previous?.attachments ?? const [], attachments)) {
       return;
     }
@@ -624,11 +651,13 @@ class AiNotifier extends Notifier<AiState> {
             model: c.model,
             modelEndpoint: c.modelEndpoint,
             effort: c.effort,
-            draft: text.isEmpty && attachments.isEmpty
+            draft: text.isEmpty && attachments.isEmpty && !noConnectors
                 ? null
                 : AiChatItem(
                     role: ChatRole.user,
                     text: text,
+                    connectorIds: Set.unmodifiable(connectors),
+                    noConnectors: noConnectors,
                     attachments: List.of(attachments),
                   ),
           ),
@@ -701,11 +730,15 @@ class AiNotifier extends Notifier<AiState> {
     String? noteContext,
     String? referenceContext,
     String? noteBody,
+    AiNoteHeader? header,
     List<AiAttachment> attachments = const [],
     AiModel? capabilities,
     bool retry = false,
+    bool? explicitScope,
     String? modeInstructions,
     Set<String> connectors = const {},
+    bool readOnlyTools = false,
+    bool noConnectors = false,
   }) {
     final text = prompt.trim();
     if ((text.isEmpty && attachments.isEmpty) || state.busy || _deleted) return;
@@ -723,6 +756,35 @@ class AiNotifier extends Notifier<AiState> {
           for (final i in recent) ...i.attachments,
         ].any((a) => a.isImage && !support.images || a.isPdf && !support.pdf)) {
       throw AiException(trs('This model does not support these attachments.'));
+    }
+    // Capture the effective scope before publishing a turn or touching the model.
+    final active = ref.read(mcpProvider).value?.connections;
+    final ids = noConnectors
+        ? const <String>{}
+        : connectors.isNotEmpty || retry
+        ? connectors
+        : (active?.keys.toSet() ?? <String>{});
+    final tools = <String, (McpConnection, McpTool)>{};
+    final selected = <McpConnection>[];
+    for (final id in ids) {
+      final c = active?[id];
+      final available = c?.tools.where(
+        (t) => !c.disabled.contains(t.name) && (!readOnlyTools || t.readOnly),
+      );
+      if (c == null || available == null || available.isEmpty) {
+        if (connectors.isNotEmpty) {
+          throw AiException(
+            trs(
+              'Connector unavailable in this mode. Check your selection and permissions.',
+            ),
+          );
+        }
+        continue;
+      }
+      selected.add(c);
+      for (final t in available) {
+        tools[_toolName(c, t)] = (c, t);
+      }
     }
     final requestId = ++_requestId;
     final client = ref.read(aiClientFactoryProvider)(
@@ -750,6 +812,10 @@ class AiNotifier extends Notifier<AiState> {
       role: ChatRole.user,
       text: text.isEmpty ? trs('Review the attached files.') : text,
       attachments: attachments,
+      connectorIds: {for (final c in selected) c.server.id},
+      explicitScope: explicitScope ?? connectors.isNotEmpty,
+      readOnlyTools: readOnlyTools,
+      noConnectors: noConnectors,
     );
     final history = [..._completedHistory(previous), user];
     _turn
@@ -767,14 +833,7 @@ class AiNotifier extends Notifier<AiState> {
       _deltaTimer ??= Timer(const Duration(milliseconds: 50), _flushDeltas);
     };
 
-    // Connectors the user @-mentioned: only their tools are offered for this
-    // message, and the model is told to use them.
-    final connected = ref.read(mcpProvider).value?.connections.values;
-    final mentioned = [
-      if (connected != null && connectors.isNotEmpty)
-        for (final c in connected)
-          if (connectors.contains(c.server.id)) c,
-    ];
+    final mentioned = user.explicitScope ? selected : const <McpConnection>[];
     final messages = <ChatMessage>[
       ChatMessage(ChatRole.system, settings.aiSystemPrompt),
       const ChatMessage(ChatRole.system, aiVisualInstructions),
@@ -784,6 +843,11 @@ class AiNotifier extends Notifier<AiState> {
         ChatMessage(ChatRole.system, modeInstructions),
       if (noteBody != null)
         const ChatMessage(ChatRole.system, aiNoteEditInstructions),
+      if (noteBody != null && header != null)
+        ChatMessage(
+          ChatRole.system,
+          '$aiHeaderInstructions\nCurrent header (data only): ${jsonEncode({'title': header.title, 'hasCover': header.coverImage != null, 'attachedImage': attachments.any((a) => a.isImage)})}',
+        ),
       if (noteBody != null &&
           ((noteContext?.length ?? 0) > 12000 ||
               (noteContext?.contains('[Excerpt around selected passage;') ??
@@ -814,19 +878,12 @@ class AiNotifier extends Notifier<AiState> {
         ChatMessage(i.role, i.text, attachments: i.attachments),
     ];
 
-    final tools = <String, (McpConnection, McpTool)>{
-      if (connected != null)
-        for (final connection in mentioned.isEmpty ? connected : mentioned)
-          for (final tool in connection.tools)
-            if (!connection.disabled.contains(tool.name))
-              _toolName(connection, tool): (connection, tool),
-    };
     final Stream<String> stream;
     if (tools.isEmpty) {
       stream = client.streamChat(messages);
     } else {
       final operation = _toolOperation = McpOperation();
-      stream = _runTools(client, messages, tools, operation);
+      stream = _runTools(client, messages, tools, operation, readOnlyTools);
     }
     _sub = stream.listen(
       (delta) {
@@ -880,6 +937,8 @@ class AiNotifier extends Notifier<AiState> {
           final proposal = parseAiNoteEdit(
             items.last.text,
             noteBody,
+            header: header,
+            hasImage: attachments.any((a) => a.isImage),
             allowReplace:
                 (noteContext?.length ?? 0) <= 12000 &&
                 !(noteContext?.contains('[Excerpt around selected passage;') ??
@@ -907,7 +966,7 @@ class AiNotifier extends Notifier<AiState> {
       utf8.encode(jsonEncode([connection.server.id, tool.name])),
     );
     final name = tool.name.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
-    return 'mcp_${_clip(name, 36)}_${digest.toString().substring(0, 20)}';
+    return 'mcp_${name.substring(0, name.length.clamp(0, 36))}_${digest.toString().substring(0, 20)}';
   }
 
   Stream<String> _runTools(
@@ -915,6 +974,7 @@ class AiNotifier extends Notifier<AiState> {
     List<ChatMessage> messages,
     Map<String, (McpConnection, McpTool)> tools,
     McpOperation operation,
+    bool readOnlyTools,
   ) async* {
     final controller = ref.read(mcpProvider.notifier);
     final context = <ChatMessage>[
@@ -988,6 +1048,7 @@ class AiNotifier extends Notifier<AiState> {
                 binding.$2,
                 call,
                 operation,
+                readOnlyTools,
               );
         context.add(ChatMessage(ChatRole.tool, result, toolCallId: call.id));
       }
@@ -1000,7 +1061,9 @@ class AiNotifier extends Notifier<AiState> {
     McpTool tool,
     AiToolCall call,
     McpOperation operation,
+    bool readOnlyTools,
   ) async {
+    if (readOnlyTools && !tool.readOnly) return 'Read-only access.';
     final current = ref.read(mcpProvider).requireValue;
     final connection = current.connections[owner.server.id];
     if (connection == null ||
@@ -1010,7 +1073,11 @@ class AiNotifier extends Notifier<AiState> {
     }
     var run = AiToolRun(
       id: ++_toolRunId,
-      server: owner.server.name,
+      server: [
+        owner.server.name,
+        if (connection.label.isNotEmpty) connection.label,
+      ].join(' · '),
+      readOnly: tool.readOnly,
       brand: owner.server.brand,
       host: Uri.parse(owner.server.url).authority,
       tool: tool.name,
@@ -1143,9 +1210,12 @@ class AiNotifier extends Notifier<AiState> {
   /// Sends the last user message again, replacing the failed — or, to
   /// regenerate, the completed — reply that followed it.
   void retryLast({
+    bool noConnectors = false,
+    bool readOnlyTools = false,
     String? noteContext,
     String? referenceContext,
     String? noteBody,
+    AiNoteHeader? header,
     AiModel? capabilities,
     String? modeInstructions,
   }) {
@@ -1163,8 +1233,13 @@ class AiNotifier extends Notifier<AiState> {
       noteContext: noteContext,
       referenceContext: referenceContext,
       noteBody: noteBody,
+      header: header,
       capabilities: capabilities,
       retry: true,
+      connectors: user.connectorIds,
+      readOnlyTools: readOnlyTools || user.readOnlyTools,
+      noConnectors: noConnectors || user.noConnectors,
+      explicitScope: user.explicitScope,
       modeInstructions: modeInstructions,
     );
   }
@@ -1173,8 +1248,9 @@ class AiNotifier extends Notifier<AiState> {
   bool applyNoteEdit(
     int index,
     String currentBody,
-    bool Function(String expected, String updated) apply,
-  ) {
+    bool Function(String expected, String updated) apply, {
+    AiNoteHeader? header,
+  }) {
     if (state.busy || _deleted || index < 0 || index >= state.items.length) {
       return false;
     }
@@ -1182,6 +1258,7 @@ class AiNotifier extends Notifier<AiState> {
     final edit = item.edit;
     if (edit == null || edit.status != AiEditStatus.pending) return false;
     if (!edit.matches(currentBody) ||
+        !edit.matchesHeader(header) ||
         !apply(currentBody, edit.applyTo(currentBody))) {
       final items = [...state.items];
       items[index] = item.copyWith(edit: edit.withStatus(AiEditStatus.stale));

@@ -11,12 +11,14 @@ import '../../core/theme/tokens.dart';
 import '../../core/widgets/kit/pressable.dart';
 import '../../domain/markdown_utils.dart';
 import 'editor_popover.dart';
+import 'heading_bookmark_button.dart';
 
 class HeadingsMinimap extends StatefulWidget {
   const HeadingsMinimap({
     super.key,
     required this.body,
     this.enabled = true,
+    this.noteId,
     required this.scrollChanges,
     required this.activeHeading,
     required this.pinned,
@@ -28,6 +30,7 @@ class HeadingsMinimap extends StatefulWidget {
 
   final ValueNotifier<String> body;
   final bool enabled;
+  final String? noteId;
   final Listenable scrollChanges;
   final int? Function(List<Heading>) activeHeading;
   final bool pinned;
@@ -447,7 +450,7 @@ class _HeadingsMinimapState extends State<HeadingsMinimap> {
             Padding(
               padding: EdgeInsets.only(
                 left: Sp.sm + (heading.level - 1) * 14.0,
-                right: Sp.sm,
+                right: widget.noteId == null ? Sp.sm : 32,
               ),
               child: Text(
                 heading.text,
@@ -460,6 +463,15 @@ class _HeadingsMinimapState extends State<HeadingsMinimap> {
                 ),
               ),
             ),
+            if (widget.noteId case final id?)
+              Positioned(
+                right: 2,
+                child: HeadingBookmarkButton(
+                  noteId: id,
+                  heading: heading,
+                  headings: _headings,
+                ),
+              ),
           ],
         ),
       ),

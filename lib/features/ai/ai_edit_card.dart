@@ -9,6 +9,26 @@ import '../../core/theme/tokens.dart';
 import '../../core/widgets/kit/button.dart';
 import '../../core/widgets/kit/pressable.dart';
 import '../../domain/ai/ai_note_edit.dart';
+import '../../core/widgets/cover_image.dart';
+import 'ai_cover.dart';
+
+class _CoverPreview extends CustomPainter {
+  const _CoverPreview(this.cover);
+  final AiCover cover;
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.save();
+    canvas.scale(
+      size.width / AiCoverArt.size.width,
+      size.height / AiCoverArt.size.height,
+    );
+    AiCoverArt.paint(canvas, cover);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_CoverPreview oldDelegate) => cover != oldDelegate.cover;
+}
 
 enum DiffKind { added, removed, context, gap }
 
@@ -17,6 +37,7 @@ typedef DiffLine = ({DiffKind kind, String text});
 /// Line diff of a proposed edit, for the review card: every patch becomes a
 /// small hunk; appended or rewritten content shows as added lines.
 List<DiffLine> editDiff(AiNoteEdit edit) {
+  if (edit.operation == 'metadata') return const [];
   if (edit.operation != 'patch') {
     return [
       for (final line in edit.content.trimRight().split('\n'))
@@ -124,6 +145,7 @@ class AiEditCard extends StatefulWidget {
   const AiEditCard({
     super.key,
     required this.edit,
+    this.coverAttachment,
     required this.canApprove,
     required this.onApply,
     required this.onReject,
@@ -131,6 +153,7 @@ class AiEditCard extends StatefulWidget {
   });
 
   final AiNoteEdit edit;
+  final String? coverAttachment;
   final bool canApprove;
   final VoidCallback onApply, onReject;
 
@@ -151,6 +174,7 @@ class _AiEditCardState extends State<AiEditCard> {
     final p = context.palette;
     final edit = widget.edit;
     final pending = edit.status == AiEditStatus.pending;
+    final actions = _actions(context, pending);
     final diff = editDiff(edit);
     final sections = editSections(diff);
     final added = sections.fold(0, (n, s) => n + s.added);
@@ -241,13 +265,15 @@ class _AiEditCardState extends State<AiEditCard> {
                       Row(
                         spacing: Sp.xs + 2,
                         children: [
-                          _Stat('+$added', p.successFg),
-                          _Stat('−$removed', p.errorFg),
+                          if (diff.isNotEmpty) ...[
+                            _Stat('+$added', p.successFg),
+                            _Stat('−$removed', p.errorFg),
+                          ],
                           if (subtitle.trim().isNotEmpty)
                             Flexible(
                               child: Text(
                                 subtitle,
-                                maxLines: 1,
+                                maxLines: edit.changesHeader ? 3 : 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   color: p.textMuted,
@@ -260,10 +286,54 @@ class _AiEditCardState extends State<AiEditCard> {
                     ],
                   ),
                 ),
-                ..._actions(context, pending),
+                if (!edit.changesHeader) ...actions,
               ],
             ),
           ),
+          if (edit.changesHeader &&
+              (pending || edit.status == AiEditStatus.applied))
+            Padding(
+              padding: const EdgeInsets.fromLTRB(Sp.md, 0, Sp.md, Sp.md),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: Sp.sm,
+                children: [
+                  if (edit.cover case final cover?)
+                    if (cover == AiCover.remove)
+                      Text(
+                        context.tr('Remove cover'),
+                        style: TextStyle(color: p.warning),
+                      )
+                    else
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(Rad.md),
+                        child: AspectRatio(
+                          aspectRatio: 4,
+                          child: cover == AiCover.attachment
+                              ? CoverImage(data: widget.coverAttachment ?? '')
+                              : CustomPaint(painter: _CoverPreview(cover)),
+                        ),
+                      ),
+                  if (edit.title case final title?) ...[
+                    Text(
+                      context.tr('Note title'),
+                      style: TextStyle(
+                        color: p.textMuted,
+                        fontSize: Fs.caption,
+                      ),
+                    ),
+                    Text(
+                      title,
+                      style: TextStyle(
+                        color: p.text,
+                        fontSize: Fs.body,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
           if (edit.operation == 'replace' && pending)
             Container(
               padding: const EdgeInsets.symmetric(
@@ -332,6 +402,16 @@ class _AiEditCardState extends State<AiEditCard> {
                     ),
                   ],
                 ),
+              ),
+            ),
+          if (edit.changesHeader && actions.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(Sp.md, Sp.xs, Sp.md, Sp.md),
+              child: Wrap(
+                alignment: WrapAlignment.end,
+                spacing: Sp.sm,
+                runSpacing: Sp.xs,
+                children: actions,
               ),
             ),
         ],

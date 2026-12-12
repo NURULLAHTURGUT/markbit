@@ -23,6 +23,7 @@ import '../../application/update_check.dart';
 import '../../core/util/external_links.dart';
 import '../../core/util/time_ago.dart';
 import '../../application/providers.dart';
+import '../../application/heading_bookmarks.dart';
 import '../../application/shortcuts.dart';
 import '../../application/ui_providers.dart';
 import '../../core/theme/app_palette.dart';
@@ -655,6 +656,19 @@ class _SidebarState extends ConsumerState<Sidebar> {
                   selected: nav.kind == NavKind.starred,
                   onTap: () => _select(const NavFilter.starred()),
                 ),
+                if (ref.watch(savedHeadingsProvider).isNotEmpty)
+                  SidebarRow(
+                    label: context.tr('Bookmarks'),
+                    icon: LucideIcons.bookmark,
+                    count: ref.watch(savedHeadingsProvider).length,
+                    onTap: () {
+                      ref.read(persistenceProvider).flushEditors();
+                      showCommandPalette(
+                        context,
+                        mode: CommandPaletteMode.bookmarks,
+                      );
+                    },
+                  ),
                 SidebarRow(
                   label: context.tr('Note Templates'),
                   icon: LucideIcons.layoutTemplate,
@@ -834,9 +848,14 @@ class _SidebarState extends ConsumerState<Sidebar> {
                     listenable: ref.watch(calendarSyncProvider),
                     builder: (context, _) {
                       final sync = ref.read(calendarSyncProvider);
-                      if (!sync.connected) return const SizedBox.shrink();
+                      if (!sync.hasConnections) return const SizedBox.shrink();
                       final synced = sync.googleSyncedAt;
-                      final status = synced == null
+                      final problem = sync.errors.keys.any(
+                        (key) => key != CalendarSync.feedError,
+                      );
+                      final status = problem
+                          ? context.tr('Needs attention')
+                          : synced == null
                           ? context.tr('Calendar connected')
                           : context.tr('Synced {time}', {
                               'time': timeAgo(synced),
@@ -856,7 +875,7 @@ class _SidebarState extends ConsumerState<Sidebar> {
                               Icon(
                                 LucideIcons.circle,
                                 size: Sp.sm,
-                                color: p.success,
+                                color: problem ? p.danger : p.success,
                               ),
                               Expanded(
                                 child: Text(

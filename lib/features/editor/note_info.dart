@@ -10,6 +10,8 @@ import '../../core/theme/tokens.dart';
 import '../../core/widgets/kit/button.dart';
 import '../../data/models/note.dart';
 import '../../domain/markdown_utils.dart';
+import '../canvas/canvas_note.dart' show revealCanvasCards;
+import 'heading_bookmark_button.dart';
 
 class NoteInfo extends ConsumerStatefulWidget {
   const NoteInfo({
@@ -49,6 +51,11 @@ class _NoteInfoState extends ConsumerState<NoteInfo> {
         ? library.unlinkedMentionsTo(note).take(50).toList()
         : const [];
     final notebook = library.notebook(note.notebookId);
+    final headings =
+        note.isLocked || note.trashed || note.kind != NoteKind.markdown
+        ? const <Heading>[]
+        : extractHeadings(body);
+    final canvases = library.canvasReferencesTo(note).toList();
     final dates = MaterialLocalizations.of(context);
     final words = wordCount(body);
     final lines = '\n'.allMatches(body).length + 1;
@@ -101,6 +108,33 @@ class _NoteInfoState extends ConsumerState<NoteInfo> {
             ],
           ),
         ),
+        if (headings.isNotEmpty) ...[
+          Divider(height: 1, color: p.separator),
+          ExpansionTile(
+            dense: true,
+            title: Text(
+              context.tr('Headings'),
+              style: TextStyle(
+                color: p.text,
+                fontSize: Fs.small,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            leading: Icon(LucideIcons.listTree, size: 16, color: p.textMuted),
+            children: [
+              for (final h in headings)
+                _InspectorRow(
+                  label: h.text,
+                  icon: LucideIcons.heading,
+                  action: HeadingBookmarkButton(
+                    noteId: note.id,
+                    heading: h,
+                    headings: headings,
+                  ),
+                ),
+            ],
+          ),
+        ],
         Divider(height: 1, color: p.separator),
         for (final (label, value, icon) in info)
           _InspectorRow(icon: icon, label: label, value: value),
@@ -116,7 +150,7 @@ class _NoteInfoState extends ConsumerState<NoteInfo> {
             ),
           ),
         ),
-        if (backlinks.isEmpty)
+        if (backlinks.isEmpty && canvases.isEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(
               horizontal: Sp.lg,
@@ -126,6 +160,17 @@ class _NoteInfoState extends ConsumerState<NoteInfo> {
               context.tr('No backlinks'),
               style: TextStyle(color: p.textMuted, fontSize: Fs.caption),
             ),
+          ),
+        for (final source in canvases)
+          _InspectorRow(
+            label: source.displayTitle,
+            icon: LucideIcons.shapes,
+            excerpt: context.tr('Canvas'),
+            onTap: () {
+              final scope = ProviderScope.containerOf(context);
+              widget.onOpenNote(source.id);
+              revealCanvasCards(scope, source.id, {note.id});
+            },
           ),
         for (final linked in backlinks)
           _InspectorRow(

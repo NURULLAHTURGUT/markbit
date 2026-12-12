@@ -2080,4 +2080,75 @@ const Map<String, String> ruStrings = {
   'Move block up': 'Переместить блок вверх',
   'Move block down': 'Переместить блок вниз',
   'Duplicate block': 'Дублировать блок',
+  'Ask about this canvas': 'Задать вопрос об этом холсте',
+  'Draw a {type} on this canvas.':
+      'Нарисуй на этом холсте диаграмму типа «{type}».',
+  'This note is empty.': 'Эта заметка пуста.',
+  'Board view': 'Доска',
+  'Collapse': 'Свернуть',
+  'Expand': 'Развернуть',
+  'Ctrl + Scroll': 'Ctrl + колёсико мыши',
+  'Show grid': 'Показать сетку',
+  'Focus mode': 'Режим фокусировки',
+  'Exit focus mode': 'Выйти из режима фокусировки',
+  'Bookmarks': 'Закладки',
+  'Bookmark heading': 'Добавить заголовок в закладки',
+  'Remove bookmark': 'Удалить закладку',
+  'Canvas outline': 'Структура холста',
+  'Double-click anywhere to write':
+      'Дважды нажмите на свободное место, чтобы начать писать',
+  'Note created': 'Заметка создана',
+  'Templates': 'Шаблоны',
+  'Convert to note': 'Преобразовать в заметку',
+  'Open note': 'Открыть заметку',
+  'Headings': 'Заголовки',
+  'Images': 'Изображения',
+  'Last 7 days': 'Последние 7 дней',
+  'Priority': 'Приоритет',
+  'New task': 'Новая задача',
+  'Choose an editable note and check the task text.':
+      'Выберите доступную для редактирования заметку и проверьте текст задачи.',
+  'Date': 'Дата',
+  'Brainstorm': 'Мозговой штурм',
+  'Project roadmap': 'План проекта',
+  'Main idea': 'Основная идея',
+  'What problem are we solving?': 'Какую проблему мы решаем?',
+  'Questions': 'Вопросы',
+  'Ideas': 'Идеи',
+  'Risks': 'Риски',
+  'Next steps': 'Следующие шаги',
+  'Now': 'Сейчас',
+  'Research': 'Исследование',
+  'Launch': 'Запуск',
+  'Up next': 'Далее',
+  'Show section': 'Показать раздел',
+  'Heading not found': 'Заголовок не найден',
+  'Needs attention': 'Требует внимания',
+  'Add connector': 'Добавить коннектор',
+  'Without connectors': 'Без коннекторов',
+  'Reconnect': 'Подключить снова',
+  'Recent activity': 'Последние действия',
+  'Account or workspace label': 'Метка аккаунта или пространства',
+  'Reconnecting resets permanent approvals.':
+      'Повторное подключение сбросит постоянные разрешения.',
+  'May make changes': 'Может вносить изменения',
+  'Use browser sign-in. Only Business and Enterprise workspace owners can create Notion MCP tokens.':
+      'Войдите через браузер. Токены Notion MCP могут создавать только владельцы рабочих пространств Business и Enterprise.',
+  'No events today': 'Сегодня нет событий',
+  'Plan my day around these meetings.':
+      'Спланируй мой день с учётом этих встреч.',
+  'Map the project documents on this canvas.':
+      'Составь карту документов проекта на этом холсте.',
+  'Turn my open Linear issues into task checkboxes in this note.':
+      'Добавь мои открытые задачи Linear в эту заметку в виде списка с флажками.',
+  'Find my project page in Notion and add it to this note.':
+      'Найди страницу моего проекта в Notion и добавь её в эту заметку.',
+  'Create Todoist tasks from this note.':
+      'Создай задачи Todoist из этой заметки.',
+  'Connector unavailable in this mode. Check your selection and permissions.':
+      'Коннектор недоступен в этом режиме. Проверьте выбор и разрешения.',
+  'Request with connectors rejected. Retry or send without connectors.':
+      'Запрос с коннекторами отклонён. Повторите или отправьте без коннекторов.',
+  'Only read-only tools are available in this mode.':
+      'В этом режиме доступны только инструменты для чтения.',
 };

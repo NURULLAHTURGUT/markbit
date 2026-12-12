@@ -409,7 +409,7 @@ void main() {
 
   group('Item 31: Outline pin toggle and overlap dismissal', () {
     testWidgets(
-      'Header outline toggle appears for 2+ headings and pins/unpins the card',
+      'Header stays free of outline controls, including on multi-heading notes',
       (tester) async {
         final container = await featureLibrary([
           _note('one', 'Single', '# Only one heading'),
@@ -423,18 +423,8 @@ void main() {
 
         container.read(openNoteProvider.notifier).open('two');
         await tester.pumpAndSettle();
-        final toggle = find.byKey(const ValueKey('outline-toggle'));
-        final card = find.byKey(const ValueKey('headings-minimap-card'));
-        expect(toggle, findsOneWidget);
-        expect(card, findsNothing);
-
-        await tester.tap(toggle);
-        await tester.pumpAndSettle();
-        expect(card.hitTestable(), findsOneWidget);
-
-        await tester.tap(toggle);
-        await tester.pumpAndSettle();
-        expect(card.hitTestable(), findsNothing);
+        expect(find.byKey(const ValueKey('outline-toggle')), findsNothing);
+        expect(find.byKey(const ValueKey('headings-minimap')), findsOneWidget);
         await _unmount(tester);
       },
     );
@@ -450,10 +440,8 @@ void main() {
         container.read(openNoteProvider.notifier).open('one');
         await _mountHost(tester, container, size: const Size(1100, 800));
 
-        final toggle = find.byKey(const ValueKey('outline-toggle'));
         final card = find.byKey(const ValueKey('headings-minimap-card'));
-
-        await tester.tap(toggle);
+        container.read(outlineVisibleProvider.notifier).toggle();
         await tester.pumpAndSettle();
         expect(card.hitTestable(), findsOneWidget);
 
@@ -463,7 +451,7 @@ void main() {
         expect(card.hitTestable(), findsNothing);
 
         // Pin again, then tap outside (right side of pane) to dismiss.
-        await tester.tap(toggle);
+        container.read(outlineVisibleProvider.notifier).toggle();
         await tester.pumpAndSettle();
         expect(card.hitTestable(), findsOneWidget);
 
@@ -485,10 +473,8 @@ void main() {
         container.read(openNoteProvider.notifier).open('one');
         await _mountHost(tester, container, size: const Size(1440, 800));
 
-        final toggle = find.byKey(const ValueKey('outline-toggle'));
         final card = find.byKey(const ValueKey('headings-minimap-card'));
-
-        await tester.tap(toggle);
+        container.read(outlineVisibleProvider.notifier).toggle();
         await tester.pumpAndSettle();
         expect(card.hitTestable(), findsOneWidget);
 

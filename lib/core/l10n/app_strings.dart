@@ -112,6 +112,11 @@ class AppStrings {
 
   bool get isTurkish => locale.languageCode == 'tr';
 
+  /// Check coverage without counting the English fallback as a translation.
+  @visibleForTesting
+  Iterable<String> get translationKeys =>
+      _tables[locale.languageCode]?.keys ?? const [];
+
   String tr(String en, [Map<String, Object>? args]) {
     var s = _tables[locale.languageCode]?[en] ?? en;
     if (args != null) {

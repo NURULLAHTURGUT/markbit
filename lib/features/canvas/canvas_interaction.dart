@@ -548,7 +548,7 @@ extension _CanvasInteraction on _CanvasEditorState {
     final hit = _nodeAt(world, insideSection: false);
     final edge = hit == null ? _edgeAt(world) : null;
     if (hit?.kind == CanvasKind.noteCard) {
-      widget.onOpenNote?.call(hit!.noteId);
+      _openLinkedNote(hit!);
     } else if (writable && hit != null && !hit.locked) {
       final row = _columnIndex(hit, world);
       _startEdit(
@@ -578,7 +578,7 @@ extension _CanvasInteraction on _CanvasEditorState {
       lastTapPoint = local;
       return;
     }
-    refresh(() => tool = _Tool.select);
+    if (!zen) refresh(() => tool = _Tool.select);
     if (second) {
       _doubleClick(world);
       lastTap = null;
@@ -701,7 +701,11 @@ extension _CanvasInteraction on _CanvasEditorState {
               side.direction.dx * (rect.width + 60),
               side.direction.dy * (rect.height + 60),
             ));
-    final kind = original.kind;
+    // A new linked note card needs a target. Start a regular card
+    // instead of creating a dangling reference from the quick-add handle.
+    final kind = original.kind == CanvasKind.noteCard
+        ? CanvasKind.card
+        : original.kind;
     final n = canvasNewNode(
       kind,
       center,

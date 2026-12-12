@@ -10,6 +10,10 @@ import '../../core/theme/app_palette.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/template_variables.dart';
+import '../../domain/search_query.dart';
+import '../../core/widgets/safe_markdown_image.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+import '../editor/preview/markdown_render.dart';
 import '../../core/widgets/app_dialog.dart';
 import '../../core/widgets/app_icon_button.dart';
 import '../../core/widgets/app_search_field.dart';
@@ -52,7 +56,13 @@ class _TemplatesDialogState extends ConsumerState<_TemplatesDialog> {
   Widget build(BuildContext context) {
     final templates = ref.watch(libraryProvider.select((l) => l.templates));
     final matches = templates
-        .where((template) => template.name.toLowerCase().contains(_query))
+        .where(
+          (template) =>
+              _query.isEmpty ||
+              foldSearch(template.name).contains(_query) ||
+              foldSearch(template.title).contains(_query) ||
+              foldSearch(template.body).contains(_query),
+        )
         .toList();
 
     return AppDialog(
@@ -60,8 +70,8 @@ class _TemplatesDialogState extends ConsumerState<_TemplatesDialog> {
       title: context.tr(
         widget.insertOnly ? 'Insert template…' : 'Note templates',
       ),
-      width: 1120,
-      height: 760,
+      width: 780,
+      height: 640,
       scrollable: false,
       bodyPadding: const EdgeInsets.all(Sp.md),
       headerActions: [
@@ -84,10 +94,11 @@ class _TemplatesDialogState extends ConsumerState<_TemplatesDialog> {
           : Column(
               children: [
                 AppSearchField(
+                  primary: true,
                   hint: context.tr('Search'),
                   autofocus: widget.insertOnly,
                   onChanged: (query) =>
-                      setState(() => _query = query.trim().toLowerCase()),
+                      setState(() => _query = foldSearch(query.trim())),
                   onSubmitted: widget.insertOnly
                       ? (_) {
                           if (matches.length == 1) {
@@ -121,10 +132,10 @@ class _TemplatesDialogState extends ConsumerState<_TemplatesDialog> {
         width: 32,
         height: 32,
         decoration: BoxDecoration(
-          color: p.codeBg,
+          color: p.accent.withValues(alpha: .09),
           borderRadius: BorderRadius.circular(Rad.md),
         ),
-        child: Icon(LucideIcons.fileText, size: 16, color: p.textMuted),
+        child: Icon(LucideIcons.fileText, size: 16, color: p.accentText),
       ),
       title: Text(t.name),
       titleStyle: const TextStyle(fontWeight: FontWeight.w600),
@@ -132,46 +143,134 @@ class _TemplatesDialogState extends ConsumerState<_TemplatesDialog> {
       onTap: widget.insertOnly
           ? () => Navigator.pop(context, t)
           : () => _use(context, t),
-      trailing: widget.insertOnly
-          ? null
-          : Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (widget.allowInsert)
-                  AppIconButton(
-                    icon: LucideIcons.fileInput,
-                    size: 16,
-                    tooltip: context.tr('Insert template…'),
-                    onPressed: () => Navigator.pop(context, t),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          AppIconButton(
+            key: ValueKey('template-preview-${t.id}'),
+            icon: LucideIcons.eye,
+            tooltip: context.tr('Preview'),
+            onPressed: () => _preview(t),
+          ),
+          if (!widget.insertOnly) ...[
+            if (widget.allowInsert)
+              AppIconButton(
+                icon: LucideIcons.fileInput,
+                size: 16,
+                tooltip: context.tr('Insert template…'),
+                onPressed: () => Navigator.pop(context, t),
+              ),
+            AppIconButton(
+              icon: LucideIcons.pencil,
+              size: 16,
+              tooltip: context.tr('Edit template'),
+              onPressed: () => _edit(context, t),
+            ),
+            AppIconButton(
+              icon: LucideIcons.trash2,
+              size: 16,
+              tooltip: context.tr('Delete template'),
+              onPressed: () async {
+                final ok = await confirmAction(
+                  context,
+                  title: context.tr('Delete template "{name}"?', {
+                    'name': t.name,
+                  }),
+                  message: context.tr(
+                    'Notes created from it are not affected.',
                   ),
-                AppIconButton(
-                  icon: LucideIcons.pencil,
-                  size: 16,
-                  tooltip: context.tr('Edit template'),
-                  onPressed: () => _edit(context, t),
-                ),
-                AppIconButton(
-                  icon: LucideIcons.trash2,
-                  size: 16,
-                  tooltip: context.tr('Delete template'),
-                  onPressed: () async {
-                    final ok = await confirmAction(
-                      context,
-                      title: context.tr('Delete template "{name}"?', {
-                        'name': t.name,
-                      }),
-                      message: context.tr(
-                        'Notes created from it are not affected.',
-                      ),
+                );
+                if (ok && mounted) {
+                  ref.read(libraryProvider.notifier).deleteTemplate(t.id);
+                }
+              },
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Future<void> _preview(NoteTemplate template) async {
+    final library = ref.read(libraryProvider);
+    final nav = ref.read(navFilterProvider);
+    final current = widget.insertOnly
+        ? library.notes[ref.read(templateTargetProvider)]
+        : null;
+    final notebook =
+        library.notebook(
+          current?.notebookId ?? (nav.kind == NavKind.notebook ? nav.id : null),
+        ) ??
+        library.notebook(template.notebookId) ??
+        library.inbox;
+    final now = DateTime.now();
+    TemplateContext variables(String title) => TemplateContext(
+      title: title,
+      now: now,
+      language: Localizations.localeOf(context).languageCode,
+      notebook: notebook.isInbox ? context.tr('General') : notebook.name,
+    );
+    final title =
+        current?.title ??
+        expandTemplate(template.title, variables(template.name)).text.trim();
+    final body = expandTemplate(template.body, variables(title)).text;
+    final result = await showAppDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        return AppDialog(
+          width: 740,
+          height: 620,
+          icon: LucideIcons.layoutTemplate,
+          title: template.name,
+          subtitle: ctx.tr('Preview'),
+          content: SelectionArea(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (title.isNotEmpty) ...[
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: Fs.headline,
+                      fontWeight: FontWeight.w600,
+                      color: ctx.palette.text,
+                    ),
+                  ),
+                  const SizedBox(height: Sp.lg),
+                ],
+                MarkdownBody(
+                  data: body,
+                  styleSheet: markdownStyleSheet(ctx),
+                  imageBuilder: (uri, title, alt) {
+                    final data = uri.scheme == 'attachment'
+                        ? template.images[uri.path]
+                        : null;
+                    return safeMarkdownImage(
+                      data == null ? uri : Uri.tryParse(data) ?? uri,
+                      title,
+                      alt,
                     );
-                    if (ok && mounted) {
-                      ref.read(libraryProvider.notifier).deleteTemplate(t.id);
-                    }
                   },
                 ),
               ],
             ),
+          ),
+          actions: [
+            const DialogCancelButton(),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(ctx.tr(widget.insertOnly ? 'Insert' : 'New note')),
+            ),
+          ],
+        );
+      },
     );
+    if (!mounted || result != true) return;
+    if (widget.insertOnly) {
+      Navigator.pop(context, template);
+    } else {
+      _use(context, template);
+    }
   }
 
   void _use(BuildContext context, NoteTemplate t) {

@@ -7,19 +7,38 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../application/library_notifier.dart';
+import '../../application/persistence_coordinator.dart';
+import '../canvas/canvas_model.dart';
+import '../canvas/canvas_painters.dart';
 import '../../application/providers.dart';
 import '../../application/ui_providers.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/theme/app_palette.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/app_dialog.dart';
+import '../../core/widgets/app_icon_button.dart';
+import '../../core/widgets/app_search_field.dart';
+import '../../domain/search_query.dart';
 import '../../data/models/note.dart';
 import '../../domain/markdown_utils.dart';
 import '../../core/widgets/kit/modal.dart';
 
+part 'graph_canvas.dart';
+
 /// Notes linked from [note]: `[[Title]]`, `[[id:…]]` and markbit:// links.
-Set<String> linkedNoteIds(Note note, Library lib) {
-  if (note.isLocked || note.kind != NoteKind.markdown) return const {};
+Set<String> linkedNoteIds(
+  Note note,
+  Library lib, {
+  bool includeCanvases = false,
+}) {
+  if (note.isLocked) return const {};
+  if (includeCanvases && note.kind == NoteKind.canvas) {
+    return {
+      for (final id in note.canvas?.linkedNoteIds ?? const <String>{})
+        if (id != note.id && lib.notes[id]?.trashed == false) id,
+    };
+  }
+  if (note.kind != NoteKind.markdown) return const {};
   final out = <String>{};
   for (final target in extractWikiLinks(note.body)) {
     final id = target.startsWith('id:')
@@ -54,16 +73,23 @@ class NoteGraph {
   factory NoteGraph.build(
     Library lib, {
     bool includeUnlinked = false,
+    bool includeCanvases = false,
     String? focusId,
     int depth = 1,
   }) {
     final notes = lib.notes.values
-        .where((n) => !n.trashed && n.kind != NoteKind.canvas)
+        .where(
+          (n) => !n.trashed && (includeCanvases || n.kind != NoteKind.canvas),
+        )
         .toList();
     final pairs = <(String, String)>{};
     final degree = <String, int>{};
     for (final n in notes) {
-      for (final target in linkedNoteIds(n, lib)) {
+      for (final target in linkedNoteIds(
+        n,
+        lib,
+        includeCanvases: includeCanvases,
+      )) {
         final a = n.id.compareTo(target) < 0 ? n.id : target;
         final b = a == n.id ? target : n.id;
         if (pairs.add((a, b))) {
@@ -119,7 +145,17 @@ class _GraphDialog extends ConsumerStatefulWidget {
 class _GraphDialogState extends ConsumerState<_GraphDialog> {
   bool _unlinked = true;
   late bool _local = widget.focusId != null;
-  (Library, bool, String?)? _graphKey;
+  bool _canvases = true;
+  final _search = TextEditingController();
+  int _match = 0;
+  (Library, bool, String?, bool)? _graphKey;
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
   late NoteGraph _graph;
 
   @override
@@ -127,17 +163,75 @@ class _GraphDialogState extends ConsumerState<_GraphDialog> {
     final p = context.palette;
     final lib = ref.watch(libraryProvider);
     final current = widget.focusId ?? ref.watch(openNoteIdProvider);
-    final key = (lib, _unlinked, _local ? current : null);
+    final currentCanvas = lib.notes[current]?.kind == NoteKind.canvas;
+    final local = _local && (!currentCanvas || _canvases);
+    final key = (lib, _unlinked, local ? current : null, _canvases);
     if (key != _graphKey) {
       _graphKey = key;
       _graph = NoteGraph.build(
         lib,
         includeUnlinked: _unlinked,
+        includeCanvases: _canvases,
         focusId: key.$3,
         depth: 2,
       );
     }
     final graph = _graph;
+    final query = foldSearch(_search.text.trim());
+    final hits = [
+      if (query.isNotEmpty)
+        for (final (index, note) in graph.nodes.indexed)
+          if (foldSearch(note.displayTitle).contains(query)) index,
+    ];
+    final index = hits.isEmpty ? null : hits[_match % hits.length];
+    void open(String id) {
+      final open = ref.read(openNoteProvider.notifier);
+      Navigator.of(context).pop();
+      open.open(id);
+    }
+
+    Future<void> createCanvas() async {
+      final focus = local ? current : null;
+      final anchor = lib.notes[focus];
+      final doc = graph.toCanvas(focusId: focus);
+      final name = await showAppDialog<String>(
+        context: context,
+        builder: (_) => _CreateGraphCanvas(
+          doc,
+          anchor == null
+              ? context.tr('Link graph')
+              : '${anchor.displayTitle} · ${context.tr('Link graph')}',
+        ),
+      );
+      if (name == null || !context.mounted) return;
+      ref.read(persistenceProvider).flushEditors();
+      final canvas = ref
+          .read(libraryProvider.notifier)
+          .createNote(
+            kind: NoteKind.canvas,
+            title: name,
+            body: doc.encode(),
+            notebookId: anchor?.notebookId,
+          );
+      open(canvas.id);
+    }
+
+    Widget chip(
+      String label,
+      IconData icon,
+      bool active,
+      ValueChanged<bool> toggle,
+    ) => FilterChip(
+      mouseCursor: WidgetStateMouseCursor.clickable,
+      avatar: Icon(icon, size: 14, color: active ? p.accentText : p.textMuted),
+      showCheckmark: false,
+      label: Text(context.tr(label)),
+      selected: active,
+      onSelected: (value) => setState(() {
+        _match = 0;
+        toggle(value);
+      }),
+    );
     final size = MediaQuery.sizeOf(context);
     return AppDialog(
       icon: LucideIcons.waypoints,
@@ -146,51 +240,148 @@ class _GraphDialogState extends ConsumerState<_GraphDialog> {
         'n': graph.nodes.length,
         'e': graph.edges.length,
       }),
+      headerActions: [
+        if (graph.nodes.isNotEmpty)
+          if (size.width >= 760)
+            TextButton.icon(
+              key: const ValueKey('graph-to-canvas'),
+              onPressed: createCanvas,
+              icon: const Icon(LucideIcons.shapes, size: 16),
+              label: Text(context.tr('New canvas')),
+            )
+          else
+            AppIconButton(
+              key: const ValueKey('graph-to-canvas'),
+              icon: LucideIcons.shapes,
+              tooltip: context.tr('New canvas'),
+              onPressed: createCanvas,
+            ),
+      ],
       width: math.min(1120, size.width - 48),
       height: math.min(760, size.height - 48),
       scrollable: false,
       bodyPadding: EdgeInsets.zero,
-      headerActions: [
-        if (current != null)
+      content: Column(
+        children: [
           Padding(
-            padding: const EdgeInsets.only(right: Sp.xs),
-            child: FilterChip(
-              mouseCursor: WidgetStateMouseCursor.clickable,
-              label: Text(context.tr('Around this note')),
-              selected: _local,
-              onSelected: (v) => setState(() => _local = v),
+            padding: const EdgeInsets.fromLTRB(Sp.lg, Sp.sm, Sp.lg, Sp.sm),
+            child: LayoutBuilder(
+              builder: (context, box) {
+                final narrow = box.maxWidth < 720;
+                final search = AppSearchField(
+                  controller: _search,
+                  hint: context.tr('Search notes'),
+                  onChanged: (_) => setState(() => _match = 0),
+                  onSubmitted: (_) {
+                    if (index != null) open(graph.nodes[index].id);
+                  },
+                  trailing: query.isEmpty
+                      ? null
+                      : Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              hits.isEmpty
+                                  ? '0'
+                                  : '${_match % hits.length + 1} / ${hits.length}',
+                              style: TextStyle(
+                                fontSize: Fs.caption,
+                                color: p.textMuted,
+                              ),
+                            ),
+                            if (hits.length > 1)
+                              AppIconButton(
+                                icon: LucideIcons.chevronDown,
+                                tooltip: context.tr('Next match'),
+                                onPressed: () => setState(() => _match++),
+                              ),
+                            AppIconButton(
+                              icon: LucideIcons.x,
+                              tooltip: context.tr('Clear search'),
+                              onPressed: () => setState(() {
+                                _search.clear();
+                                _match = 0;
+                              }),
+                            ),
+                          ],
+                        ),
+                );
+                final filters = SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: Sp.sm,
+                    children: [
+                      if (current != null && (!currentCanvas || _canvases))
+                        chip(
+                          'Around this note',
+                          LucideIcons.focus,
+                          local,
+                          (v) => _local = v,
+                        ),
+                      chip(
+                        'Unlinked notes',
+                        LucideIcons.circleDashed,
+                        _unlinked,
+                        (v) => _unlinked = v,
+                      ),
+                      if (lib.notes.values.any(
+                        (n) => n.kind == NoteKind.canvas && !n.trashed,
+                      ))
+                        chip(
+                          'Canvas',
+                          LucideIcons.shapes,
+                          _canvases,
+                          (v) => _canvases = v,
+                        ),
+                    ],
+                  ),
+                );
+                if (narrow) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: Sp.xs,
+                    children: [search, filters],
+                  );
+                }
+                return Row(
+                  spacing: Sp.md,
+                  children: [
+                    SizedBox(width: box.maxWidth * .34, child: search),
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: filters,
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
           ),
-        Padding(
-          padding: const EdgeInsets.only(right: Sp.sm),
-          child: FilterChip(
-            mouseCursor: WidgetStateMouseCursor.clickable,
-            label: Text(context.tr('Unlinked notes')),
-            selected: _unlinked,
-            onSelected: (v) => setState(() => _unlinked = v),
+          Divider(height: 1, color: p.separator),
+          Expanded(
+            child: graph.nodes.isEmpty
+                ? DialogEmptyState(
+                    icon: LucideIcons.waypoints,
+                    message: context.tr(
+                      'No links yet. Link notes with [[Note title]] to see them here.',
+                    ),
+                  )
+                : ColoredBox(
+                    color: p.editorBg,
+                    child: _GraphCanvas(
+                      key: ObjectKey(graph),
+                      graph: graph,
+                      match: index,
+                      currentId: current,
+                      notebookIds: [for (final nb in lib.notebooks) nb.id],
+                      onOpen: open,
+                    ),
+                  ),
           ),
-        ),
-      ],
-      content: graph.nodes.isEmpty
-          ? DialogEmptyState(
-              icon: LucideIcons.waypoints,
-              message: context.tr(
-                'No links yet. Link notes with [[Note title]] to see them here.',
-              ),
-            )
-          : ColoredBox(
-              color: p.editorBg,
-              child: _GraphCanvas(
-                key: ValueKey('${_unlinked}_${_local}_${graph.nodes.length}'),
-                graph: graph,
-                currentId: current,
-                notebookIds: [for (final nb in lib.notebooks) nb.id],
-                onOpen: (id) {
-                  Navigator.of(context).pop();
-                  ref.read(openNoteProvider.notifier).open(id);
-                },
-              ),
-            ),
+        ],
+      ),
     );
   }
 }
@@ -199,6 +390,7 @@ class _GraphCanvas extends StatefulWidget {
   const _GraphCanvas({
     super.key,
     required this.graph,
+    required this.match,
     required this.currentId,
     required this.notebookIds,
     required this.onOpen,
@@ -208,6 +400,7 @@ class _GraphCanvas extends StatefulWidget {
   final String? currentId;
   final List<String> notebookIds;
   final ValueChanged<String> onOpen;
+  final int? match;
 
   @override
   State<_GraphCanvas> createState() => _GraphCanvasState();
@@ -223,7 +416,10 @@ class _GraphCanvasState extends State<_GraphCanvas>
   final _view = TransformationController();
   double _heat = 1;
   int? _hover;
+  final _labels = <int, Rect>{};
   bool _centered = false;
+  Size _viewport = Size.zero;
+  bool _moved = false;
 
   @override
   void initState() {
@@ -261,8 +457,11 @@ class _GraphCanvasState extends State<_GraphCanvas>
     for (var s = 0; s < 3; s++) {
       _step();
     }
-    _heat *= .985;
-    if (_heat < .02) _ticker.stop();
+    _heat *= .947;
+    if (_heat < .02) {
+      _ticker.stop();
+      if (!_moved && !_viewport.isEmpty) _fit();
+    }
     if (mounted) setState(() {});
   }
 
@@ -335,10 +534,60 @@ class _GraphCanvasState extends State<_GraphCanvas>
     for (var i = _pos.length - 1; i >= 0; i--) {
       if ((_pos[i] - local).distance <= _radius(i) + 4) return i;
     }
+    for (final label in _labels.entries) {
+      if (label.value.contains(local)) return label.key;
+    }
     return null;
   }
 
+  @override
+  void didUpdateWidget(_GraphCanvas oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.match != widget.match) {
+      _moved = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _fit();
+      });
+    }
+  }
+
+  void _fit() {
+    if (_pos.isEmpty || _viewport.isEmpty) return;
+    Rect bounds = Rect.fromPoints(_pos.first, _pos.first);
+    for (final point in _pos) {
+      bounds = bounds.expandToInclude(Rect.fromPoints(point, point));
+    }
+    final selected = widget.match;
+    final zoom = selected == null
+        ? math
+              .min(
+                _viewport.width / (bounds.width + 186),
+                _viewport.height / (bounds.height + 140),
+              )
+              .clamp(.2, 1.35)
+        : 1.35;
+    final center = selected == null ? bounds.center : _pos[selected];
+    _view.value = Matrix4.translationValues(
+      _viewport.width / 2 - center.dx * zoom,
+      _viewport.height / 2 - center.dy * zoom,
+      0,
+    )..scaleByDouble(zoom, zoom, 1, 1);
+  }
+
+  void _zoom(double factor) {
+    _moved = true;
+    final center = _viewport.center(Offset.zero);
+    final world = _view.toScene(center);
+    final zoom = (_view.value.getMaxScaleOnAxis() * factor).clamp(.2, 3.0);
+    _view.value = Matrix4.translationValues(
+      center.dx - world.dx * zoom,
+      center.dy - world.dy * zoom,
+      0,
+    )..scaleByDouble(zoom, zoom, 1, 1);
+  }
+
   void _center(Size viewport) {
+    _viewport = viewport;
     if (_centered || _pos.isEmpty) return;
     _centered = true;
     final current = widget.graph.nodes.indexWhere(
@@ -360,42 +609,85 @@ class _GraphCanvasState extends State<_GraphCanvas>
     return LayoutBuilder(
       builder: (context, constraints) {
         _center(constraints.biggest);
-        return InteractiveViewer(
-          transformationController: _view,
-          constrained: false,
-          minScale: .2,
-          maxScale: 3,
-          boundaryMargin: const EdgeInsets.all(_world),
-          child: MouseRegion(
-            cursor: _hover == null
-                ? SystemMouseCursors.basic
-                : SystemMouseCursors.click,
-            onHover: (e) {
-              final hit = _hit(e.localPosition);
-              if (hit != _hover) setState(() => _hover = hit);
-            },
-            onExit: (_) => setState(() => _hover = null),
-            child: GestureDetector(
-              onTapUp: (d) {
-                final hit = _hit(d.localPosition);
-                if (hit != null) widget.onOpen(widget.graph.nodes[hit].id);
-              },
-              child: RepaintBoundary(
-                child: CustomPaint(
-                  size: const Size(_world, _world),
-                  painter: _GraphPainter(
-                    graph: widget.graph,
-                    positions: _pos,
-                    radius: _radius,
-                    hover: _hover,
-                    currentId: widget.currentId,
-                    notebookIds: widget.notebookIds,
-                    palette: p,
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            InteractiveViewer(
+              onInteractionStart: (_) => _moved = true,
+              transformationController: _view,
+              constrained: false,
+              minScale: .2,
+              maxScale: 3,
+              boundaryMargin: const EdgeInsets.all(_world),
+              child: MouseRegion(
+                cursor: _hover == null
+                    ? SystemMouseCursors.basic
+                    : SystemMouseCursors.click,
+                onHover: (e) {
+                  final hit = _hit(e.localPosition);
+                  if (hit != _hover) setState(() => _hover = hit);
+                },
+                onExit: (_) => setState(() => _hover = null),
+                child: GestureDetector(
+                  onTapUp: (d) {
+                    final hit = _hit(d.localPosition);
+                    if (hit != null) widget.onOpen(widget.graph.nodes[hit].id);
+                  },
+                  child: RepaintBoundary(
+                    child: CustomPaint(
+                      size: const Size(_world, _world),
+                      painter: _GraphPainter(
+                        graph: widget.graph,
+                        positions: _pos,
+                        radius: _radius,
+                        hover: _hover ?? widget.match,
+                        currentId: widget.currentId,
+                        notebookIds: widget.notebookIds,
+                        palette: p,
+                        fontFamily: Theme.of(
+                          context,
+                        ).textTheme.bodyMedium?.fontFamily,
+                        labels: _labels,
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
+            Positioned(
+              bottom: Sp.md,
+              right: Sp.md,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: p.surface,
+                  border: Border.all(color: p.border),
+                  borderRadius: BorderRadius.circular(Rad.lg),
+                  boxShadow: p.shadowXs,
+                ),
+                padding: const EdgeInsets.all(Sp.xs),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    AppIconButton(
+                      icon: LucideIcons.minus,
+                      tooltip: context.tr('Zoom out'),
+                      onPressed: () => _zoom(1 / 1.2),
+                    ),
+                    AppIconButton(
+                      icon: LucideIcons.plus,
+                      tooltip: context.tr('Zoom in'),
+                      onPressed: () => _zoom(1.2),
+                    ),
+                    AppIconButton(
+                      icon: LucideIcons.scan,
+                      tooltip: context.tr('Zoom to fit'),
+                      onPressed: _fit,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
         );
       },
     );
@@ -411,7 +703,11 @@ class _GraphPainter extends CustomPainter {
     required this.currentId,
     required this.notebookIds,
     required this.palette,
+    required this.labels,
+    required this.fontFamily,
   });
+  final String? fontFamily;
+  final Map<int, Rect> labels;
 
   final NoteGraph graph;
   final List<Offset> positions;
@@ -446,16 +742,25 @@ class _GraphPainter extends CustomPainter {
       final current = note.id == currentId;
       final lit = i == hover || neighbours.contains(i) || !dim;
       final nb = notebookIds.indexOf(note.notebookId ?? '');
-      final base = current
+      final base = note.kind == NoteKind.canvas
+          ? p.synType
+          : current
           ? p.accent
           : AppPalette.tagColors[(nb < 0 ? 0 : nb) %
                 AppPalette.tagColors.length];
       final r = radius(i);
-      canvas.drawCircle(
-        positions[i],
-        r,
-        Paint()..color = base.withValues(alpha: lit ? 1 : .25),
-      );
+      final fill = Paint()..color = base.withValues(alpha: lit ? 1 : .25);
+      if (note.kind == NoteKind.canvas) {
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromCircle(center: positions[i], radius: r),
+            const Radius.circular(3),
+          ),
+          fill,
+        );
+      } else {
+        canvas.drawCircle(positions[i], r, fill);
+      }
       if (current || i == hover) {
         canvas.drawCircle(
           positions[i],
@@ -466,15 +771,28 @@ class _GraphPainter extends CustomPainter {
             ..color = p.text.withValues(alpha: .8),
         );
       }
-      // Labels for everything in small graphs; otherwise only for the
-      // hovered note, its neighbours, hubs and the current note.
-      final label =
-          !many || i == hover || neighbours.contains(i) || current || r >= 14;
-      if (!label) continue;
+    }
+    // Reserve space for the selected note before placing nearby labels.
+    // Keep very dense graphs readable and bound the number of text layouts.
+    labels.clear();
+    final currentIndex = graph.nodes.indexWhere((n) => n.id == currentId);
+    final order = <int>{
+      ?hover,
+      if (currentIndex >= 0) currentIndex,
+      ...neighbours,
+      for (var i = 0; i < positions.length; i++)
+        if (!many || radius(i) >= 14) i,
+    };
+    for (final i in order.take(100)) {
+      final note = graph.nodes[i];
+      final current = i == currentIndex;
+      final lit = i == hover || neighbours.contains(i) || !dim;
+      final r = radius(i);
       final tp = TextPainter(
         text: TextSpan(
           text: note.displayTitle,
           style: TextStyle(
+            fontFamily: fontFamily,
             color: p.text.withValues(alpha: lit ? .95 : .3),
             fontSize: i == hover ? Fs.small + 1 : Fs.small,
             fontWeight: i == hover || current
@@ -486,7 +804,37 @@ class _GraphPainter extends CustomPainter {
         maxLines: 1,
         ellipsis: '…',
       )..layout(maxWidth: 180);
-      tp.paint(canvas, positions[i] + Offset(-tp.width / 2, r + 4));
+      final offsets = [
+        Offset(-tp.width / 2, r + 6),
+        Offset(-tp.width / 2, -r - 6 - tp.height),
+        Offset(r + 7, -tp.height / 2),
+        Offset(-tp.width - r - 7, -tp.height / 2),
+      ];
+      for (final offset in offsets) {
+        final origin = positions[i] + offset;
+        final box = (origin & tp.size).inflate(3);
+        if (labels.values.any((l) => l.overlaps(box))) continue;
+        if (positions.length <= 240 &&
+            positions.indexed.any(
+              (pair) =>
+                  pair.$1 != i &&
+                  box.overlaps(
+                    Rect.fromCircle(
+                      center: pair.$2,
+                      radius: radius(pair.$1) + 2,
+                    ),
+                  ),
+            )) {
+          continue;
+        }
+        labels[i] = box;
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(box, const Radius.circular(5)),
+          Paint()..color = p.editorBg.withValues(alpha: .93),
+        );
+        tp.paint(canvas, origin);
+        break;
+      }
       tp.dispose();
     }
   }

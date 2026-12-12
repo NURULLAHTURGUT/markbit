@@ -56,16 +56,18 @@ class IcalSubscription {
   Map<String, Object> toJson() => {
     'id': id,
     'name': name,
-    'url': url.toString(),
+    'host': url.host,
     'color': color,
-    if (provider != null) 'provider': provider!.name,
+    if (matchingProvider != null) 'provider': matchingProvider!.name,
   };
 
   factory IcalSubscription.fromJson(Map<String, dynamic> json) =>
       IcalSubscription(
         json['id'] as String,
         json['name'] as String,
-        Uri.parse(json['url'] as String),
+        json['url'] is String
+            ? Uri.parse(json['url'] as String)
+            : Uri(scheme: 'https', host: json['host'] as String),
         json['color'] as int,
         provider: IcalProvider.values.asNameMap()[json['provider']],
       );
@@ -143,6 +145,23 @@ class _IcalDate {
     );
   }
 
+  // Compare recurrence identifiers in the clock of the master event.
+  // UTC DateTimes carry the wall-clock fields even for floating events.
+  DateTime wallOf(_IcalDate value) {
+    if (allDay) {
+      return DateTime.utc(value.wall.year, value.wall.month, value.wall.day);
+    }
+    if (value.allDay || location == value.location && utc == value.utc) {
+      return value.wall;
+    }
+    final instant = value.local(value.wall);
+    if (utc) return instant.toUtc();
+    final t = location == null
+        ? instant
+        : tz.TZDateTime.from(instant, location!);
+    return DateTime.utc(t.year, t.month, t.day, t.hour, t.minute, t.second);
+  }
+
   static _IcalDate? parse(_Property? p, {String? defaultZone}) {
     if (p == null) return null;
     final m = _datePattern.firstMatch(p.value.trim());
@@ -202,10 +221,9 @@ List<CalendarEvent> parseIcal(
           'END:VCALENDAR') {
     throw const FormatException('Invalid iCalendar feed');
   }
-  final events = <CalendarEvent>[];
-  Map<String, List<_Property>>? properties;
+  final components = <_Fields>[];
+  _Fields? properties;
   var nested = 0;
-  var component = 0;
   for (final line in lines) {
     switch (line.trim().toUpperCase()) {
       case 'BEGIN:VEVENT':
@@ -219,7 +237,7 @@ List<CalendarEvent> parseIcal(
         if (properties == null || nested != 0) {
           throw const FormatException('Unbalanced calendar event');
         }
-        events.addAll(_expand(properties, range, source, color, component++));
+        components.add(properties);
         properties = null;
         continue;
     }
@@ -261,31 +279,163 @@ List<CalendarEvent> parseIcal(
   if (properties != null) {
     throw const FormatException('Unclosed calendar event');
   }
-  return events;
+  // CalDAV can also return detached events without a master. Keep those
+  // visible, but process a complete series once, in original slot order.
+  final masters = <String>{};
+  final overrides = <String, List<_Fields>>{};
+  for (final event in components) {
+    final uid = event['UID']?.first.value;
+    if (uid == null || uid.isEmpty) continue;
+    if (event.containsKey('RECURRENCE-ID')) {
+      overrides.putIfAbsent(uid, () => []).add(event);
+    } else if (_IcalDate.parse(event['DTSTART']?.first) != null) {
+      masters.add(uid);
+    }
+  }
+  final results = <CalendarEvent>[];
+  for (final (index, event) in components.indexed) {
+    final uid = event['UID']?.first.value;
+    if (event.containsKey('RECURRENCE-ID') && masters.contains(uid)) continue;
+    final changes = masters.contains(uid) ? overrides.remove(uid) : null;
+    results.addAll(
+      _expand(event, range, source, color, index, changes ?? const []),
+    );
+  }
+  return results;
+}
+
+typedef _Fields = Map<String, List<_Property>>;
+
+// Calendar days are nominal. An interval of P1D can span 23 or 25 hours,
+// whereas PT24H is always 24 elapsed hours.
+class _Span {
+  const _Span(this.days, this.elapsed);
+  final int days;
+  final Duration elapsed;
+  Duration get estimate => Duration(days: days) + elapsed;
+
+  static final _pattern = RegExp(
+    r'^\+?P(?:(\d{1,7})W|(?:(\d{1,7})D)?(?:T(?:(\d{1,7})H)?(?:(\d{1,7})M)?(?:(\d{1,7})S)?)?)$',
+  );
+  static _Span? parse(_Fields fields, _IcalDate start, {_Span? fallback}) {
+    final endField = fields['DTEND']?.first;
+    if (endField != null) {
+      final end = _IcalDate.parse(endField, defaultZone: start.location?.name);
+      if (end == null || end.allDay != start.allDay) return null;
+      if (start.allDay) {
+        final days = end.wall.difference(start.wall).inDays;
+        return days > 0 ? _Span(days, Duration.zero) : null;
+      }
+      final elapsed = end.local(end.wall).difference(start.local(start.wall));
+      return elapsed.isNegative ? null : _Span(0, elapsed);
+    }
+    final raw = fields['DURATION']?.first.value.toUpperCase();
+    if (raw == null) {
+      return fallback ?? _Span(start.allDay ? 1 : 0, Duration.zero);
+    }
+    final match = _pattern.firstMatch(raw);
+    if (match == null || raw.endsWith('T')) return null;
+    int part(int n) => int.parse(match[n] ?? '0');
+    final days = part(1) * 7 + part(2);
+    final elapsed = Duration(
+      hours: part(3),
+      minutes: part(4),
+      seconds: part(5),
+    );
+    if ((days == 0 && elapsed == Duration.zero) ||
+        (start.allDay && elapsed != Duration.zero)) {
+      return null;
+    }
+    return _Span(days, elapsed);
+  }
+}
+
+class _Change {
+  const _Change(this.anchor, this.fields, this.start, this.span);
+  final DateTime anchor;
+  final _Fields fields;
+  // A cancellation can omit DTSTART.
+  final _IcalDate? start;
+  final _Span span;
+  bool get future =>
+      fields['RECURRENCE-ID']!.first.params['RANGE']?.toUpperCase() ==
+      'THISANDFUTURE';
+  int get sequence => int.tryParse(fields['SEQUENCE']?.first.value ?? '') ?? 0;
+  String get stamp => fields['DTSTAMP']?.first.value ?? '';
+}
+
+Map<DateTime, _Change> _resolveChanges(
+  List<_Fields> overrides,
+  _IcalDate start,
+  String? zone,
+  _Span span,
+) {
+  final changes = <DateTime, _Change>{};
+  for (final fields in overrides) {
+    final original = _IcalDate.parse(
+      fields['RECURRENCE-ID']?.first,
+      defaultZone: zone,
+    );
+    if (original == null) continue;
+    final anchor = start.wallOf(original);
+    final cancelled =
+        fields['STATUS']?.first.value.toUpperCase() == 'CANCELLED';
+    final replacement = cancelled
+        ? null
+        : _IcalDate.parse(fields['DTSTART']?.first, defaultZone: zone);
+    if (!cancelled && replacement == null) continue;
+    final length = replacement == null
+        ? span
+        : _Span.parse(
+            fields,
+            replacement,
+            fallback: replacement.allDay == start.allDay ? span : null,
+          );
+    if (length == null) continue;
+    final change = _Change(anchor, fields, replacement, length);
+    final previous = changes[anchor];
+    if (previous == null ||
+        change.sequence > previous.sequence ||
+        change.sequence == previous.sequence &&
+            change.stamp.compareTo(previous.stamp) >= 0) {
+      changes[anchor] = change;
+    }
+  }
+  return changes;
 }
 
 Iterable<CalendarEvent> _expand(
-  Map<String, List<_Property>> properties,
+  _Fields properties,
   CalendarRange range,
   String source,
   int color,
   int component,
+  List<_Fields> overrides,
 ) sync* {
   _Property? get(String key) => properties[key]?.firstOrNull;
   String text(String key) => _unescape(get(key)?.value ?? '');
   if (text('STATUS').toUpperCase() == 'CANCELLED') return;
   final start = _IcalDate.parse(get('DTSTART'));
   if (start == null) return;
-  final end = _IcalDate.parse(
-    get('DTEND'),
-    defaultZone: get('DTSTART')?.params['TZID'],
-  );
-  final first = start.local(start.wall);
-  final duration = end == null
-      ? Duration(days: start.allDay ? 1 : 0)
-      : end.local(end.wall).difference(first);
-  final dayCount = end == null ? 1 : end.wall.difference(start.wall).inDays;
-  if (duration.isNegative || (start.allDay && dayCount < 1)) return;
+  final span = _Span.parse(properties, start);
+  if (span == null) return;
+  final zone = get('DTSTART')?.params['TZID'];
+  final changes = _resolveChanges(overrides, start, zone, span);
+  // Invert each range shift when choosing the expansion window. A slot
+  // originally outside the view can move into it from either direction.
+  var earliest = range.start.subtract(span.estimate);
+  var horizon = range.end;
+  for (final change in changes.values) {
+    final replacement = change.start;
+    if (!change.future || replacement == null) continue;
+    final delta = replacement
+        .local(replacement.wall)
+        .difference(start.local(change.anchor));
+    final lower = range.start.subtract(delta).subtract(change.span.estimate);
+    final upper = range.end.subtract(delta);
+    if (lower.isBefore(earliest)) earliest = lower;
+    if (upper.isAfter(horizon)) horizon = upper;
+  }
   final rule = <String, String>{};
   for (final part in text('RRULE').toUpperCase().split(';')) {
     final fields = part.split('=');
@@ -297,65 +447,88 @@ Iterable<CalendarEvent> _expand(
     _Property(rule['UNTIL'] ?? '', const {}),
     defaultZone: get('DTSTART')?.params['TZID'],
   );
-  final exceptions = <int>{};
-  for (final property in properties['EXDATE'] ?? const <_Property>[]) {
-    for (final value in property.value.split(',')) {
-      final exception = _IcalDate.parse(
-        _Property(value, property.params),
-        defaultZone: get('DTSTART')?.params['TZID'],
-      );
-      if (exception != null) {
-        exceptions.add(exception.local(exception.wall).millisecondsSinceEpoch);
+  Iterable<DateTime> dates(String key) sync* {
+    for (final field in properties[key] ?? const <_Property>[]) {
+      for (final value in field.value.split(',')) {
+        final date = _IcalDate.parse(
+          _Property(value, field.params),
+          defaultZone: zone,
+        );
+        if (date != null) yield start.wallOf(date);
       }
     }
   }
+
+  final excluded = dates('EXDATE').toSet();
   final byDays = (rule['BYDAY'] ?? '')
       .split(',')
       .where(_weekdays.contains)
       .toSet();
-  final uid = text('UID');
+  final slots = <DateTime>{...dates('RDATE'), ...changes.keys};
+  final lowerBound = earliest.subtract(const Duration(days: 2));
   var count = 0;
   for (final wall in _occurrences(
     start.wall,
     rule['FREQ'],
     interval,
     byDays,
-    range.end,
-    earliest: limit == null
-        ? range.start.subtract(duration + const Duration(days: 2))
-        : null,
+    horizon,
+    earliest: limit == null ? lowerBound : null,
   )) {
-    final from = start.local(wall);
-    if (from.isAfter(range.end) ||
-        (until != null &&
-            (until.allDay
-                ? DateTime.utc(
-                    wall.year,
-                    wall.month,
-                    wall.day,
-                  ).isAfter(until.wall)
-                : from.isAfter(until.local(until.wall)))) ||
-        (limit != null && count >= limit)) {
+    if (limit != null && count >= limit) break;
+    if (until != null &&
+        (until.allDay
+            ? DateTime.utc(wall.year, wall.month, wall.day).isAfter(until.wall)
+            : start.local(wall).isAfter(until.local(until.wall)))) {
       break;
     }
+    // COUNT and UNTIL apply to the original series, before exclusions.
     count++;
-    if (exceptions.contains(from.millisecondsSinceEpoch)) continue;
-    final to = start.allDay
-        ? DateTime(from.year, from.month, from.day + dayCount)
-        : from.add(duration);
-    if (range.overlaps(from, to)) {
-      yield CalendarEvent(
-        id: '${uid.isEmpty ? component : uid}/${wall.toIso8601String()}',
-        title: text('SUMMARY'),
-        start: from,
-        end: to,
-        source: source,
-        color: color,
-        allDay: start.allDay,
-        location: text('LOCATION'),
-        description: text('DESCRIPTION'),
-      );
-    }
+    if (!wall.isBefore(lowerBound)) slots.add(wall);
+  }
+
+  final uid = text('UID');
+  final detachedId = _IcalDate.parse(get('RECURRENCE-ID'))?.wall;
+  _Change? active;
+  for (final wall in slots.toList()..sort()) {
+    final exact = changes[wall];
+    // RFC 5545 section 3.8.4.4: a separate VEVENT takes priority for
+    // its own slot. Only a new RANGE changes the remaining series.
+    if (exact?.future == true) active = exact;
+    if (exact == null && excluded.contains(wall)) continue;
+    final change = exact ?? active;
+    if (change != null && change.start == null) continue;
+    // Apply the offset in the series time zone even when the server
+    // serializes an override in UTC. Keep the exact instance as supplied.
+    final replacement = change?.start;
+    final clock =
+        replacement != null &&
+            (exact != null || replacement.allDay != start.allDay)
+        ? replacement
+        : start;
+    final shifted = change == null
+        ? wall
+        : clock.wallOf(replacement!).add(wall.difference(change.anchor));
+    final length = change?.span ?? span;
+    final from = clock.local(shifted);
+    final dayEnd = length.days == 0
+        ? from
+        : clock.local(shifted.add(Duration(days: length.days)));
+    final to = dayEnd.add(length.elapsed);
+    if (!range.overlaps(from, to)) continue;
+    String field(String name) =>
+        _unescape(change?.fields[name]?.first.value ?? get(name)?.value ?? '');
+    yield CalendarEvent(
+      id: '${uid.isEmpty ? component : uid}/${(detachedId ?? wall).toIso8601String()}',
+      title: field('SUMMARY'),
+      start: from,
+      end: to,
+      source: source,
+      color: color,
+      allDay: clock.allDay,
+      location: field('LOCATION'),
+      description: field('DESCRIPTION'),
+    );
   }
 }
 

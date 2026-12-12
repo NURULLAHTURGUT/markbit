@@ -38,6 +38,8 @@ Write in Markdown, sketch on a canvas, plan with tasks and a calendar, run code 
 ### Write
 
 - Live block editor with a slash menu, or raw Markdown source, side by side or preview only
+- Select text across blocks with the mouse or `Shift` and the arrow keys. Move blocks with `Alt+↑` and `Alt+↓`
+- Paste from web pages and Google Docs as Markdown, paste a URL over selected text to make a link, or paste spreadsheet cells into a table. `Ctrl+Shift+V` (`Cmd+Shift+V` on macOS) pastes plain text
 - Tables, math, Mermaid diagrams, callouts, covers, and inline images
 - `[[Wiki links]]`, backlinks, unlinked mentions, and a link graph
 - Tabs, split view, separate windows, and switchable workspace layouts
@@ -60,8 +62,11 @@ Write in Markdown, sketch on a canvas, plan with tasks and a calendar, run code 
 <img src="assets/onboarding/tour-organize.webp" alt="Notes overview with notebooks and tags" width="49%" align="right">
 
 - Notebooks, colored tags with icons, emoji, or monograms, and saved filters
-- Pinned and starred notes, statuses, and a recently opened list
+- Grid, list, and board views. Drag cards between status columns or use **Change status** in the card menu
+- Use **New note** at the bottom of a board column to capture titles with `Enter`. Press `Esc` to finish
+- Pinned and starred notes, saved headings, and a recently opened list
 - Templates with variables and daily notes
+- Search templates by name or content. Use the eye button to preview Markdown and expanded variables before creating a note
 - Command palette and full-text search across the library
 
 <br clear="right">
@@ -71,7 +76,8 @@ Write in Markdown, sketch on a canvas, plan with tasks and a calendar, run code 
 <img src="assets/onboarding/tour-tasks.webp" alt="Task dashboard" width="49%" align="right">
 
 - Checkbox tasks with due dates, priorities, recurring schedules, and reminders
-- A task dashboard across every note and a calendar view with daily notes
+- Capture a task in the current note, a different note, or today’s daily note from the task dashboard
+- Filter by priority and jump from a task to its checkbox in the editor
 - Events from Google Calendar, Outlook and Microsoft 365, iCloud, CalDAV, or an iCal feed
 - Send dated tasks to a Google calendar or export them as `.ics`
 
@@ -82,7 +88,12 @@ Write in Markdown, sketch on a canvas, plan with tasks and a calendar, run code 
 <img src="assets/onboarding/tour-canvas.webp" alt="Canvas with an architecture diagram" width="49%" align="right">
 
 - Infinite canvas with shapes, connectors, sticky notes, images, and note cards
-- Find items on a canvas and export it as PNG or SVG
+- Start from a brainstorm or roadmap template. Use the outline or `Ctrl+F` to locate items
+- Select notes and choose **Add to canvas** to link them. **Show section** follows a heading in the source note
+- Select a linked note card and press `Alt+Enter` to read it, follow internal links, or open it side by side
+- Convert a sticky into a note while keeping its connectors. Undo restores the sticky and keeps the new note
+- Press `Shift+F` to focus, use `←` and `→` to present sections, and press `Esc` to return
+- Export a canvas as PNG or SVG
 
 <br clear="right">
 
@@ -91,7 +102,9 @@ Write in Markdown, sketch on a canvas, plan with tasks and a calendar, run code 
 <img src="assets/onboarding/tour-ai.webp" alt="AI assistant beside a note" width="49%" align="right">
 
 - Use OpenAI, Anthropic, Gemini, OpenRouter, Mistral, and other built-in providers, any OpenAI-compatible endpoint, or a local model through Ollama or LM Studio
-- Add notes and files as context with `@`, and run commands with `/`
+- Choose a quick action to draft a prompt for a note, code file, or canvas. Edit the draft before sending
+- Use `@` to mention a note or connector, the paperclip to attach a file, or `/` at the start of a message to pick a command
+- Search the current chat and move between matching messages. The history search also checks message text
 - Review proposed edits before they are written. Ask, Read only, Plan, and Full access modes control what the assistant may do
 - Connect 47 services through the Model Context Protocol (MCP), such as Linear, Notion, Sentry, and Stripe, or add your own server. `@`-mention a connector to focus a message on its tools
 
@@ -101,7 +114,10 @@ Write in Markdown, sketch on a canvas, plan with tasks and a calendar, run code 
 
 <img src="assets/onboarding/tour-search.webp" alt="Command palette with note matches" width="49%" align="right">
 
-- Command palette for notes and commands
+- Search notes, commands, and bookmarked headings. Use `Shift+Enter` on another note to open it alongside the current one
+- On wider windows, switch between notes, bookmarks, and commands without retyping your search
+- Combine filters such as `title:"Release plan" has:open`, `heading:Design`, `body:contract`, and `task:review`
+- Find notes in the link graph and toggle canvas connections. **New canvas** turns the visible graph into editable, linked note cards
 - Rebindable keyboard shortcuts for every common action
 - Themes, accent colors, and animated ASCII or dot backdrops
 - Interface in English, Turkish, German, Spanish, French, Portuguese (Brazil), Italian, Russian, Simplified Chinese, Japanese, and Korean
@@ -184,10 +200,13 @@ Markdown previews can load web images, exported HTML can load math and diagram s
 
 | Action | Shortcut |
 | --- | --- |
-| Command palette / quick open | `Mod+K` / `Mod+P` |
+| Commands / quick open notes | `Mod+K` / `Mod+P` |
 | New note / new Python code note | `Mod+N` / `Mod+Shift+N` |
 | Find / find and replace | `Mod+F` / `Mod+H` |
-| Live / split / preview | `Mod+1` / `Mod+2` / `Mod+3` |
+| Live / split / preview / source | `Mod+1` / `Mod+2` / `Mod+3` / `Mod+4` |
+| Move block up / down | `Alt+↑` / `Alt+↓` |
+| Duplicate block | `Mod+D` |
+| Paste as plain text | `Mod+Shift+V` |
 | Cycle workspace layout | `Mod+\` |
 | Run code block | `Mod+Enter` |
 | Toggle AI assistant | `Mod+J` |

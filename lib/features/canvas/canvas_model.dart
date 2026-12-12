@@ -209,6 +209,7 @@ class CanvasNode {
     List<Offset> points = const [],
     this.image = '',
     this.noteId = '',
+    this.heading = '',
   }) : id = id ?? newId(),
        columns = List.unmodifiable(columns),
        primaryOrder = List.unmodifiable(primaryOrder),
@@ -222,6 +223,9 @@ class CanvasNode {
 
   final String id, title, description, icon, footer, footerIcon, prefix, image;
   final String noteId;
+
+  /// Opaque reference to a heading in a linked note, never its content.
+  final String heading;
   final String? parent, group;
   final CanvasKind kind;
   final Rect rect;
@@ -318,6 +322,7 @@ class CanvasNode {
     List<Offset>? points,
     String? image,
     String? noteId,
+    String? heading,
   }) => CanvasNode(
     id: id ?? this.id,
     kind: kind,
@@ -348,6 +353,7 @@ class CanvasNode {
     points: points ?? this.points,
     image: image ?? this.image,
     noteId: noteId ?? this.noteId,
+    heading: heading ?? this.heading,
   );
 
   Map<String, dynamic> toJson() => {
@@ -370,6 +376,7 @@ class CanvasNode {
     if (points.isNotEmpty) 'points': points.map(_xy).toList(),
     if (image.isNotEmpty) 'image': image,
     if (noteId.isNotEmpty) 'noteId': noteId,
+    if (heading.isNotEmpty) 'heading': heading,
   };
 
   factory CanvasNode.fromJson(Map<String, dynamic> j) {
@@ -394,6 +401,7 @@ class CanvasNode {
       prefix: _string(j['prefix']),
       image: _string(j['image']),
       noteId: _string(j['noteId']),
+      heading: _string(j['heading']),
       parent: j['parent'] as String?,
       group: j['group'] as String?,
       locked: j['locked'] == true,
@@ -549,6 +557,12 @@ class CanvasDocument {
 
   static final _nodeIndexes = Expando<Map<String, CanvasNode>>();
   static final _nodeBounds = Expando<Rect>();
+  static final _linkedNotes = Expando<Set<String>>();
+
+  Set<String> get linkedNoteIds => _linkedNotes[nodes] ??= Set.unmodifiable({
+    for (final n in nodes)
+      if (n.kind == CanvasKind.noteCard && n.noteId.isNotEmpty) n.noteId,
+  });
 
   Map<String, CanvasNode> get byId =>
       _nodeIndexes[nodes] ??= {for (final node in nodes) node.id: node};
@@ -643,17 +657,30 @@ class CanvasDocument {
   /// the stored title or persisting any of the linked note's body.
   CanvasDocument resolveNoteCards(
     CanvasNoteCardContent? Function(String) resolve,
-    String missing,
-  ) {
+    String missing, {
+    CanvasNoteCardContent? Function(String id, String heading)? resolveSection,
+  }) {
     if (!nodes.any((n) => n.kind == CanvasKind.noteCard)) return this;
-    final content = <String, CanvasNoteCardContent?>{};
+    final content = <(String, String), CanvasNoteCardContent?>{};
     return copyWith(
       nodes: nodes.map((n) {
         if (n.kind != CanvasKind.noteCard) return n;
-        final note = content.putIfAbsent(n.noteId, () => resolve(n.noteId));
+        final note = content.putIfAbsent(
+          (n.noteId, n.heading),
+          () => n.heading.isEmpty
+              ? resolve(n.noteId)
+              : resolveSection?.call(n.noteId, n.heading),
+        );
+        final source = n.heading.isEmpty || note == null
+            ? null
+            : content.putIfAbsent((n.noteId, ''), () => resolve(n.noteId));
+        final showOrigin =
+            source != null && source.title != note?.title && n.footer.isEmpty;
         return n.copyWith(
           title: note?.title,
           description: note?.snippet ?? missing,
+          footer: showOrigin ? source.title : null,
+          footerIcon: showOrigin ? 'note' : null,
         );
       }),
     );

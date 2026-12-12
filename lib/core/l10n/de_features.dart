@@ -11,4 +11,76 @@ const deFeatures = <String, String>{
   'Already used by “{action}”.': 'Bereits durch „{action}“ belegt.',
   'Reserved for “{action}”. Choose a different shortcut.':
       'Für „{action}“ reserviert. Wähle eine andere Tastenkombination.',
+  'Ask about this canvas': 'Frage zu dieser Leinwand stellen',
+  'Draw a {type} on this canvas.':
+      'Zeichne ein Diagramm vom Typ „{type}“ auf dieser Leinwand.',
+  'This note is empty.': 'Diese Notiz ist leer.',
+  'Board view': 'Board-Ansicht',
+  'Collapse': 'Einklappen',
+  'Expand': 'Ausklappen',
+  'Ctrl + Scroll': 'Strg + Mausrad',
+  'Show grid': 'Raster anzeigen',
+  'Focus mode': 'Fokusmodus',
+  'Exit focus mode': 'Fokusmodus beenden',
+  'Bookmarks': 'Lesezeichen',
+  'Bookmark heading': 'Überschrift als Lesezeichen speichern',
+  'Remove bookmark': 'Lesezeichen entfernen',
+  'Canvas outline': 'Leinwandübersicht',
+  'Double-click anywhere to write':
+      'Zum Schreiben auf eine freie Stelle doppelklicken',
+  'Note created': 'Notiz erstellt',
+  'Templates': 'Vorlagen',
+  'Convert to note': 'In Notiz umwandeln',
+  'Open note': 'Notiz öffnen',
+  'Headings': 'Überschriften',
+  'Images': 'Bilder',
+  'Last 7 days': 'Letzte 7 Tage',
+  'Priority': 'Priorität',
+  'New task': 'Neue Aufgabe',
+  'Choose an editable note and check the task text.':
+      'Wähle eine bearbeitbare Notiz und prüfe den Aufgabentext.',
+  'Date': 'Datum',
+  'Brainstorm': 'Brainstorming',
+  'Project roadmap': 'Projektfahrplan',
+  'Main idea': 'Leitidee',
+  'What problem are we solving?': 'Welches Problem lösen wir?',
+  'Questions': 'Fragen',
+  'Ideas': 'Ideen',
+  'Risks': 'Risiken',
+  'Next steps': 'Nächste Schritte',
+  'Now': 'Jetzt',
+  'Research': 'Recherche',
+  'Design': 'Design',
+  'Launch': 'Veröffentlichung',
+  'Up next': 'Als Nächstes',
+  'Show section': 'Abschnitt anzeigen',
+  'Heading not found': 'Überschrift nicht gefunden',
+  'Needs attention': 'Prüfung nötig',
+  'Add connector': 'Konnektor hinzufügen',
+  'Without connectors': 'Ohne Konnektoren',
+  'Reconnect': 'Erneut verbinden',
+  'Recent activity': 'Letzte Aktivitäten',
+  'Account or workspace label': 'Konto- oder Arbeitsbereichsbezeichnung',
+  'Reconnecting resets permanent approvals.':
+      'Beim erneuten Verbinden werden dauerhafte Freigaben zurückgesetzt.',
+  'May make changes': 'Kann Änderungen vornehmen',
+  'Use browser sign-in. Only Business and Enterprise workspace owners can create Notion MCP tokens.':
+      'Im Browser anmelden. Nur Inhaber von Business- und Enterprise-Arbeitsbereichen können Notion-MCP-Token erstellen.',
+  'No events today': 'Heute keine Termine',
+  'Plan my day around these meetings.':
+      'Plane meinen Tag rund um diese Besprechungen.',
+  'Map the project documents on this canvas.':
+      'Stelle die Projektdokumente auf dieser Leinwand dar.',
+  'Turn my open Linear issues into task checkboxes in this note.':
+      'Füge meine offenen Linear-Tickets als Aufgaben mit Kontrollkästchen in diese Notiz ein.',
+  'Find my project page in Notion and add it to this note.':
+      'Finde meine Projektseite in Notion und füge sie dieser Notiz hinzu.',
+  'Create Todoist tasks from this note.':
+      'Erstelle Todoist-Aufgaben aus dieser Notiz.',
+  'Connector unavailable in this mode. Check your selection and permissions.':
+      'Konnektor in diesem Modus nicht verfügbar. Auswahl und Berechtigungen prüfen.',
+  'Request with connectors rejected. Retry or send without connectors.':
+      'Anfrage mit Konnektoren abgelehnt. Erneut versuchen oder ohne Konnektoren senden.',
+  'Only read-only tools are available in this mode.':
+      'In diesem Modus sind nur Lesewerkzeuge verfügbar.',
 };

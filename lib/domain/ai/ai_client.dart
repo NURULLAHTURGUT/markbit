@@ -133,7 +133,6 @@ class AiClient {
   /// `reasoning`, DeepSeek-style `reasoning_content`), for the activity log.
   void Function(String text)? onReasoning;
   http.Client? _activeClient;
-  static final _modelsWithoutTools = <(String, String)>{};
 
   void close() {
     _activeClient?.close();
@@ -234,28 +233,7 @@ class AiClient {
     List<ChatMessage> messages, {
     required List<AiToolDefinition> tools,
     Object toolChoice = 'auto',
-  }) async* {
-    final key = (baseUrl.trim().replaceAll(RegExp(r'/+$'), ''), model);
-    final offered = _modelsWithoutTools.contains(key)
-        ? const <AiToolDefinition>[]
-        : tools;
-    try {
-      await for (final event in _stream(messages, offered, toolChoice)) {
-        yield event;
-      }
-    } on _ToolsRejected catch (error) {
-      if (messages.any((message) => message.role == ChatRole.tool)) {
-        throw AiException(error.message);
-      }
-      // A plain 400 can also be caused by the prompt. Cache only if the same
-      // request succeeds with the tool fields removed.
-      yield* _stream(messages, const [], null);
-      if (_modelsWithoutTools.length >= 256) {
-        _modelsWithoutTools.remove(_modelsWithoutTools.first);
-      }
-      _modelsWithoutTools.add(key);
-    }
-  }
+  }) => _stream(messages, tools, toolChoice);
 
   Stream<AiChatEvent> _stream(
     List<ChatMessage> messages,
@@ -301,7 +279,9 @@ class AiClient {
         final body = await response.stream.bytesToString().timeout(idleTimeout);
         final message = _describeError(response.statusCode, body);
         if (response.statusCode == 400 && tools.isNotEmpty) {
-          throw _ToolsRejected(message);
+          throw AiException(
+            '$message\n${trs("Request with connectors rejected. Retry or send without connectors.")}',
+          );
         }
         throw AiException(message);
       }
@@ -551,9 +531,4 @@ class AiClient {
       'hint': hint,
     }).trim();
   }
-}
-
-class _ToolsRejected implements Exception {
-  const _ToolsRejected(this.message);
-  final String message;
 }

@@ -2096,4 +2096,75 @@ const Map<String, String> itStrings = {
   'Move block up': 'Sposta blocco in alto',
   'Move block down': 'Sposta blocco in basso',
   'Duplicate block': 'Duplica blocco',
+  'Ask about this canvas': 'Chiedi informazioni su questa tela',
+  'Draw a {type} on this canvas.':
+      'Disegna un diagramma di tipo «{type}» su questa tela.',
+  'This note is empty.': 'Questa nota è vuota.',
+  'Board view': 'Vista bacheca',
+  'Collapse': 'Comprimi',
+  'Expand': 'Espandi',
+  'Ctrl + Scroll': 'Ctrl + rotellina',
+  'Show grid': 'Mostra griglia',
+  'Focus mode': 'Modalità concentrazione',
+  'Exit focus mode': 'Esci dalla modalità concentrazione',
+  'Bookmarks': 'Segnalibri',
+  'Bookmark heading': 'Aggiungi titolo ai segnalibri',
+  'Remove bookmark': 'Rimuovi segnalibro',
+  'Canvas outline': 'Struttura della tela',
+  'Double-click anywhere to write':
+      'Fai doppio clic in uno spazio vuoto per scrivere',
+  'Note created': 'Nota creata',
+  'Templates': 'Modelli',
+  'Convert to note': 'Converti in nota',
+  'Open note': 'Apri nota',
+  'Headings': 'Titoli',
+  'Images': 'Immagini',
+  'Last 7 days': 'Ultimi 7 giorni',
+  'Priority': 'Priorità',
+  'New task': 'Nuova attività',
+  'Choose an editable note and check the task text.':
+      'Scegli una nota modificabile e controlla il testo dell’attività.',
+  'Date': 'Data',
+  'Brainstorm': 'Brainstorming',
+  'Project roadmap': 'Piano del progetto',
+  'Main idea': 'Idea principale',
+  'What problem are we solving?': 'Quale problema risolviamo?',
+  'Questions': 'Domande',
+  'Ideas': 'Idee',
+  'Risks': 'Rischi',
+  'Next steps': 'Prossimi passi',
+  'Now': 'Ora',
+  'Research': 'Ricerca',
+  'Launch': 'Lancio',
+  'Up next': 'A seguire',
+  'Show section': 'Mostra sezione',
+  'Heading not found': 'Intestazione non trovata',
+  'Needs attention': 'Da verificare',
+  'Add connector': 'Aggiungi connettore',
+  'Without connectors': 'Senza connettori',
+  'Reconnect': 'Riconnetti',
+  'Recent activity': 'Attività recente',
+  'Account or workspace label': 'Etichetta account o spazio di lavoro',
+  'Reconnecting resets permanent approvals.':
+      'La riconnessione azzera le autorizzazioni permanenti.',
+  'May make changes': 'Può apportare modifiche',
+  'Use browser sign-in. Only Business and Enterprise workspace owners can create Notion MCP tokens.':
+      'Accedi dal browser. Solo i proprietari di spazi Business ed Enterprise possono creare token MCP di Notion.',
+  'No events today': 'Nessun evento oggi',
+  'Plan my day around these meetings.':
+      'Organizza la mia giornata in base a queste riunioni.',
+  'Map the project documents on this canvas.':
+      'Crea una mappa dei documenti del progetto su questa tela.',
+  'Turn my open Linear issues into task checkboxes in this note.':
+      'Aggiungi le mie attività aperte di Linear a questa nota come elenco di controllo.',
+  'Find my project page in Notion and add it to this note.':
+      'Trova la mia pagina di progetto in Notion e aggiungila a questa nota.',
+  'Create Todoist tasks from this note.':
+      'Crea attività Todoist da questa nota.',
+  'Connector unavailable in this mode. Check your selection and permissions.':
+      'Connettore non disponibile in questa modalità. Verifica selezione e autorizzazioni.',
+  'Request with connectors rejected. Retry or send without connectors.':
+      'Richiesta con connettori rifiutata. Riprova o invia senza connettori.',
+  'Only read-only tools are available in this mode.':
+      'Questa modalità consente solo strumenti di lettura.',
 };

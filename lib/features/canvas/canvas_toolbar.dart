@@ -138,6 +138,23 @@ extension _CanvasToolbar on _CanvasEditorState {
   }
 
   List<_MenuItem?> get _canvasMenu => [
+    const _MenuItem('Find on canvas', LucideIcons.search, shortcut: 'Ctrl+F'),
+    if (widget.onGraph != null)
+      const _MenuItem('Show in link graph', LucideIcons.waypoints),
+    if (!widget.readOnly)
+      _MenuItem(
+        zen ? 'Exit focus mode' : 'Focus mode',
+        zen ? LucideIcons.minimize : LucideIcons.maximize,
+        shortcut: 'Shift+F',
+      ),
+    if (!zen) ...[
+      _MenuItem('Show grid', LucideIcons.grid3x3, checked: showGrid),
+      _MenuItem('Minimap', LucideIcons.map, checked: minimap),
+      if (widget.onAi != null) const _MenuItem('AI assistant', MarkbitIcons.ai),
+      if (widget.onShare != null)
+        const _MenuItem('Export and share', LucideIcons.share),
+    ],
+    null,
     _MenuItem(
       'Snap to grid',
       LucideIcons.grid3x3,
@@ -174,9 +191,11 @@ extension _CanvasToolbar on _CanvasEditorState {
   Widget _toolbar() {
     final p = context.palette;
     Widget divider() => Container(
-      width: 1,
-      height: 20,
-      margin: const EdgeInsets.symmetric(horizontal: Sp.xs + 2),
+      width: _vertical ? 20 : 1,
+      height: _vertical ? 1 : 20,
+      margin: _vertical
+          ? const EdgeInsets.symmetric(vertical: Sp.xs)
+          : const EdgeInsets.symmetric(horizontal: Sp.xs + 2),
       color: p.separator,
     );
     Widget single(_Tool t) => _ToolButton(
@@ -218,8 +237,9 @@ extension _CanvasToolbar on _CanvasEditorState {
       Padding(
         padding: const EdgeInsets.all(Sp.xs),
         child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
+          scrollDirection: _vertical ? Axis.vertical : Axis.horizontal,
+          child: Flex(
+            direction: _vertical ? Axis.vertical : Axis.horizontal,
             mainAxisSize: MainAxisSize.min,
             spacing: 2,
             children: children,
@@ -266,9 +286,8 @@ extension _CanvasToolbar on _CanvasEditorState {
       refresh(() => flyout = family);
     }
 
-    return CompositedTransformTarget(
+    return KeyedSubtree(
       key: ValueKey('canvas-family-${family.name}'),
-      link: flyoutLinks[family]!,
       child: _ToolButton(
         key: ValueKey('canvas-tool-${current.tool.name}'),
         icon: current.icon,
@@ -333,18 +352,20 @@ extension _CanvasToolbar on _CanvasEditorState {
               ],
             ],
           );
-    return CompositedTransformFollower(
-      link: flyoutLinks[family]!,
-      targetAnchor: Alignment.bottomLeft,
-      offset: const Offset(-Sp.xs, Sp.sm + 2),
-      showWhenUnlinked: false,
+    final width = math.min(area.width - _leftInset - 24, grid ? 384.0 : 304.0);
+    if (width < 125 || area.height < 130) return null;
+    return Positioned(
+      left: _vertical ? _leftInset + 12 : (area.width - width) / 2,
+      width: width,
+      top: _vertical ? 12 : 66,
+      bottom: 12,
       child: Align(
-        alignment: Alignment.topLeft,
+        alignment: _vertical ? Alignment.centerLeft : Alignment.topCenter,
         child: TapRegion(
           onTapOutside: (_) => refresh(() => flyout = null),
           child: Container(
             key: const ValueKey('canvas-flyout'),
-            width: grid ? 4 * 88 + 3 * Sp.xs + 2 * Sp.sm + 2 : 300,
+            width: width,
             padding: const EdgeInsets.all(Sp.sm),
             decoration: BoxDecoration(
               color: p.elevated,
@@ -354,10 +375,12 @@ extension _CanvasToolbar on _CanvasEditorState {
             ),
             child: Material(
               type: MaterialType.transparency,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [header(), body],
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [header(), body],
+                ),
               ),
             ),
           ),
@@ -596,9 +619,9 @@ class _ToolButton extends StatelessWidget {
         semanticLabel: label,
         selected: active,
         builder: (context, st) {
-          final wash = p.accent.withValues(alpha: p.isDark ? .2 : .12);
+          final wash = p.accent;
           final fg = active
-              ? p.accentText
+              ? p.onAccent
               : st.hovered || open
               ? p.iconPrimary
               : p.iconSecondary;
@@ -613,9 +636,7 @@ class _ToolButton extends StatelessWidget {
               height: 34,
               decoration: BoxDecoration(
                 color: active
-                    ? (st.hovered
-                          ? p.accent.withValues(alpha: p.isDark ? .26 : .16)
-                          : wash)
+                    ? (st.hovered ? Color.lerp(wash, p.text, .09) : wash)
                     : open || st.press
                     ? p.bgTertiary
                     : st.hovered
@@ -634,7 +655,7 @@ class _ToolButton extends StatelessWidget {
                       child: CustomPaint(
                         size: const Size.square(5),
                         painter: _CornerNotch(
-                          active ? p.accentText : p.iconTertiary,
+                          active ? p.onAccent : p.iconTertiary,
                         ),
                       ),
                     ),
@@ -642,11 +663,7 @@ class _ToolButton extends StatelessWidget {
                     Positioned(
                       left: 3,
                       bottom: 3,
-                      child: Icon(
-                        LucideIcons.lock,
-                        size: 8,
-                        color: p.accentText,
-                      ),
+                      child: Icon(LucideIcons.lock, size: 8, color: p.onAccent),
                     ),
                 ],
               ),

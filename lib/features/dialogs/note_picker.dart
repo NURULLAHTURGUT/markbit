@@ -8,6 +8,10 @@ import '../../core/theme/app_palette.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/app_dialog.dart';
 import '../../core/widgets/kit/toggles.dart';
+import '../../core/widgets/kit/modal.dart';
+import '../../core/widgets/app_search_field.dart';
+import '../../core/widgets/app_icon_button.dart';
+import '../../domain/search_query.dart';
 
 Future<List<String>?> pickNotes(
   BuildContext context, {
@@ -16,9 +20,10 @@ Future<List<String>?> pickNotes(
   String? title,
   String? subtitle,
   bool showSubtitle = true,
+  bool skipLocked = false,
   String? confirmLabel,
   IconData icon = LucideIcons.libraryBig,
-}) => showDialog<List<String>>(
+}) => showAppDialog<List<String>>(
   context: context,
   builder: (_) => NotePicker(
     selected: selected,
@@ -26,6 +31,7 @@ Future<List<String>?> pickNotes(
     title: title,
     subtitle: subtitle,
     showSubtitle: showSubtitle,
+    skipLocked: skipLocked,
     confirmLabel: confirmLabel,
     icon: icon,
   ),
@@ -39,6 +45,7 @@ class NotePicker extends ConsumerStatefulWidget {
     this.title,
     this.subtitle,
     this.showSubtitle = true,
+    this.skipLocked = false,
     this.confirmLabel,
     this.icon = LucideIcons.libraryBig,
   });
@@ -46,7 +53,7 @@ class NotePicker extends ConsumerStatefulWidget {
   final String? exclude;
   final String? title;
   final String? subtitle;
-  final bool showSubtitle;
+  final bool showSubtitle, skipLocked;
   final String? confirmLabel;
   final IconData icon;
   @override
@@ -56,16 +63,43 @@ class NotePicker extends ConsumerStatefulWidget {
 class _NotePickerState extends ConsumerState<NotePicker> {
   late final Set<String> _selected = widget.selected.toSet();
   String _query = '';
+  final _controller = TextEditingController();
+  final _focus = FocusNode();
+  @override
+  void dispose() {
+    _controller.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final lib = ref.watch(libraryProvider);
+    bool allowed(String id) {
+      final note = lib.notes[id];
+      return note != null &&
+          !note.trashed &&
+          id != widget.exclude &&
+          !(widget.skipLocked && note.isLocked);
+    }
+
+    final selected = _selected.where(allowed).toList();
+    void toggle(String id) {
+      setState(() {
+        if (!_selected.remove(id) && selected.length < 8) _selected.add(id);
+      });
+    }
+
     final notes =
         lib.notes.values
             .where(
               (n) =>
-                  !n.trashed &&
-                  n.id != widget.exclude &&
-                  n.displayTitle.toLowerCase().contains(_query),
+                  allowed(n.id) &&
+                  (_query.isEmpty ||
+                      foldSearch(n.displayTitle).contains(_query) ||
+                      foldSearch(
+                        lib.notebookPath(n.notebookId),
+                      ).contains(_query)),
             )
             .toList()
           ..sort((a, b) => a.displayTitle.compareTo(b.displayTitle));
@@ -77,25 +111,63 @@ class _NotePickerState extends ConsumerState<NotePicker> {
           ? (widget.subtitle ??
                 context.tr('Up to 8 notes. Only selected sources are sent.'))
           : null,
-      width: 540,
-      height: 560,
+      width: 640,
+      height: 580,
       scrollable: false,
       bodyPadding: const EdgeInsets.fromLTRB(Sp.lg, Sp.md, Sp.lg, Sp.md),
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          TextField(
+          AppSearchField(
+            controller: _controller,
+            focusNode: _focus,
+            primary: true,
             autofocus: true,
-            onChanged: (v) => setState(() => _query = v.toLowerCase()),
-            decoration: InputDecoration(
-              prefixIcon: Icon(
-                LucideIcons.search,
-                size: 18,
-                color: p.textMuted,
-              ),
-              hintText: context.tr('Search your notes'),
-            ),
+            onChanged: (v) => setState(() => _query = foldSearch(v.trim())),
+            onSubmitted: (_) {
+              if (notes.length == 1) toggle(notes.single.id);
+              _focus.requestFocus();
+            },
+            hint: context.tr('Search your notes'),
+            trailing: _query.isEmpty
+                ? null
+                : AppIconButton(
+                    icon: LucideIcons.x,
+                    tooltip: context.tr('Clear search'),
+                    onPressed: () {
+                      _controller.clear();
+                      _focus.requestFocus();
+                      setState(() => _query = '');
+                    },
+                  ),
           ),
+          if (selected.isNotEmpty) ...[
+            const SizedBox(height: Sp.md),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                spacing: Sp.xs,
+                children: [
+                  for (final id in selected)
+                    InputChip(
+                      key: ValueKey('source-chip-$id'),
+                      label: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 165),
+                        child: Text(
+                          lib.notes[id]!.displayTitle,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      deleteIcon: const Icon(LucideIcons.x, size: 13),
+                      deleteButtonTooltipMessage: context.tr('Remove'),
+                      onDeleted: () => toggle(id),
+                    ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: Sp.sm),
           Expanded(
             child: notes.isEmpty
@@ -108,27 +180,25 @@ class _NotePickerState extends ConsumerState<NotePicker> {
                     itemBuilder: (ctx, i) {
                       final n = notes[i];
                       final checked = _selected.contains(n.id);
-                      void toggle() => setState(() {
-                        if (!checked) {
-                          if (_selected.length < 8) _selected.add(n.id);
-                        } else {
-                          _selected.remove(n.id);
-                        }
-                      });
-                      return DialogListItem(
-                        selected: checked,
-                        leading: SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: AppCheckbox(
-                            value: checked,
-                            onChanged: (_) => toggle(),
+                      final enabled = checked || selected.length < 8;
+                      return Opacity(
+                        opacity: enabled ? 1 : .52,
+                        child: DialogListItem(
+                          key: ValueKey('source-row-${n.id}'),
+                          selected: checked,
+                          leading: SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: AppCheckbox(
+                              value: checked,
+                              onChanged: enabled ? (_) => toggle(n.id) : null,
+                            ),
                           ),
+                          title: Text(n.displayTitle),
+                          subtitle: Text(lib.notebookPath(n.notebookId)),
+                          trailing: const SizedBox.shrink(),
+                          onTap: enabled ? () => toggle(n.id) : null,
                         ),
-                        title: Text(n.displayTitle),
-                        subtitle: Text(lib.notebookPath(n.notebookId)),
-                        trailing: const SizedBox.shrink(),
-                        onTap: toggle,
                       );
                     },
                   ),
@@ -136,13 +206,13 @@ class _NotePickerState extends ConsumerState<NotePicker> {
         ],
       ),
       footerLeading: Text(
-        '${_selected.length}/8',
+        '${selected.length}/8',
         style: TextStyle(color: p.textFaint, fontSize: Fs.small),
       ),
       actions: [
         const DialogCancelButton(),
         FilledButton(
-          onPressed: () => Navigator.pop(context, _selected.toList()),
+          onPressed: () => Navigator.pop(context, selected),
           child: Text(widget.confirmLabel ?? context.tr('Apply')),
         ),
       ],

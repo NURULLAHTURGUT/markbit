@@ -748,16 +748,18 @@ class ComposerStatusTab extends StatelessWidget {
         children: [
           Icon(LucideIcons.notebookPen, size: 12, color: p.textMuted),
           const SizedBox(width: 4),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 160),
-            child: Text(
-              noteTitle.isEmpty ? context.tr('This note') : noteTitle,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: p.textMuted,
-                fontSize: Fs.micro,
-                fontWeight: FontWeight.w500,
+          Flexible(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 160),
+              child: Text(
+                noteTitle.isEmpty ? context.tr('This note') : noteTitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: p.textMuted,
+                  fontSize: Fs.micro,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
             ),
           ),

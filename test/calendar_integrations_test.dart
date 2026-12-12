@@ -36,6 +36,124 @@ void main() {
   List<CalendarEvent> parse(String input) =>
       parseIcal(_feed(input), range, source: 'Team', color: 0xff123456);
 
+  test(
+    'feed address is migrated, verified before saving and removed securely',
+    () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      const key = 'calendar_integrations_v1';
+      const secret = 'https://example.org/private.ics?code=secret';
+      SharedPreferences.setMockInitialValues({
+        key: jsonEncode({
+          'subscriptions': [
+            {'id': 'ical/legacy', 'name': 'Private', 'url': secret, 'color': 1},
+          ],
+        }),
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final client = MockClient(
+        (r) async => r.url.toString() == secret
+            ? http.Response(_feed(''), 200)
+            : http.Response('unavailable', 503),
+      );
+      final sync = CalendarSync(prefs, client, () => []);
+      addTearDown(sync.dispose);
+      await sync.syncNow();
+      expect(sync.errors, isEmpty);
+      expect(prefs.getString(key), isNot(contains('private.ics')));
+      const secure = FlutterSecureStorage();
+      expect((await secure.readAll()).values, contains(secret));
+      expect(
+        await sync.addSubscription(
+          'Failed',
+          Uri.parse('https://example.org/broken'),
+          0,
+        ),
+        isFalse,
+      );
+      expect(
+        await sync.addSubscription(
+          'Replace',
+          Uri.parse('https://example.org/broken'),
+          0,
+          replaceId: 'ical/legacy',
+        ),
+        isFalse,
+      );
+      expect(sync.subscriptions.single.name, 'Private');
+      await sync.removeSubscription('ical/legacy');
+      expect((await secure.readAll()).values, isNot(contains(secret)));
+      expect(sync.subscriptions, isEmpty);
+    },
+  );
+
+  test('disconnecting Google keeps Outlook visibility after restart', () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({
+      'calendar_integrations_v1': jsonEncode({
+        'connected': true,
+        'hidden': ['account/outlook/personal', 'google-id'],
+      }),
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final client = MockClient((_) async => http.Response('', 503));
+    final sync = CalendarSync(
+      prefs,
+      client,
+      () => [],
+      tokenStore: _TokenStore(null),
+    );
+    await sync.disconnect();
+    sync.dispose();
+    final reopened = CalendarSync(prefs, client, () => []);
+    expect(reopened.connected, isFalse);
+    expect(reopened.isVisible('google-id'), isTrue);
+    expect(
+      reopened.isAccountCalendarVisible(
+        CalendarAccountKind.outlook,
+        'personal',
+      ),
+      isFalse,
+    );
+    reopened.dispose();
+  });
+
+  test(
+    'distant dates fetch more events and preserve the current agenda',
+    () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final client = MockClient(
+        (_) async => http.Response(
+          _feed('''BEGIN:VEVENT
+UID:near
+DTSTART;VALUE=DATE:20260404
+SUMMARY:Near
+END:VEVENT
+BEGIN:VEVENT
+UID:far
+DTSTART;VALUE=DATE:20280604
+SUMMARY:Far
+END:VEVENT'''),
+          200,
+        ),
+      );
+      final sync = CalendarSync(prefs, client, () => [], now: () => now);
+      addTearDown(sync.dispose);
+      await sync.addSubscription(
+        'Team',
+        Uri.parse('https://example.org/private'),
+        0,
+      );
+      expect(sync.events.single.title, 'Near');
+      sync.showDate(DateTime(2028, 6));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      expect(sync.events.map((e) => e.title), unorderedEquals(['Near', 'Far']));
+      await sync.clearForDataReset();
+      expect(await const FlutterSecureStorage().readAll(), isEmpty);
+    },
+  );
+
   test('ICS preserves floating all-day ranges and unescapes folded text', () {
     final events = parse(r'''
 BEGIN:VEVENT
@@ -348,10 +466,80 @@ END:VEVENT''');
   );
 
   test(
+    'an ICS range edit replaces cached times and survives an offline restart',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      var changed = false, offline = false;
+      final client = MockClient((_) async {
+        if (offline) return http.Response('offline', 503);
+        final feed = _feed(
+          [
+            '''BEGIN:VEVENT
+UID:team
+DTSTART:20260601T100000Z
+DURATION:PT1H
+RRULE:FREQ=WEEKLY;COUNT=5
+SUMMARY:Weekly
+END:VEVENT''',
+            if (changed)
+              '''BEGIN:VEVENT
+UID:team
+RECURRENCE-ID;RANGE=THISANDFUTURE:20260615T100000Z
+DTSTART:20260615T140000Z
+END:VEVENT''',
+          ].join('\n'),
+        );
+        return http.Response(feed, 200);
+      });
+      CalendarSync open() => CalendarSync(
+        prefs,
+        client,
+        () => [],
+        now: () => DateTime(2026, 6, 1),
+      );
+      final sync = open();
+      await sync.addSubscription(
+        'Team',
+        Uri.parse('https://calendar.example.test/events.ics'),
+        0,
+      );
+      final ids = sync.events.map((e) => e.id).toList();
+      expect(ids, hasLength(5));
+      expect(sync.events.every((e) => e.start.toUtc().hour == 10), isTrue);
+      changed = true;
+      await sync.syncNow();
+      expect(sync.errors, isEmpty);
+      void verify(CalendarSync calendar) {
+        expect(calendar.events.map((e) => e.start.toUtc().hour), [
+          10,
+          10,
+          14,
+          14,
+          14,
+        ]);
+        expect(calendar.events.map((e) => e.id), ids);
+        expect(calendar.events.last.end.toUtc(), DateTime.utc(2026, 6, 29, 15));
+      }
+
+      verify(sync);
+      sync.dispose();
+      offline = true;
+      final reopened = open();
+      addTearDown(reopened.dispose);
+      await reopened.syncNow();
+      expect(reopened.errors, contains(reopened.subscriptions.single.id));
+      verify(reopened);
+    },
+  );
+
+  test(
     'failed feed refresh retains the last good events across restart',
     () async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
+      FlutterSecureStorage.setMockInitialValues({});
       var offline = false;
       final client = MockClient(
         (_) async => offline

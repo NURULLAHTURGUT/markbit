@@ -6,6 +6,7 @@ import 'package:markbit/application/providers.dart';
 import 'package:markbit/domain/ai/ai_client.dart';
 import 'package:markbit/domain/ai/ai_note_edit.dart';
 import 'package:markbit/features/ai/ai_panel.dart';
+import 'package:markbit/features/ai/ai_cover.dart';
 import 'package:markbit/core/theme/app_palette.dart';
 import 'package:markbit/core/theme/app_theme.dart';
 // ignore: deprecated_member_use
@@ -104,6 +105,30 @@ void main() {
     );
   });
   tearDown(() => container.dispose());
+
+  testWidgets('user attached images are decoded and stored as PNG covers', (
+    tester,
+  ) async {
+    final images = await tester.runAsync(() async {
+      final art = [
+        for (final cover in AiCover.values)
+          if (cover != AiCover.remove && cover != AiCover.attachment)
+            await AiCoverArt.png(cover),
+      ];
+      return [
+        ...art,
+        await AiCoverArt.png(AiCover.attachment, attachment: art.last),
+      ];
+    });
+    expect(images, hasLength(6));
+    for (final data in images!) {
+      expect(base64Decode(data).take(8), [137, 80, 78, 71, 13, 10, 26, 10]);
+    }
+    await expectLater(
+      AiCoverArt.png(AiCover.attachment),
+      throwsFormatException,
+    );
+  });
 
   String patch(List<Map<String, String>> edits) => jsonEncode({
     'operation': 'patch',
@@ -480,50 +505,219 @@ void main() {
     },
   );
 
+  test(
+    'title and cover use separate fields, preserving body and checking edited fields only',
+    () {
+      const header = (title: 'Old', coverImage: 'old-cover');
+      final data = {
+        'operation': 'metadata',
+        'title': 'Daily plan',
+        'summary': 'Rename note',
+      };
+      final json = jsonEncode(data);
+      expect(parseAiNoteEdit(json, 'Body'), isNull);
+      final edit = parseAiNoteEdit(json, 'Body', header: header)!.edit;
+      expect(edit.applyTo('Body'), 'Body');
+      expect(edit.matchesHeader((title: 'Old', coverImage: null)), isTrue);
+      expect(
+        edit.matchesHeader((title: 'Renamed', coverImage: 'old-cover')),
+        isFalse,
+      );
+      expect(AiNoteEdit.fromJson(edit.toJson())!.title, 'Daily plan');
+      for (final invalid in [
+        {'content': '# Heading'},
+        {'title': 'Title\nBody'},
+        {'title': ''},
+        {'cover': 'file:///secrets'},
+        {'cover': 'https://example.org/photo.png'},
+        {'cover': 'attachment'},
+      ]) {
+        expect(
+          parseAiNoteEdit(
+            jsonEncode({...data, ...invalid}),
+            'Body',
+            header: header,
+          ),
+          isNull,
+        );
+      }
+      final combined = parseAiNoteEdit(
+        jsonEncode({
+          ...data,
+          'operation': 'append',
+          'content': 'Walk',
+          'cover': 'attachment',
+        }),
+        'Body',
+        header: header,
+        hasImage: true,
+      )!.edit;
+      expect(combined.applyTo('Body'), 'Body\n\nWalk');
+      expect(combined.cover, AiCover.attachment);
+      expect(combined.matchesHeader((title: 'Old', coverImage: null)), isFalse);
+      expect(
+        AiNoteEdit.fromJson(combined.toJson())!.matchesHeader(header),
+        isTrue,
+      );
+    },
+  );
+
+  Future<(ProviderContainer, _Repository, _Client, String)> mountEditor(
+    WidgetTester tester, {
+    String body = 'Original',
+    String title = 'Tasks',
+  }) async {
+    tester.view.physicalSize = const Size(1500, 950);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final prefs = await SharedPreferences.getInstance();
+    final repository = _Repository();
+    final client = _Client();
+    final app = ProviderContainer(
+      overrides: [
+        sharedPrefsProvider.overrideWithValue(prefs),
+        libraryRepositoryProvider.overrideWithValue(repository),
+        aiModelsProvider.overrideWith((ref) async => []),
+        aiClientFactoryProvider.overrideWithValue((_, _) => client),
+        initialLibraryProvider.overrideWithValue(
+          LibrarySnapshot(
+            notes: [],
+            notebooks: const [
+              Notebook(id: 'inbox', name: 'General', isInbox: true),
+            ],
+            tags: [],
+            templates: [],
+            isFresh: false,
+          ),
+        ),
+      ],
+    );
+    final note = app
+        .read(libraryProvider.notifier)
+        .createNote(body: body, title: title);
+    app.read(openNoteProvider.notifier).open(note.id);
+    app.read(notesOverviewProvider.notifier).set(false);
+    app.read(aiPanelVisibleProvider.notifier).set(true);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(container: app, child: const MarkbitApp()),
+    );
+    await tester.pumpAndSettle();
+    return (app, repository, client, note.id);
+  }
+
+  testWidgets(
+    'editor applies a title and real PNG cover to an empty note and can undo both',
+    (tester) async {
+      final (app, repository, client, id) = await mountEditor(
+        tester,
+        body: '',
+        title: '',
+      );
+      addTearDown(app.dispose);
+      Note note() => app.read(noteProvider(id))!;
+      await tester.enterText(
+        find.byKey(const ValueKey('ai-input')),
+        'Add a title and cover',
+      );
+      await tester.pump();
+      await tester.tap(find.byTooltip('Send'));
+      expect(
+        client.messages.any((m) => m.content.contains(aiHeaderInstructions)),
+        isTrue,
+      );
+      client.response.data!(
+        jsonEncode({
+          'operation': 'metadata',
+          'title': 'Mountain walks',
+          'cover': 'mountains',
+          'summary': 'Add a title and cover',
+        }),
+      );
+      client.response.done!();
+      await tester.pumpAndSettle();
+      expect(note().title, isEmpty);
+      expect(note().coverImage, isNull);
+      final apply = find.byKey(const ValueKey('ai-review-edit'));
+      await tester.ensureVisible(apply);
+      await tester.pumpAndSettle();
+      await tester.tap(apply);
+      for (var i = 0; i < 50 && note().coverImage == null; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+      expect(note().title, 'Mountain walks');
+      expect(note().body, isEmpty);
+      expect(base64Decode(note().coverImage!).take(8), [
+        137,
+        80,
+        78,
+        71,
+        13,
+        10,
+        26,
+        10,
+      ]);
+      expect(repository.saved[id]!.coverImage, note().coverImage);
+      expect(repository.saved[id]!.title, 'Mountain walks');
+      final undo = find.byKey(const ValueKey('ai-edit-undo'));
+      await tester.ensureVisible(undo);
+      await tester.pumpAndSettle();
+      await tester.tap(undo);
+      await tester.pumpAndSettle();
+      expect(note().title, isEmpty);
+      expect(note().body, isEmpty);
+      expect(note().coverImage, isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'full access writes a combined edit and never overwrites a later manual rename on undo',
+    (tester) async {
+      final (app, repository, client, id) = await mountEditor(tester);
+      addTearDown(app.dispose);
+      await tester.tap(find.byKey(const ValueKey('ai-permission')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('ai-permission-full')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('ai-input')),
+        'Rename and add a paragraph',
+      );
+      await tester.pump();
+      await tester.tap(find.byTooltip('Send'));
+      client.response.data!(
+        jsonEncode({
+          'operation': 'append',
+          'title': 'New plan',
+          'content': 'Walk',
+          'summary': 'Rename and add a paragraph',
+        }),
+      );
+      client.response.done!();
+      await tester.pumpAndSettle();
+      expect(repository.saved[id]!.body, 'Original\n\nWalk');
+      expect(repository.saved[id]!.title, 'New plan');
+      app.read(libraryProvider.notifier).updateContent(id, title: 'Manual');
+      await tester.pumpAndSettle();
+      final undo = find.byKey(const ValueKey('ai-edit-undo'));
+      await tester.ensureVisible(undo);
+      await tester.pumpAndSettle();
+      await tester.tap(undo);
+      await tester.pumpAndSettle();
+      expect(app.read(noteProvider(id))!.title, 'Manual');
+      expect(app.read(noteProvider(id))!.body, 'Original\n\nWalk');
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets(
     'approval writes through the real editor and task boxes update the persisted note',
     (tester) async {
-      tester.view.physicalSize = const Size(1500, 950);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      final prefs = await SharedPreferences.getInstance();
-      final repository = _Repository();
-      final client = _Client();
-      final app = ProviderContainer(
-        overrides: [
-          sharedPrefsProvider.overrideWithValue(prefs),
-          libraryRepositoryProvider.overrideWithValue(repository),
-          aiModelsProvider.overrideWith((ref) async => []),
-          aiClientFactoryProvider.overrideWithValue((_, _) => client),
-          initialLibraryProvider.overrideWithValue(
-            LibrarySnapshot(
-              notes: [
-                Note(
-                  id: 'integration',
-                  title: 'Tasks',
-                  body: 'Original',
-                  notebookId: 'inbox',
-                  createdAt: DateTime(2026),
-                  updatedAt: DateTime(2026),
-                ),
-              ],
-              notebooks: const [
-                Notebook(id: 'inbox', name: 'General', isInbox: true),
-              ],
-              tags: [],
-              templates: [],
-              isFresh: false,
-            ),
-          ),
-        ],
-      );
-      app.read(openNoteProvider.notifier).open('integration');
-      app.read(notesOverviewProvider.notifier).set(false);
-      app.read(aiPanelVisibleProvider.notifier).set(true);
-      await tester.pumpWidget(
-        UncontrolledProviderScope(container: app, child: const MarkbitApp()),
-      );
-      await tester.pumpAndSettle();
+      final (app, repository, client, id) = await mountEditor(tester);
       await tester.enterText(
         find.byKey(const ValueKey('ai-input')),
         'Write five tasks',
@@ -535,21 +729,18 @@ void main() {
       );
       client.response.done!();
       await tester.pumpAndSettle();
-      expect(app.read(noteProvider('integration'))!.body, 'Original');
+      expect(app.read(noteProvider(id))!.body, 'Original');
       await tester.ensureVisible(find.byKey(const ValueKey('ai-review-edit')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('ai-review-edit')));
       await tester.pumpAndSettle();
-      expect(app.read(noteProvider('integration'))!.body, 'Original\n\n$tasks');
-      expect(repository.saved['integration']!.body, 'Original\n\n$tasks');
+      expect(app.read(noteProvider(id))!.body, 'Original\n\n$tasks');
+      expect(repository.saved[id]!.body, 'Original\n\n$tasks');
       expect(find.byType(AppCheckbox), findsNWidgets(5));
       await tester.tap(find.byType(AppCheckbox).first);
       await tester.pumpAndSettle();
-      expect(
-        app.read(noteProvider('integration'))!.body,
-        contains('- [x] Task one'),
-      );
-      expect(repository.saved['integration']!.body, contains('- [x] Task one'));
+      expect(app.read(noteProvider(id))!.body, contains('- [x] Task one'));
+      expect(repository.saved[id]!.body, contains('- [x] Task one'));
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
       app.dispose();

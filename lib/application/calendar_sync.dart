@@ -151,6 +151,61 @@ class CalendarSync extends ChangeNotifier {
   bool get busy => _active != null;
   bool get waitingForBrowser => _waiting != null;
   bool get connected => _connected;
+  bool get hasConnections =>
+      connected || _accounts.isNotEmpty || _subscriptions.isNotEmpty;
+  Iterable<CalendarAccountKind> get accountKinds => _accounts.keys;
+  static const feedError = 'new-feed';
+  final _legacyUrls = <String, Uri>{};
+  final _lastSync = <String, DateTime>{};
+  DateTime? lastSync(String id) => _lastSync[id];
+  String _feedKey(String id) => 'calendar_feed_v1_${id.replaceAll('/', '_')}';
+  DateTime? _viewDate;
+  Timer? _navigation;
+  int _navigationId = 0;
+  void endNavigation() {
+    _navigationId++;
+    _navigation?.cancel();
+    _viewDate = null;
+  }
+
+  // Keep the current agenda available when browsing a distant month.
+  Future<List<CalendarEvent>> _fetch(String key, CalendarSource source) async {
+    final base = CalendarRange.around(_now());
+    final view = _viewDate;
+    if (view == null) return source.fetchEvents(base);
+    final extra = CalendarRange.around(view);
+    final distant = await source.fetchEvents(extra);
+    final ids = distant.map((e) => e.id).toSet();
+    return [
+      ...distant,
+      for (final e in _events[key] ?? const <CalendarEvent>[])
+        if (!ids.contains(e.id) &&
+            base.overlaps(e.start, e.end) &&
+            !extra.overlaps(e.start, e.end))
+          e,
+    ];
+  }
+
+  void showDate(DateTime date) {
+    final request = ++_navigationId;
+    _navigation?.cancel();
+    if (_disposed || _suspended || !hasConnections) return;
+    bool covers(DateTime anchor) =>
+        (date.year * 12 + date.month - anchor.year * 12 - anchor.month).abs() <=
+        2;
+    final home = covers(_now());
+    if (home && _viewDate == null ||
+        !home && _viewDate != null && covers(_viewDate!)) {
+      return;
+    }
+    _navigation = Timer(const Duration(milliseconds: 250), () async {
+      await _active?.future;
+      if (_disposed || _suspended || request != _navigationId) return;
+      _viewDate = home ? null : date;
+      await syncNow(navigation: true);
+    });
+  }
+
   bool get disconnectPending => _disconnectPending;
   bool get googleCanPush => _googleCanPush;
   String get clientId => _clientId;
@@ -222,9 +277,16 @@ class CalendarSync extends ChangeNotifier {
           json['googleSyncedAt'] as String? ?? '',
         );
         _calendars = _readList(json['calendars'], GoogleCalendarInfo.fromJson);
-        _subscriptions.addAll(
-          _readList(json['subscriptions'], IcalSubscription.fromJson),
-        );
+        for (final row
+            in (json['subscriptions'] as List? ?? const []).whereType<Map>()) {
+          final s = IcalSubscription.fromJson(Map<String, dynamic>.from(row));
+          if (row['url'] != null) _legacyUrls[s.id] = s.url;
+          _subscriptions.add(s);
+        }
+        for (final entry in (json['lastSync'] as Map? ?? const {}).entries) {
+          final stamp = DateTime.tryParse(entry.value.toString());
+          if (stamp != null) _lastSync[entry.key as String] = stamp;
+        }
         _hidden.addAll((json['hidden'] as List? ?? []).cast<String>());
         for (final entry in (json['mapping'] as Map? ?? {}).entries) {
           _mapping[entry.key as String] = {
@@ -254,6 +316,14 @@ class CalendarSync extends ChangeNotifier {
       ];
 
   Future<void> _save() async {
+    // Commit metadata only after all old addresses are safely stored.
+    for (final entry in _legacyUrls.entries) {
+      await _secure.write(
+        key: _feedKey(entry.key),
+        value: entry.value.toString(),
+      );
+    }
+    _legacyUrls.clear();
     final saved = await _prefs.setString(
       _key,
       jsonEncode({
@@ -272,6 +342,9 @@ class CalendarSync extends ChangeNotifier {
         'googleSyncedAt': _googleSyncedAt?.toIso8601String(),
         'calendars': [for (final c in _calendars) c.toJson()],
         'subscriptions': [for (final s in _subscriptions) s.toJson()],
+        'lastSync': {
+          for (final e in _lastSync.entries) e.key: e.value.toIso8601String(),
+        },
         'hidden': _hidden.toList(),
         'mapping': {
           for (final calendar in _mapping.entries)
@@ -496,7 +569,7 @@ class CalendarSync extends ChangeNotifier {
     _disconnectPending = false;
     _pushTarget = null;
     _calendars = [];
-    _hidden.clear();
+    _hidden.removeWhere((id) => !id.startsWith('account/'));
     _googleSyncedAt = null;
     _events.removeWhere((key, _) => key.startsWith('google/'));
     // Keep this device's mappings for a later reconnection to the same calendar.
@@ -685,6 +758,7 @@ class CalendarSync extends ChangeNotifier {
         _accounts.remove(kind);
         final prefix = _accountKey(kind, '');
         _hidden.removeWhere((key) => key.startsWith(prefix));
+        _lastSync.remove(kind.name);
         _events.removeWhere((key, _) => key.startsWith(prefix));
         await _save();
         await _saveCache();
@@ -706,17 +780,13 @@ class CalendarSync extends ChangeNotifier {
       api = CalDavApi(_client, account.endpoint!, account.label, password);
     }
     final calendars = await api.calendars();
-    final range = CalendarRange.around(_now());
     var failed = false;
     for (final calendar in calendars) {
       if (_disposed) return;
       final key = _accountKey(kind, calendar.id);
       if (!isVisible(key)) continue;
       try {
-        _events[key] = await AccountCalendarSource(
-          calendar,
-          api,
-        ).fetchEvents(range);
+        _events[key] = await _fetch(key, AccountCalendarSource(calendar, api));
       } on Exception {
         failed = true;
       }
@@ -728,6 +798,7 @@ class CalendarSync extends ChangeNotifier {
     _events.removeWhere(
       (key, _) => key.startsWith(prefix) && !keys.contains(key),
     );
+    if (!failed) _lastSync[kind.name] = _now();
     _accounts[kind] = ConnectedCalendarAccount(
       account.label,
       calendars,
@@ -742,29 +813,58 @@ class CalendarSync extends ChangeNotifier {
     }
   }
 
-  Future<void> addSubscription(
+  Future<bool> addSubscription(
     String name,
     Uri url,
     int color, {
     IcalProvider? provider,
+    String? replaceId,
   }) async {
-    final s = IcalSubscription(
-      'ical/${oauthRandomString()}',
-      name.trim(),
-      url,
-      color,
-      provider: provider,
-    );
-    await _run(s.id, () async {
+    var added = false;
+    await _run(feedError, () async {
+      final old = replaceId == null
+          ? null
+          : _subscriptions.firstWhere((e) => e.id == replaceId);
+      final s = IcalSubscription(
+        'ical/${oauthRandomString()}',
+        name.trim(),
+        url,
+        color,
+        provider: provider,
+      );
+      final events = await _fetch(s.id, IcalSource(s, _client));
+      await _secure.write(key: _feedKey(s.id), value: url.toString());
       _subscriptions.add(s);
-      await _save();
-      await _syncIcal(s);
+      if (old != null) _subscriptions.remove(old);
+      _lastSync[s.id] = _now();
+      try {
+        await _save();
+      } catch (_) {
+        _subscriptions.remove(s);
+        _lastSync.remove(s.id);
+        if (old != null) _subscriptions.add(old);
+        await _secure.delete(key: _feedKey(s.id));
+        rethrow;
+      }
+      _events[s.id] = events;
+      added = true;
+      if (old != null) {
+        _events.remove(old.id);
+        _errors.remove(old.id);
+        _lastSync.remove(old.id);
+        await _secure.delete(key: _feedKey(old.id));
+      }
       await _saveCache();
     });
+    return added;
   }
 
   Future<void> removeSubscription(String id) => _run(id, () async {
-    _subscriptions.removeWhere((s) => s.id == id);
+    final s = _subscriptions.firstWhere((e) => e.id == id);
+    await _secure.delete(key: _feedKey(s.id));
+    _legacyUrls.remove(id);
+    _subscriptions.remove(s);
+    _lastSync.remove(id);
     _events.remove(id);
     await _save();
     await _saveCache();
@@ -776,6 +876,7 @@ class CalendarSync extends ChangeNotifier {
       await _save();
     } else {
       await _syncIcal(s);
+      await _save();
     }
     await _saveCache();
   });
@@ -783,54 +884,67 @@ class CalendarSync extends ChangeNotifier {
   Future<void> syncGoogle() =>
       _disconnectPending ? disconnect() : _run(googleError, _syncGoogle);
 
-  Future<void> syncNow() => _run(googleError, () async {
-    if (_connected) {
-      try {
-        if (_disconnectPending) {
-          await _disconnectGoogle();
-        } else {
-          await _syncGoogle();
+  Future<void> syncNow({bool navigation = false}) =>
+      _run(googleError, () async {
+        if (_legacyUrls.isNotEmpty) await _save();
+        if (_connected) {
+          try {
+            if (_disconnectPending) {
+              await _disconnectGoogle();
+            } else {
+              await _syncGoogle(push: !navigation);
+            }
+          } on GoogleOAuthException catch (e) {
+            _errors[googleError] = e.message;
+          } catch (_) {
+            _errors[googleError] = 'Google Calendar could not sync.';
+          }
         }
-      } on GoogleOAuthException catch (e) {
-        _errors[googleError] = e.message;
-      } catch (_) {
-        _errors[googleError] = 'Google Calendar could not sync.';
-      }
-    }
-    for (final s in _subscriptions) {
-      if (_disposed) return;
-      try {
-        await _syncIcal(s);
-        _errors.remove(s.id);
-      } catch (_) {
-        _errors[s.id] = 'Could not sync the calendar feed.';
-      }
-    }
-    for (final kind in _accounts.keys.toList()) {
-      if (_disposed) return;
-      try {
-        await _syncAccount(kind);
-        _errors.remove(kind.name);
-      } on CalendarConnectionException catch (error) {
-        _errors[kind.name] = error.message;
-      } catch (_) {
-        _errors[kind.name] = 'Some account calendars could not sync.';
-      }
-    }
-    if (_subscriptions.isNotEmpty) await _saveCache();
-  });
+        for (final s in _subscriptions) {
+          if (_disposed) return;
+          try {
+            await _syncIcal(s);
+            _errors.remove(s.id);
+          } catch (_) {
+            _errors[s.id] = 'Could not sync the calendar feed.';
+          }
+        }
+        for (final kind in _accounts.keys.toList()) {
+          if (_disposed) return;
+          try {
+            await _syncAccount(kind);
+            _errors.remove(kind.name);
+          } on CalendarConnectionException catch (error) {
+            _errors[kind.name] = error.message;
+          } catch (_) {
+            _errors[kind.name] = 'Some account calendars could not sync.';
+          }
+        }
+        if (_subscriptions.isNotEmpty) {
+          await _save();
+          await _saveCache();
+        }
+      });
 
   Future<void> _syncIcal(IcalSubscription s) async {
-    final source = IcalSource(s, _client);
-    _events[s.id] = await source.fetchEvents(CalendarRange.around(_now()));
+    if (_legacyUrls.isNotEmpty) await _save();
+    final url = IcalSubscription.feedUri(
+      await _secure.read(key: _feedKey(s.id)) ?? '',
+    );
+    if (url == null) throw StateError('Missing calendar address');
+    final source = IcalSource(
+      IcalSubscription(s.id, s.name, url, s.color, provider: s.provider),
+      _client,
+    );
+    _events[s.id] = await _fetch(s.id, source);
+    _lastSync[s.id] = _now();
   }
 
-  Future<void> _syncGoogle() async {
+  Future<void> _syncGoogle({bool push = true}) async {
     if (!_connected || _disconnectPending || _disposed) return;
     final api = GoogleCalendarApi(_client, _oauth, await _credentials());
     _calendars = await api.calendars();
-    final range = CalendarRange.around(_now());
-    final target = _pushTarget;
+    final target = push ? _pushTarget : null;
     var failed = false;
     if (target != null) {
       if (!_calendars.any((c) => c.id == target && c.writable)) {
@@ -848,7 +962,10 @@ class CalendarSync extends ChangeNotifier {
       if (!isVisible(calendar.id)) continue;
       try {
         final source = GoogleCalendarSource(calendar, api);
-        _events[_googleKey(source.id)] = await source.fetchEvents(range);
+        _events[_googleKey(source.id)] = await _fetch(
+          _googleKey(source.id),
+          source,
+        );
       } catch (_) {
         failed = true;
       }
@@ -923,6 +1040,9 @@ class CalendarSync extends ChangeNotifier {
     _updateTimer();
     cancelConnect();
     await _active?.future;
+    for (final s in _subscriptions) {
+      await _secure.delete(key: _feedKey(s.id));
+    }
     if (_connected) {
       await _tokenStore.clear();
     }
@@ -937,6 +1057,7 @@ class CalendarSync extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _navigation?.cancel();
     _timer?.cancel();
     cancelConnect();
     super.dispose();

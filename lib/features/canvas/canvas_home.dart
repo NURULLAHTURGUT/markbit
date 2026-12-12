@@ -14,9 +14,11 @@ import '../../core/widgets/app_icon_button.dart';
 import '../../core/widgets/app_menu_item.dart';
 import '../../core/widgets/app_search_field.dart';
 import '../../core/widgets/kit/button.dart';
+import '../../core/widgets/kit/pressable.dart';
 import '../../core/widgets/window_frame.dart';
 import '../../data/models/note.dart';
 import '../dialogs/dialogs.dart';
+import '../notelist/note_list_pane.dart' show NoteSortMenu;
 import 'canvas_painters.dart';
 import 'canvas_templates.dart';
 
@@ -33,6 +35,14 @@ class CanvasHome extends ConsumerStatefulWidget {
 
 class _CanvasHomeState extends ConsumerState<CanvasHome> {
   final _search = TextEditingController();
+  bool _templatesOpen = true, _starredOnly = false;
+  final _previews = <CanvasTemplate, Widget>{};
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _previews.clear();
+  }
 
   @override
   void dispose() {
@@ -116,6 +126,16 @@ class _CanvasHomeState extends ConsumerState<CanvasHome> {
         item('open', LucideIcons.externalLink, 'Open'),
         item('rename', LucideIcons.pencil, 'Rename'),
         item('duplicate', LucideIcons.copy, 'Duplicate'),
+        item(
+          'pin',
+          note.pinned ? LucideIcons.pinOff : LucideIcons.pin,
+          note.pinned ? 'Unpin' : 'Pin to top',
+        ),
+        item(
+          'star',
+          note.starred ? LucideIcons.starOff : LucideIcons.star,
+          note.starred ? 'Remove from starred' : 'Add to starred',
+        ),
         const PopupMenuDivider(),
         item('trash', LucideIcons.trash2, 'Move to trash', danger: true),
       ],
@@ -128,6 +148,10 @@ class _CanvasHomeState extends ConsumerState<CanvasHome> {
         await _rename(note);
       case 'duplicate':
         ref.read(libraryProvider.notifier).duplicate(note.id);
+      case 'pin':
+        ref.read(libraryProvider.notifier).togglePin(note.id);
+      case 'star':
+        ref.read(libraryProvider.notifier).toggleStar(note.id);
       case 'trash':
         _trash(note);
     }
@@ -136,7 +160,8 @@ class _CanvasHomeState extends ConsumerState<CanvasHome> {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final notes = ref.watch(visibleNotesProvider);
+    final all = ref.watch(visibleNotesProvider);
+    final notes = _starredOnly ? all.where((n) => n.starred).toList() : all;
     final library = ref.watch(libraryProvider);
     final query = ref.watch(searchTextProvider);
     if (_search.text != query &&
@@ -218,85 +243,167 @@ class _CanvasHomeState extends ConsumerState<CanvasHome> {
               child: LayoutBuilder(
                 builder: (context, c) {
                   final gutter = c.maxWidth < 560 ? Sp.lg : Sp.xxl;
-                  return ListView(
-                    padding: EdgeInsets.fromLTRB(gutter, Sp.lg, gutter, Sp.xxl),
-                    children: [
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: SizedBox(
-                          width: 480,
-                          child: AppSearchField(
-                            key: const ValueKey('canvas-home-search'),
-                            primary: true,
-                            hint: context.tr('Search canvases'),
-                            controller: _search,
-                            focusNode: ref.watch(filterFocusProvider),
-                            onChanged: ref
-                                .read(searchTextProvider.notifier)
-                                .debounce,
-                            trailing: query.isEmpty
-                                ? null
-                                : AppIconButton(
-                                    tooltip: context.tr('Clear filter'),
-                                    onPressed: () => ref
-                                        .read(searchTextProvider.notifier)
-                                        .set(''),
-                                    icon: LucideIcons.x,
+                  return CustomScrollView(
+                    slivers: [
+                      SliverPadding(
+                        padding: EdgeInsets.fromLTRB(gutter, Sp.lg, gutter, 0),
+                        sliver: SliverToBoxAdapter(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                spacing: Sp.sm,
+                                children: [
+                                  Flexible(
+                                    child: ConstrainedBox(
+                                      constraints: const BoxConstraints(
+                                        maxWidth: 480,
+                                      ),
+                                      child: AppSearchField(
+                                        key: const ValueKey(
+                                          'canvas-home-search',
+                                        ),
+                                        primary: true,
+                                        hint: context.tr('Search canvases'),
+                                        controller: _search,
+                                        focusNode: ref.watch(
+                                          filterFocusProvider,
+                                        ),
+                                        onChanged: ref
+                                            .read(searchTextProvider.notifier)
+                                            .debounce,
+                                        trailing: query.isEmpty
+                                            ? null
+                                            : AppIconButton(
+                                                tooltip: context.tr(
+                                                  'Clear filter',
+                                                ),
+                                                onPressed: () => ref
+                                                    .read(
+                                                      searchTextProvider
+                                                          .notifier,
+                                                    )
+                                                    .set(''),
+                                                icon: LucideIcons.x,
+                                              ),
+                                      ),
+                                    ),
                                   ),
+                                  AppIconButton(
+                                    icon: LucideIcons.star,
+                                    tooltip: context.tr('Starred'),
+                                    active: _starredOnly,
+                                    color: _starredOnly ? p.warning : null,
+                                    onPressed: () => setState(
+                                      () => _starredOnly = !_starredOnly,
+                                    ),
+                                  ),
+                                  NoteSortMenu(
+                                    settings: ref.watch(settingsProvider),
+                                  ),
+                                ],
+                              ),
+                              if (!searching && !_starredOnly) ...[
+                                const SizedBox(height: Sp.xl),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: _heading(
+                                        context,
+                                        'Start from a template',
+                                      ),
+                                    ),
+                                    AppIconButton(
+                                      icon: _templatesOpen
+                                          ? LucideIcons.chevronUp
+                                          : LucideIcons.chevronDown,
+                                      tooltip: context.tr(
+                                        _templatesOpen ? 'Collapse' : 'Expand',
+                                      ),
+                                      onPressed: () => setState(
+                                        () => _templatesOpen = !_templatesOpen,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                if (_templatesOpen) ...[
+                                  const SizedBox(height: Sp.sm),
+                                  _templates(),
+                                ],
+                              ],
+                              const SizedBox(height: Sp.xl),
+                              _heading(
+                                context,
+                                searching
+                                    ? 'Search results'
+                                    : _starredOnly
+                                    ? 'Starred'
+                                    : 'Your canvases',
+                              ),
+                              const SizedBox(height: Sp.md),
+                              if (notes.isEmpty)
+                                SizedBox(
+                                  width: double.infinity,
+                                  child: _empty(searching || _starredOnly),
+                                ),
+                            ],
                           ),
                         ),
                       ),
-                      if (!searching) ...[
-                        const SizedBox(height: Sp.xl),
-                        _heading(context, 'Start from a template'),
-                        const SizedBox(height: Sp.md),
-                        _templates(),
-                      ],
-                      const SizedBox(height: Sp.xl),
-                      _heading(
-                        context,
-                        searching ? 'Search results' : 'Your canvases',
-                      ),
-                      const SizedBox(height: Sp.md),
-                      if (notes.isEmpty)
-                        _empty(searching)
-                      else
-                        GridView.builder(
-                          physics: const NeverScrollableScrollPhysics(),
-                          shrinkWrap: true,
-                          gridDelegate:
-                              const SliverGridDelegateWithMaxCrossAxisExtent(
-                                maxCrossAxisExtent: 300,
-                                mainAxisExtent: 196,
-                                mainAxisSpacing: Sp.md,
-                                crossAxisSpacing: Sp.md,
-                              ),
-                          itemCount: notes.length,
-                          itemBuilder: (context, index) {
-                            final note = notes[index];
-                            final document = note.canvas;
-                            final notebook = library.notebook(note.notebookId);
-                            final place = notebook?.isInbox == true
-                                ? context.tr('General')
-                                : notebook?.name ?? context.tr('No notebook');
-                            return _CanvasHomeCard(
-                              key: ValueKey('canvas-card-${note.id}'),
-                              title: note.displayTitle,
-                              detail: '$place · ${timeAgo(note.updatedAt)}',
-                              preview: document == null
-                                  ? Center(
-                                      child: Icon(
-                                        note.isLocked
-                                            ? LucideIcons.lock
-                                            : LucideIcons.fileWarning,
-                                        color: p.textFaint,
-                                      ),
-                                    )
-                                  : CanvasThumbnail(document),
-                              onTap: () => _open(note),
-                              onMenu: (at) => _menu(note, at),
-                            );
-                          },
+                      if (notes.isNotEmpty)
+                        SliverPadding(
+                          padding: EdgeInsets.fromLTRB(
+                            gutter,
+                            0,
+                            gutter,
+                            Sp.xxl,
+                          ),
+                          sliver: SliverGrid.builder(
+                            gridDelegate:
+                                const SliverGridDelegateWithMaxCrossAxisExtent(
+                                  maxCrossAxisExtent: 300,
+                                  mainAxisExtent: 196,
+                                  mainAxisSpacing: Sp.md,
+                                  crossAxisSpacing: Sp.md,
+                                ),
+                            itemCount: notes.length,
+                            itemBuilder: (context, index) {
+                              final note = notes[index];
+                              final document = note.canvas;
+                              final notebook = library.notebook(
+                                note.notebookId,
+                              );
+                              final place = notebook?.isInbox == true
+                                  ? context.tr('General')
+                                  : notebook?.name ?? context.tr('No notebook');
+                              return _CanvasHomeCard(
+                                key: ValueKey('canvas-card-${note.id}'),
+                                title: note.displayTitle,
+                                pinned: note.pinned,
+                                starred: note.starred,
+                                detail: [
+                                  if (document != null)
+                                    context.tr('{n} items', {
+                                      'n': document.nodes.length,
+                                    }),
+                                  place,
+                                  timeAgo(note.updatedAt),
+                                ].join(' · '),
+                                preview: document == null
+                                    ? Center(
+                                        child: Icon(
+                                          note.isLocked
+                                              ? LucideIcons.lock
+                                              : LucideIcons.fileWarning,
+                                          color: p.textFaint,
+                                        ),
+                                      )
+                                    : CanvasThumbnail(document),
+                                onTap: () => _open(note),
+                                onMenu: (at) => _menu(note, at),
+                              );
+                            },
+                          ),
                         ),
                     ],
                   );
@@ -311,9 +418,11 @@ class _CanvasHomeState extends ConsumerState<CanvasHome> {
 
   Widget _templates() => LayoutBuilder(
     builder: (context, c) {
-      final columns = c.maxWidth >= 800
-          ? 5
-          : c.maxWidth >= 490
+      final columns = c.maxWidth >= 1050
+          ? 7
+          : c.maxWidth >= 650
+          ? 4
+          : c.maxWidth >= 450
           ? 3
           : 2;
       final width = (c.maxWidth - (columns - 1) * Sp.md) / columns;
@@ -335,7 +444,10 @@ class _CanvasHomeState extends ConsumerState<CanvasHome> {
                           color: context.palette.textFaint,
                         ),
                       )
-                    : CanvasThumbnail(template.build(context.tr)),
+                    : _previews.putIfAbsent(
+                        template,
+                        () => CanvasThumbnail(template.build(context.tr)),
+                      ),
                 onTap: () => _create(template),
               ),
             ),
@@ -383,43 +495,34 @@ class _CanvasHomeState extends ConsumerState<CanvasHome> {
   );
 }
 
-class _CanvasHomeCard extends StatefulWidget {
+class _CanvasHomeCard extends StatelessWidget {
   const _CanvasHomeCard({
     super.key,
     required this.title,
     required this.preview,
     required this.onTap,
     this.detail,
+    this.pinned = false,
+    this.starred = false,
     this.onMenu,
   });
   final String title;
   final String? detail;
+  final bool pinned, starred;
   final Widget preview;
   final VoidCallback onTap;
   final ValueChanged<Offset>? onMenu;
 
   @override
-  State<_CanvasHomeCard> createState() => _CanvasHomeCardState();
-}
-
-class _CanvasHomeCardState extends State<_CanvasHomeCard> {
-  bool _hover = false;
-
-  @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final detail = widget.detail;
-    final onMenu = widget.onMenu;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        onSecondaryTapUp: onMenu == null
-            ? null
-            : (d) => onMenu(d.globalPosition),
+    final detail = this.detail;
+    final onMenu = this.onMenu;
+    return AppPressable(
+      onTap: onTap,
+      semanticLabel: title,
+      onSecondaryTapUp: onMenu == null ? null : (d) => onMenu(d.globalPosition),
+      builder: (context, state) => GestureDetector(
         onLongPressStart: onMenu == null
             ? null
             : (d) => onMenu(d.globalPosition),
@@ -430,13 +533,19 @@ class _CanvasHomeCardState extends State<_CanvasHomeCard> {
           decoration: BoxDecoration(
             color: p.bgSecondary,
             borderRadius: BorderRadius.circular(Rad.lg),
-            border: Border.all(color: _hover ? p.borderBtnHover : p.border),
-            boxShadow: _hover ? p.shadowXs : null,
+            border: Border.all(
+              color: state.focused
+                  ? p.accent
+                  : state.hover
+                  ? p.borderBtnHover
+                  : p.border,
+            ),
+            boxShadow: state.hover ? p.shadowXs : null,
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Expanded(child: IgnorePointer(child: widget.preview)),
+              Expanded(child: IgnorePointer(child: preview)),
               Divider(height: 1, color: p.border),
               Padding(
                 padding: EdgeInsets.fromLTRB(
@@ -447,12 +556,21 @@ class _CanvasHomeCardState extends State<_CanvasHomeCard> {
                 ),
                 child: Row(
                   children: [
+                    if (starred || pinned)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: Icon(
+                          pinned ? LucideIcons.pin : LucideIcons.star,
+                          size: 14,
+                          color: pinned ? p.accentText : p.warning,
+                        ),
+                      ),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            widget.title,
+                            title,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -479,7 +597,7 @@ class _CanvasHomeCardState extends State<_CanvasHomeCard> {
                     if (onMenu != null)
                       AnimatedOpacity(
                         duration: Motion.fast,
-                        opacity: _hover ? 1 : 0,
+                        opacity: state.hover || state.focused ? 1 : .72,
                         child: Builder(
                           builder: (anchor) => AppIconButton(
                             icon: LucideIcons.ellipsis,

@@ -110,12 +110,14 @@ Future<ImportPlan> importObsidian(String vault, Library library) async {
 
 // -------------------------------------------------------------------- notion
 
-final _notionId = RegExp(r'\s+[0-9a-f]{32}$');
+// "_all" marks the unfiltered copy of a database's CSV.
+final _notionId = RegExp(r'\s+[0-9a-f]{32}(_all)?$');
 String _notionName(String name) => name.replaceFirst(_notionId, '').trim();
 
 /// A Notion "Markdown & CSV" export, as the downloaded .zip or unpacked.
 /// Page ids are removed from names, links between pages become `[[links]]`,
 /// the page's own heading is dropped and a "Tags:" property becomes tags.
+/// Database .csv files become table notes; unreadable ones are skipped.
 Future<ImportPlan> importNotion(String path, Library library) async {
   var root = path;
   Directory? temp;
@@ -127,7 +129,10 @@ Future<ImportPlan> importNotion(String path, Library library) async {
       await _extractZip(File(path), temp);
       root = temp.path;
     }
-    final link = RegExp(r'\[([^\]]*)\]\(([^)\s]+\.md)\)');
+    // A web address ending in .csv is a download, not an exported database.
+    final link = RegExp(
+      r'\[([^\]]*)\]\(((?:[^)\s]+\.md|(?![a-z]+:)[^)\s]+\.csv))\)',
+    );
     Future<String> transform(
       String body,
       String file,
@@ -181,6 +186,7 @@ Future<ImportPlan> importNotion(String path, Library library) async {
       transform: transform,
       cleanName: _notionName,
       markdownOnly: true,
+      csv: true,
     );
   } finally {
     // Images were embedded into the notes already.

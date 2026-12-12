@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/l10n/app_strings.dart';
+import '../../../domain/search_query.dart';
 import '../../../core/theme/app_palette.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/widgets/brand_logo.dart';
@@ -77,18 +78,27 @@ class ConnectionCatalog extends StatefulWidget {
     this.showCategory = true,
     this.showTypes = false,
     this.previewCount = 6,
+    this.initialQuery = '',
   });
 
   final Map<String, List<ConnectionEntry>> sections;
   final bool showCategory, showTypes;
   final int previewCount;
+  final String initialQuery;
 
   @override
   State<ConnectionCatalog> createState() => _ConnectionCatalogState();
 }
 
 class _ConnectionCatalogState extends State<ConnectionCatalog> {
-  String _query = '';
+  late String _query = foldSearch(widget.initialQuery);
+  late final _controller = TextEditingController(text: widget.initialQuery);
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
   String? _category;
   ConnectionType? _type;
   final _expanded = <String>{};
@@ -145,15 +155,17 @@ class _ConnectionCatalogState extends State<ConnectionCatalog> {
       if (_category != null && section.key != _category) continue;
       final results = section.value.where((entry) {
         if (_type != null && !entry.types.contains(_type)) return false;
-        final content = [
-          for (final text in [
-            entry.name,
-            entry.brand.name,
-            entry.description,
-            section.key,
-          ])
-            '$text ${context.tr(text)}',
-        ].join(' ').toLowerCase();
+        final content = foldSearch(
+          [
+            for (final text in [
+              entry.name,
+              entry.brand.name,
+              entry.description,
+              section.key,
+            ])
+              '$text ${context.tr(text)}',
+          ].join(' '),
+        );
         return query.every(content.contains);
       }).toList();
       if (results.isNotEmpty) sections[section.key] = results;
@@ -161,7 +173,8 @@ class _ConnectionCatalogState extends State<ConnectionCatalog> {
 
     final search = TextField(
       key: const ValueKey('connection-search'),
-      onChanged: (value) => setState(() => _query = value.trim().toLowerCase()),
+      controller: _controller,
+      onChanged: (value) => setState(() => _query = foldSearch(value.trim())),
       decoration: InputDecoration(
         isDense: true,
         hintText: context.tr('Search connections'),

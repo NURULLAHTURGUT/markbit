@@ -210,6 +210,14 @@ class _ReadOnlyAccountState extends State<_ReadOnlyAccount> {
       form: [
         if (account != null) ...[
           _AccountLabel(account.label),
+          if (sync.lastSync(kind.name) case final stamp?)
+            Text(
+              context.tr('Last synced {time}', {'time': timeAgo(stamp)}),
+              style: TextStyle(
+                color: context.palette.textMuted,
+                fontSize: Fs.caption,
+              ),
+            ),
           if (account.calendars.isEmpty)
             Text(context.tr('No calendars were found.')),
           if (account.calendars.isNotEmpty)

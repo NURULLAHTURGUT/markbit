@@ -2093,4 +2093,75 @@ const Map<String, String> ptStrings = {
   'Move block up': 'Mover bloco para cima',
   'Move block down': 'Mover bloco para baixo',
   'Duplicate block': 'Duplicar bloco',
+  'Ask about this canvas': 'Pergunte sobre esta tela',
+  'Draw a {type} on this canvas.':
+      'Desenhe um diagrama do tipo “{type}” nesta tela.',
+  'This note is empty.': 'Esta nota está vazia.',
+  'Board view': 'Visualização em quadro',
+  'Collapse': 'Recolher',
+  'Expand': 'Expandir',
+  'Ctrl + Scroll': 'Ctrl + roda do mouse',
+  'Show grid': 'Mostrar grade',
+  'Focus mode': 'Modo de foco',
+  'Exit focus mode': 'Sair do modo de foco',
+  'Bookmarks': 'Marcadores',
+  'Bookmark heading': 'Marcar título',
+  'Remove bookmark': 'Remover marcador',
+  'Canvas outline': 'Estrutura da tela',
+  'Double-click anywhere to write':
+      'Clique duas vezes em um espaço vazio para escrever',
+  'Note created': 'Nota criada',
+  'Templates': 'Modelos',
+  'Convert to note': 'Converter em nota',
+  'Open note': 'Abrir nota',
+  'Headings': 'Títulos',
+  'Images': 'Imagens',
+  'Last 7 days': 'Últimos 7 dias',
+  'Priority': 'Prioridade',
+  'New task': 'Nova tarefa',
+  'Choose an editable note and check the task text.':
+      'Escolha uma nota editável e confira o texto da tarefa.',
+  'Date': 'Data',
+  'Brainstorm': 'Chuva de ideias',
+  'Project roadmap': 'Roteiro do projeto',
+  'Main idea': 'Ideia principal',
+  'What problem are we solving?': 'Qual problema estamos resolvendo?',
+  'Questions': 'Perguntas',
+  'Ideas': 'Ideias',
+  'Risks': 'Riscos',
+  'Next steps': 'Próximos passos',
+  'Now': 'Agora',
+  'Research': 'Pesquisa',
+  'Launch': 'Lançamento',
+  'Up next': 'A seguir',
+  'Show section': 'Mostrar seção',
+  'Heading not found': 'Título não encontrado',
+  'Needs attention': 'Requer atenção',
+  'Add connector': 'Adicionar conector',
+  'Without connectors': 'Sem conectores',
+  'Reconnect': 'Reconectar',
+  'Recent activity': 'Atividade recente',
+  'Account or workspace label': 'Rótulo da conta ou do espaço',
+  'Reconnecting resets permanent approvals.':
+      'Reconectar redefine as permissões permanentes.',
+  'May make changes': 'Pode fazer alterações',
+  'Use browser sign-in. Only Business and Enterprise workspace owners can create Notion MCP tokens.':
+      'Entre pelo navegador. Apenas proprietários de espaços Business e Enterprise podem criar tokens MCP do Notion.',
+  'No events today': 'Nenhum evento hoje',
+  'Plan my day around these meetings.':
+      'Planeje meu dia com base nestas reuniões.',
+  'Map the project documents on this canvas.':
+      'Mapeie os documentos do projeto nesta tela.',
+  'Turn my open Linear issues into task checkboxes in this note.':
+      'Adicione minhas pendências do Linear como tarefas com caixas de seleção nesta nota.',
+  'Find my project page in Notion and add it to this note.':
+      'Encontre minha página de projeto no Notion e adicione-a a esta nota.',
+  'Create Todoist tasks from this note.':
+      'Crie tarefas no Todoist a partir desta nota.',
+  'Connector unavailable in this mode. Check your selection and permissions.':
+      'Conector indisponível neste modo. Verifique a seleção e as permissões.',
+  'Request with connectors rejected. Retry or send without connectors.':
+      'Solicitação com conectores recusada. Tente de novo ou envie sem conectores.',
+  'Only read-only tools are available in this mode.':
+      'Este modo permite apenas ferramentas de leitura.',
 };

@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 
 import '../data/models/note.dart';
+import 'markdown_utils.dart';
+import 'note_tasks.dart';
 
 /// Lower-cases and strips Turkish and common Latin diacritics one character
 /// at a time, so "Görev", "GOREV" and "görev" compare equal and every index
@@ -38,6 +40,19 @@ class _SearchText {
   final String title;
   final String body;
   Set<String>? _words;
+  List<(int, String)>? _headings;
+  List<(int, String)>? _tasks;
+  List<(int, String)> lines(Note n, String field) {
+    if (n.kind != NoteKind.markdown || n.isLocked) return const [];
+    if (field == 'heading') {
+      return _headings ??= [
+        for (final h in extractHeadings(n.body)) (h.line, foldSearch(h.text)),
+      ];
+    }
+    return _tasks ??= [
+      for (final t in noteTasks(n)) (t.line, foldSearch(t.text)),
+    ];
+  }
 
   /// Distinct words (3+ letters) of title and body, for typo tolerance.
   Set<String> get words => _words ??= {
@@ -126,7 +141,8 @@ class _Atom {
   final bool phrase;
   _DateRange? date;
 
-  bool get isText => key == null;
+  bool get isText =>
+      key == null || const {'title', 'body', 'heading', 'task'}.contains(key);
 }
 
 /// Parsed note search query.
@@ -134,6 +150,7 @@ class _Atom {
 /// * Free text: every word must appear in the title, body or a tag. Words of
 ///   four or more letters tolerate one typo (two from eight letters). Quote a
 ///   phrase for an exact match: `"release notes"`.
+/// * Limit text to a field with `title:`, `body:`, `heading:`, or `task:`.
 /// * Filters: `tag:x`, `notebook:x`, `status:active`, `kind:code`,
 ///   `lang:python`, `is:pinned|starred|locked`, `has:code|tasks|images`,
 ///   `created:` / `updated:` with a date (`2026-09-01`, `>2026-09-01`,
@@ -196,6 +213,9 @@ class SearchQuery {
         'etiket' => 'tag',
         'defter' => 'notebook',
         'durum' => 'status',
+        'content' => 'body',
+        'baslik' => 'title',
+        'gorev' => 'task',
         null => null,
         _ => key,
       };
@@ -208,6 +228,7 @@ class SearchQuery {
         }
       } else if (const {
         'tag', 'notebook', 'status', 'kind', 'lang', 'is', 'has', //
+        'title', 'body', 'heading', 'task',
       }.contains(key)) {
         atom = _Atom(
           key,
@@ -271,6 +292,16 @@ class SearchQuery {
   ) {
     final v = a.value;
     switch (a.key) {
+      case 'title':
+        return text.title == v
+            ? 30
+            : text.title.contains(v)
+            ? 16
+            : -1;
+      case 'body':
+        return !note.isLocked && text.body.contains(v) ? 4 : -1;
+      case 'heading' || 'task':
+        return text.lines(note, a.key!).any((l) => l.$2.contains(v)) ? 8 : -1;
       case 'tag':
         return tags.any((n) => n.contains(v)) ? 1 : -1;
       case 'notebook':
@@ -294,7 +325,9 @@ class SearchQuery {
       case 'has':
         final ok = switch (v) {
           'code' => note.kind == NoteKind.code || text.body.contains('```'),
-          'tasks' => RegExp(r'\[[ x]\]').hasMatch(text.body),
+          'tasks' => !note.isLocked && noteTasks(note).isNotEmpty,
+          'open' => !note.isLocked && noteTasks(note).any((t) => !t.done),
+          'done' => !note.isLocked && noteTasks(note).any((t) => t.done),
           'images' => note.images.isNotEmpty || text.body.contains('!['),
           'cover' => note.coverImage != null,
           _ => false,
@@ -361,6 +394,41 @@ class SearchQuery {
       }
     }
     return words;
+  }
+
+  /// Prefer the actual heading or task over an earlier mention in prose.
+  (int, int)? revealRange(Note note) {
+    if (!hasTerms || note.isLocked || note.kind == NoteKind.canvas) return null;
+    final text = _index[note] ??= _SearchText(note);
+    final bodyTerms = <String>{};
+    for (final atom in _clauses.expand((group) => group)) {
+      if (atom.negated || !atom.isText || atom.key == 'title') continue;
+      if (atom.key == 'heading' || atom.key == 'task') {
+        final line = text
+            .lines(note, atom.key!)
+            .where((l) => l.$2.contains(atom.value))
+            .firstOrNull;
+        if (line == null) continue;
+        var start = 0;
+        for (var i = 0; i < line.$1; i++) {
+          start = note.body.indexOf('\n', start) + 1;
+        }
+        final end = note.body.indexOf('\n', start);
+        final content = note.body.substring(
+          start,
+          end < 0 ? note.body.length : end,
+        );
+        final pos = foldSearch(content).indexOf(atom.value);
+        if (pos >= 0) return (start + pos, start + pos + atom.value.length);
+        return (start, start + content.length);
+      }
+      bodyTerms.add(atom.value);
+    }
+    if (bodyTerms.isEmpty) return null;
+    return firstMatchRange(
+      note.body,
+      bodyTerms.length == terms.length ? highlightWords(note) : bodyTerms,
+    );
   }
 
   static int _count(String text, String term, int cap) {
@@ -470,12 +538,11 @@ String? snippetAround(String body, Iterable<String> words, {int max = 150}) {
           (best, e) => best == null || e.$2 < best.$2 ? e : best,
         );
     if (hit == null) continue;
-    var line = raw
+    final line = excerptLine(raw)
         .replaceFirst(RegExp(r'^\s*#{1,6}\s+'), '')
         .replaceFirst(RegExp(r'^\s*>\s?'), '')
         .replaceFirst(RegExp(r'^\s*(?:[-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?'), '')
         .replaceAll(RegExp(r'[*_`~]'), '')
-        .replaceAll(RegExp(r'\[\[id:[^|\]]*\|'), '[[')
         .trim();
     if (line.isEmpty) continue;
     final at = foldSearch(line).indexOf(hit.$1);

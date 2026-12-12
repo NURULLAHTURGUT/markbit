@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../application/actions.dart';
+import '../../application/heading_bookmarks.dart';
+import '../../core/widgets/app_icon_button.dart';
 import '../../application/library_notifier.dart';
 import '../../application/providers.dart';
 import '../../application/ui_providers.dart';
@@ -18,6 +20,7 @@ import '../../data/models/note.dart';
 import '../settings/settings_dialog.dart';
 import '../templates/templates_dialog.dart';
 import '../notelist/bulk_note_actions.dart';
+import '../notelist/search_filters.dart';
 import '../dialogs/import_dialog.dart';
 import '../../application/persistence_coordinator.dart';
 import '../../application/note_vault.dart';
@@ -26,6 +29,7 @@ import '../../core/widgets/status_visuals.dart';
 import '../../data/pdf_export_service.dart';
 import '../../domain/search_query.dart';
 import '../dialogs/dialogs.dart';
+import '../dialogs/note_preview.dart';
 import '../dialogs/searchable_picker.dart';
 import '../editor/note_history_dialog.dart';
 import '../editor/note_lock.dart';
@@ -48,8 +52,12 @@ class _Entry {
     this.subtitle,
     this.words = const {},
     this.note = false,
+    this.bookmark,
+    this.openBeside,
+    this.noteId,
   });
   final String title;
+  final String? noteId;
   final String? hint;
 
   /// Second line: where a note matched, or its notebook.
@@ -60,10 +68,17 @@ class _Entry {
   final IconData icon;
   final VoidCallback action;
   final bool note;
+  final String? bookmark;
+  final VoidCallback? openBeside;
+  String get group => bookmark != null
+      ? 'Bookmarks'
+      : note
+      ? 'Notes'
+      : 'Commands';
 }
 
 /// Controls which entries the palette opens with.
-enum CommandPaletteMode { all, commands, notes }
+enum CommandPaletteMode { all, commands, notes, bookmarks }
 
 Future<void> showCommandPalette(
   BuildContext context, {
@@ -93,14 +108,70 @@ class _Palette extends ConsumerStatefulWidget {
 
 class _PaletteState extends ConsumerState<_Palette> {
   final _controller = TextEditingController();
+  final _focus = FocusNode();
   final _scroll = ScrollController();
   int _index = 0;
-  static const _rowHeight = Density.control;
+  late CommandPaletteMode _mode = widget.mode;
+
+  void _changeScope(CommandPaletteMode next) {
+    if (_controller.text.startsWith('>')) {
+      final value = _controller.text.substring(1).trimLeft();
+      _controller.value = TextEditingValue(
+        text: value,
+        selection: TextSelection.collapsed(offset: value.length),
+      );
+    }
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+    setState(() {
+      _mode = next;
+      _index = 0;
+    });
+    _focus.requestFocus();
+  }
+
+  Widget _scopes(BuildContext context) {
+    final p = context.palette;
+    final selected =
+        _controller.text.startsWith('>') &&
+            _mode != CommandPaletteMode.bookmarks
+        ? CommandPaletteMode.commands
+        : _mode;
+    return Container(
+      margin: const EdgeInsets.only(left: Sp.xs),
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: p.fill,
+        borderRadius: BorderRadius.circular(Rad.md),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final (mode, icon, label) in const [
+            (CommandPaletteMode.all, LucideIcons.layers, 'All'),
+            (CommandPaletteMode.notes, LucideIcons.files, 'Notes'),
+            (CommandPaletteMode.bookmarks, LucideIcons.bookmark, 'Bookmarks'),
+            (CommandPaletteMode.commands, LucideIcons.terminal, 'Commands'),
+          ])
+            AppIconButton(
+              key: ValueKey('scope-${mode.name}'),
+              icon: icon,
+              tooltip: context.tr(label),
+              size: 15,
+              active: mode == selected,
+              onPressed: () => _changeScope(mode),
+            ),
+        ],
+      ),
+    );
+  }
+
+  static const _rowHeight = 48.0;
   static const _groupHeight = Sp.xl;
   static const _resultsPadding = Sp.xs;
 
   @override
   void dispose() {
+    _focus.dispose();
     _controller.dispose();
     _scroll.dispose();
     super.dispose();
@@ -653,16 +724,18 @@ class _PaletteState extends ConsumerState<_Palette> {
   /// The note rows for the last query, kept while the text, the library and
   /// the recent list stay the same: moving the selection with the arrow keys
   /// or the mouse rebuilds the palette, and must not search every note again.
-  (String, Library, List<String>)? _noteKey;
+  (String, Library, List<String>, String?)? _noteKey;
   List<_Entry> _noteRows = const [];
 
   List<_Entry> _results(BuildContext ctx) {
     final raw = _controller.text;
     final hasPrefix = raw.startsWith('>');
-    final commandsOnly =
-        widget.mode == CommandPaletteMode.commands || hasPrefix;
+    final commandsOnly = _mode == CommandPaletteMode.commands || hasPrefix;
     final q = (hasPrefix ? raw.substring(1) : raw).trim();
 
+    if (_mode == CommandPaletteMode.bookmarks) {
+      return _bookmarks(q);
+    }
     if (commandsOnly) {
       return [
         ..._noteCommands(),
@@ -670,22 +743,62 @@ class _PaletteState extends ConsumerState<_Palette> {
       ].where((c) => _fuzzy(c.title, q)).toList();
     }
 
-    final lib = ref.read(libraryProvider);
-    final recent = ref.read(recentNotesProvider);
+    final lib = ref.watch(libraryProvider);
+    final recent = ref.watch(recentNotesProvider);
+    final active = ref.watch(openNoteIdProvider);
     final key = _noteKey;
     if (key == null ||
         key.$1 != q ||
         !identical(key.$2, lib) ||
-        !identical(key.$3, recent)) {
-      _noteKey = (q, lib, recent);
+        !identical(key.$3, recent) ||
+        key.$4 != active) {
+      _noteKey = (q, lib, recent, active);
       _noteRows = _noteEntries(q, lib, recent);
     }
-    if (widget.mode == CommandPaletteMode.notes) return _noteRows;
+    if (_mode == CommandPaletteMode.notes) return _noteRows;
     final commands = [
       ..._noteCommands(),
       ..._commands(ctx),
     ].where((c) => _fuzzy(c.title, q)).toList();
-    return [..._noteRows, ...commands];
+    return [..._noteRows, ..._bookmarks(q).take(4), ...commands];
+  }
+
+  List<_Entry> _bookmarks(String q) {
+    final container = ProviderScope.containerOf(context);
+    final needle = foldSearch(q);
+    final saved = ref.watch(savedHeadingsProvider);
+    return [
+      for (final item in saved)
+        if (needle.isEmpty ||
+            foldSearch(
+              '${item.heading.text} ${item.note.displayTitle}',
+            ).contains(needle))
+          _Entry(
+            title: item.heading.text,
+            subtitle: item.note.displayTitle,
+            icon: LucideIcons.bookmark,
+            bookmark: item.key,
+            words: needle.isEmpty ? const {} : {needle},
+            action: () {
+              final current = container
+                  .read(savedHeadingsProvider)
+                  .where((s) => s.key == item.key)
+                  .firstOrNull;
+              if (current == null) return;
+              Navigator.of(context).pop();
+              final body = current.note.body;
+              final end = body.indexOf('\n', current.start);
+              container
+                  .read(libraryProvider.notifier)
+                  .queueReveal(
+                    current.note.id,
+                    current.start,
+                    end < 0 ? body.length : end,
+                  );
+              container.read(openNoteProvider.notifier).open(current.note.id);
+            },
+          ),
+    ];
   }
 
   List<_Entry> _noteEntries(String q, Library lib, List<String> recent) {
@@ -729,10 +842,7 @@ class _PaletteState extends ConsumerState<_Palette> {
 
     final noteEntries = notes.take(q.isEmpty ? 6 : 12).map((n) {
       final words = query.hasTerms ? query.highlightWords(n) : const <String>{};
-      final matchRange =
-          words.isEmpty || n.isLocked || n.kind == NoteKind.canvas
-          ? null
-          : firstMatchRange(n.body, words);
+      final matchRange = query.revealRange(n);
       final inBody = words.isEmpty || n.isLocked
           ? null
           : snippetAround(n.readableBody, words, max: 90);
@@ -749,6 +859,16 @@ class _PaletteState extends ConsumerState<_Palette> {
             ? LucideIcons.shapes
             : LucideIcons.fileText,
         note: true,
+        noteId: n.id,
+        openBeside:
+            PlatformInfo.isMobile ||
+                ref.read(openNoteIdProvider) == null ||
+                ref.read(openNoteIdProvider) == n.id
+            ? null
+            : () {
+                Navigator.of(context).pop();
+                container.read(openNoteProvider.notifier).openSideBySide(n.id);
+              },
         action: () {
           Navigator.of(context).pop();
           if (matchRange != null) {
@@ -765,7 +885,7 @@ class _PaletteState extends ConsumerState<_Palette> {
   }
 
   bool _startsGroup(List<_Entry> results, int i) =>
-      i == 0 || results[i].note != results[i - 1].note;
+      i == 0 || results[i].group != results[i - 1].group;
 
   void _move(int delta, List<_Entry> results) {
     if (results.isEmpty) return;
@@ -805,15 +925,17 @@ class _PaletteState extends ConsumerState<_Palette> {
       color: Colors.transparent,
       child: Container(
         constraints: BoxConstraints(
-          maxWidth: 640,
-          maxHeight: (media.height * .76).clamp(200, 520),
+          maxWidth: 720,
+          maxHeight:
+              ((media.height - MediaQuery.viewInsetsOf(context).bottom) * .77)
+                  .clamp(150, 580),
         ),
         margin: const EdgeInsets.symmetric(horizontal: Sp.lg),
         decoration: ShapeDecoration(
           color: p.surface,
           shadows: p.shadowSidebar,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(Rad.lg),
+            borderRadius: BorderRadius.circular(Rad.dialog),
             side: BorderSide(color: p.border),
           ),
         ),
@@ -829,12 +951,20 @@ class _PaletteState extends ConsumerState<_Palette> {
                     _move(-1, results),
                 const SingleActivator(LogicalKeyboardKey.escape): () =>
                     Navigator.of(context).pop(),
+                const SingleActivator(
+                  LogicalKeyboardKey.enter,
+                  shift: true,
+                ): () {
+                  if (results.isNotEmpty) {
+                    (results[_index].openBeside ?? results[_index].action)();
+                  }
+                },
                 const SingleActivator(LogicalKeyboardKey.enter): () {
                   if (results.isNotEmpty) results[_index].action();
                 },
               },
               child: Container(
-                height: Density.toolbar,
+                height: 58,
                 padding: const EdgeInsets.symmetric(horizontal: Sp.md),
                 decoration: BoxDecoration(
                   border: Border(bottom: BorderSide(color: p.separator)),
@@ -846,14 +976,15 @@ class _PaletteState extends ConsumerState<_Palette> {
                       child: Icon(
                         LucideIcons.search,
                         key: ValueKey(query.isEmpty),
-                        size: 16,
-                        color: query.isEmpty ? p.iconTertiary : p.iconSecondary,
+                        size: 18,
+                        color: query.isEmpty ? p.iconSecondary : p.accentText,
                       ),
                     ),
                     const SizedBox(width: 10),
                     Expanded(
                       child: TextField(
                         controller: _controller,
+                        focusNode: _focus,
                         autofocus: true,
                         onChanged: (_) {
                           if (_scroll.hasClients) _scroll.jumpTo(0);
@@ -866,7 +997,9 @@ class _PaletteState extends ConsumerState<_Palette> {
                         ),
                         decoration: InputDecoration.collapsed(
                           hintText: context.tr(
-                            widget.mode == CommandPaletteMode.commands
+                            _mode == CommandPaletteMode.bookmarks
+                                ? 'Bookmarks'
+                                : _mode == CommandPaletteMode.commands
                                 ? 'Search commands\u2026'
                                 : 'Search notes and content, or type > for commands',
                           ),
@@ -879,33 +1012,33 @@ class _PaletteState extends ConsumerState<_Palette> {
                         ),
                       ),
                     ),
-                    // The clear button pops in once there is a query.
-                    AnimatedScale(
-                      scale: query.isEmpty ? .5 : 1,
-                      duration: Motion.fast,
-                      curve: Motion.out,
-                      child: AnimatedOpacity(
-                        opacity: query.isEmpty ? 0 : 1,
-                        duration: Motion.fast,
-                        child: IgnorePointer(
-                          ignoring: query.isEmpty,
-                          child: AppPressable(
-                            pressScale: 1,
-                            semanticLabel: context.tr('Clear search'),
-                            onTap: () => setState(() {
-                              _controller.clear();
-                              if (_scroll.hasClients) _scroll.jumpTo(0);
-                              _index = 0;
-                            }),
-                            builder: (context, s) => Icon(
-                              LucideIcons.circleX,
-                              size: 16,
-                              color: s.hover ? p.iconSecondary : p.iconTertiary,
-                            ),
-                          ),
+                    if (media.width >= 620) _scopes(context),
+                    if (_mode != CommandPaletteMode.bookmarks &&
+                        _mode != CommandPaletteMode.commands &&
+                        !query.startsWith('>'))
+                      SearchFilters(
+                        controller: _controller,
+                        focus: _focus,
+                        global: true,
+                        onChanged: (_) => setState(() {
+                          if (_scroll.hasClients) _scroll.jumpTo(0);
+                          _index = 0;
+                        }),
+                      )
+                    else if (query.isNotEmpty)
+                      AppPressable(
+                        semanticLabel: context.tr('Clear search'),
+                        onTap: () => setState(() {
+                          _controller.clear();
+                          _focus.requestFocus();
+                          _index = 0;
+                        }),
+                        builder: (context, s) => Icon(
+                          LucideIcons.circleX,
+                          size: 16,
+                          color: p.textMuted,
                         ),
                       ),
-                    ),
                   ],
                 ),
               ),
@@ -947,11 +1080,7 @@ class _PaletteState extends ConsumerState<_Palette> {
                                     child: Align(
                                       alignment: Alignment.centerLeft,
                                       child: Text(
-                                        context.tr(
-                                          results[i].note
-                                              ? 'Notes'
-                                              : 'Commands',
-                                        ),
+                                        context.tr(results[i].group),
                                         style: TextStyle(
                                           color: p.textFaint,
                                           fontSize: Fs.caption,
@@ -969,9 +1098,10 @@ class _PaletteState extends ConsumerState<_Palette> {
               ),
             ),
             Container(
-              height: Density.control,
+              height: 40,
               padding: const EdgeInsets.symmetric(horizontal: Sp.md),
               decoration: BoxDecoration(
+                color: p.fill.withValues(alpha: p.isDark ? .23 : .38),
                 border: Border(top: BorderSide(color: p.separator)),
               ),
               child: DefaultTextStyle.merge(
@@ -979,15 +1109,42 @@ class _PaletteState extends ConsumerState<_Palette> {
                 child: Row(
                   spacing: Sp.md,
                   children: [
-                    _FooterHint(
-                      keys: const ['↑', '↓'],
-                      label: context.tr('Navigate'),
+                    if (media.width >= 450)
+                      Flexible(
+                        flex: 4,
+                        child: _FooterHint(
+                          keys: const ['↑', '↓'],
+                          label: context.tr('Navigate'),
+                        ),
+                      ),
+                    Flexible(
+                      flex: 3,
+                      child: _FooterHint(
+                        keys: const ['↵'],
+                        label: context.tr('Select'),
+                      ),
                     ),
-                    _FooterHint(keys: const ['↵'], label: context.tr('Select')),
-                    const Spacer(),
-                    _FooterHint(
-                      keys: const ['esc'],
-                      label: context.tr('Close'),
+                    if (media.width >= 620 &&
+                        results.isNotEmpty &&
+                        results[_index].openBeside != null)
+                      Expanded(
+                        flex: 6,
+                        child: _FooterHint(
+                          keys: const ['⇧', '↵'],
+                          label: context.tr('Open side by side'),
+                        ),
+                      )
+                    else
+                      const Spacer(),
+                    Flexible(
+                      flex: 3,
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: _FooterHint(
+                          keys: const ['esc'],
+                          label: context.tr('Close'),
+                        ),
+                      ),
                     ),
                   ],
                 ),
@@ -1019,36 +1176,90 @@ class _PaletteState extends ConsumerState<_Palette> {
             decoration: Squircle.decoration(
               Rad.md,
               color: _index == i
-                  ? (p.fill == p.surface ? p.elevated : p.fill)
+                  ? p.accent.withValues(alpha: p.isDark ? .16 : .085)
                   : null,
             ),
             child: Row(
               spacing: Sp.sm,
               children: [
-                Icon(e.icon, size: Density.icon, color: p.textMuted),
-                Flexible(
-                  flex: 2,
-                  fit: e.subtitle == null ? FlexFit.tight : FlexFit.loose,
-                  child: HighlightedText(
-                    e.title,
-                    words: e.words,
-                    maxLines: 1,
-                    style: TextStyle(color: p.text, fontSize: Fs.small),
+                Container(
+                  width: 26,
+                  height: 26,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: e.note || e.bookmark != null
+                        ? p.accent.withValues(alpha: .09)
+                        : p.fill,
+                    borderRadius: BorderRadius.circular(Rad.sm),
+                  ),
+                  child: Icon(
+                    e.icon,
+                    size: 15,
+                    color: e.note || e.bookmark != null
+                        ? p.accentText
+                        : p.textMuted,
                   ),
                 ),
-                if (e.subtitle case final subtitle?) ...[
-                  Expanded(
-                    child: HighlightedText(
-                      subtitle,
-                      words: e.words,
-                      maxLines: 1,
-                      style: TextStyle(
-                        color: p.textFaint,
-                        fontSize: Fs.caption,
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      HighlightedText(
+                        e.title,
+                        words: e.words,
+                        maxLines: 1,
+                        style: TextStyle(
+                          color: p.text,
+                          fontSize: Fs.body,
+                          fontWeight: FontWeight.w500,
+                        ),
                       ),
+                      if (e.subtitle case final subtitle?
+                          when subtitle.isNotEmpty)
+                        HighlightedText(
+                          subtitle,
+                          words: e.words,
+                          maxLines: 1,
+                          style: TextStyle(
+                            color: p.textMuted,
+                            fontSize: Fs.caption,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                if (e.bookmark case final key?)
+                  AppIconButton(
+                    icon: LucideIcons.bookmarkMinus,
+                    tooltip: context.tr('Remove bookmark'),
+                    boxSize: 26,
+                    size: 15,
+                    onPressed: () =>
+                        ref.read(headingBookmarksProvider.notifier).toggle(key),
+                  ),
+                if (_index == i && e.noteId != null)
+                  AppIconButton(
+                    icon: LucideIcons.eye,
+                    tooltip: context.tr('Preview'),
+                    boxSize: 26,
+                    size: 15,
+                    onPressed: () => showNotePreview(
+                      context,
+                      e.noteId!,
+                      onOpen: e.action,
+                      onOpenBeside: e.openBeside,
+                      onFollow: () => Navigator.of(context).pop(),
                     ),
                   ),
-                ],
+                if (_index == i && e.openBeside != null)
+                  AppIconButton(
+                    icon: LucideIcons.columns2,
+                    tooltip: context.tr('Open side by side'),
+                    onPressed: e.openBeside,
+                    boxSize: 26,
+                    size: 15,
+                  ),
                 if (hint != null)
                   if (hint == '★')
                     Icon(
@@ -1083,7 +1294,12 @@ class _FooterHint extends StatelessWidget {
   Widget build(BuildContext context) => Row(
     mainAxisSize: MainAxisSize.min,
     spacing: Sp.xs,
-    children: [for (final key in keys) _PaletteKey(key), Text(label)],
+    children: [
+      for (final key in keys) _PaletteKey(key),
+      Flexible(
+        child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+      ),
+    ],
   );
 }
 

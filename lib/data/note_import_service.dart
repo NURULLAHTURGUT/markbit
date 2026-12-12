@@ -34,6 +34,87 @@ class ImportPlan {
 typedef ImportTransform =
     Future<String> Function(String body, String path, List<String> tags);
 
+/// The most cells (rows times columns) one CSV table may hold.
+const _csvMaxCells = 500000;
+
+/// Comma-separated text as a Markdown table, the first record as its header.
+/// Cell text stays literal, line breaks become `<br>` and uneven records are
+/// padded so no value is lost. Throws [FormatException] for an empty file, a
+/// broken quoted value or a table too large for one note.
+String csvToMarkdownTable(String csv) {
+  final rows = <List<String>>[];
+  var row = <String>[];
+  final cell = StringBuffer();
+  var quoted = false, closed = false;
+  var width = 0;
+  void endCell() {
+    row.add(cell.toString());
+    cell.clear();
+    closed = false;
+  }
+
+  void endRow() {
+    endCell();
+    // A blank line is not a record, except in a one-column table.
+    if (width > 1 && row.length == 1 && row.first.isEmpty) {
+      row = [];
+      return;
+    }
+    if (row.length > width) width = row.length;
+    rows.add(row);
+    row = [];
+    if (rows.length * width > _csvMaxCells) {
+      throw const FormatException('CSV table is too large');
+    }
+  }
+
+  for (var i = csv.startsWith('\uFEFF') ? 1 : 0; i < csv.length; i++) {
+    final c = csv[i];
+    if (quoted) {
+      if (c != '"') {
+        cell.write(c);
+      } else if (i + 1 < csv.length && csv[i + 1] == '"') {
+        cell.write('"');
+        i++;
+      } else {
+        quoted = false;
+        closed = true;
+      }
+    } else if (c == ',') {
+      endCell();
+    } else if (c == '\n' || c == '\r') {
+      if (c == '\r' && i + 1 < csv.length && csv[i + 1] == '\n') i++;
+      endRow();
+    } else if (closed) {
+      throw const FormatException('Text after a closing quote');
+    } else if (c == '"' && cell.isEmpty) {
+      quoted = true;
+    } else {
+      cell.write(c);
+    }
+  }
+  if (quoted) throw const FormatException('Unclosed quoted value');
+  if (closed || cell.isNotEmpty || row.isNotEmpty) endRow();
+  if (rows.isEmpty) throw const FormatException('Empty CSV file');
+
+  String line(List<String> cells) =>
+      '| ${[for (var i = 0; i < width; i++) i < cells.length ? _csvCell(cells[i]) : ''].join(' | ')} |';
+  return [
+    line(rows.first),
+    '|${' --- |' * width}',
+    for (final r in rows.skip(1)) line(r),
+  ].join('\n');
+}
+
+// Web addresses are left alone so they still link.
+final _csvUrlOrMarkup = RegExp(
+  r'(https?://[^\s|<>"\\\x60]+)|[\\\x60*_{}\[\]<>~|$]|=(?==)|(?<==)=|&(?=#?\w+;)',
+);
+
+String _csvCell(String value) => value
+    .replaceAllMapped(_csvUrlOrMarkup, (m) => m[1] ?? '\\${m[0]}')
+    .replaceAll(RegExp(r'\r\n?|\n'), '<br>');
+
 /// Scans without changing the library. Images are embedded for portable notes.
 abstract final class NoteImportService {
   static Future<ImportPlan> prepare(
@@ -42,6 +123,7 @@ abstract final class NoteImportService {
     String? root,
     ImportTransform? transform,
     String Function(String name)? cleanName,
+    bool csv = false,
   }) async {
     final files = <ImportCandidate>[];
     final skipped = <String>[];
@@ -55,7 +137,9 @@ abstract final class NoteImportService {
       final language = Languages.all
           .where((l) => l.extension == ext)
           .firstOrNull;
-      if (!markdown && language == null) {
+      // Imported as a Markdown table note; [transform] does not apply.
+      final table = csv && ext == 'csv';
+      if (!markdown && !table && language == null) {
         skipped.add(path);
         continue;
       }
@@ -69,11 +153,11 @@ abstract final class NoteImportService {
           RegExp(r'^\uFEFF'),
           '',
         );
-        var title = markdown
+        var title = markdown || table
             ? p.basenameWithoutExtension(path)
             : p.basename(path);
         if (cleanName != null) title = cleanName(title);
-        var body = content;
+        var body = table ? csvToMarkdownTable(content) : content;
         final tags = <String>[];
         var status = NoteStatus.none;
         final stat = await file.stat();
@@ -143,7 +227,7 @@ abstract final class NoteImportService {
             root: root ?? p.dirname(path),
           );
         }
-        final kind = markdown ? NoteKind.markdown : NoteKind.code;
+        final kind = markdown || table ? NoteKind.markdown : NoteKind.code;
         final fingerprint = '${kind.name}\u0000$title\u0000$body';
         final duplicate = !seen.add(fingerprint);
         final folders = root == null
@@ -184,6 +268,7 @@ abstract final class NoteImportService {
     ImportTransform? transform,
     String Function(String name)? cleanName,
     bool markdownOnly = false,
+    bool csv = false,
   }) async {
     final paths = <String>[];
     await for (final entity in Directory(
@@ -197,6 +282,7 @@ abstract final class NoteImportService {
           ![
             '.md',
             '.markdown',
+            if (csv) '.csv',
           ].contains(p.extension(entity.path).toLowerCase())) {
         continue;
       }
@@ -209,6 +295,7 @@ abstract final class NoteImportService {
       root: path,
       transform: transform,
       cleanName: cleanName,
+      csv: csv,
     );
     if (cleanName == null) return plan;
     return ImportPlan([
