@@ -30,8 +30,8 @@ dependencies:
   flutter_svg: ^2.2.4
   flutter_secure_storage: ^11.2.0
   # Reads HTML pasted from web pages and documents (html_paste.dart).
-  html: ^0.15.6
-  http: ^1.6.0
+  html: ^0.15.8
+  http: ^1.7.0
   intl: ^0.20.2
   markdown: ^7.3.1
   pasteboard: ^0.6.2
