@@ -231,14 +231,9 @@ class _ConnectionDetailDialogState extends State<ConnectionDetailDialog> {
         child: Row(
           spacing: Sp.sm,
           children: [
-            Container(
-              width: Density.control,
-              height: Density.control,
-              decoration: BoxDecoration(
-                color: p.bgPrimary,
-                borderRadius: BorderRadius.circular(Rad.sm),
-              ),
-              child: Icon(method.icon, size: Density.icon, color: p.textMuted),
+            SizedBox.square(
+              dimension: Density.controlSm,
+              child: Icon(method.icon, size: 18, color: p.iconSecondary),
             ),
             if (compact)
               Expanded(child: title)

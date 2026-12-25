@@ -22,6 +22,9 @@ abstract final class WindowFrame {
   /// Width the caption buttons take at the top-right corner.
   static const buttonsWidth = 46.0 * 3;
 
+  /// Header space the caption buttons take from the page now.
+  static double get captionWidth => custom.value ? buttonsWidth : 0;
+
   /// As tall as the pane headers (less their hairline), so the glyphs sit
   /// on the same line as the toolbar buttons next to them.
   static const buttonsHeight = Density.toolbar - 1;
@@ -139,7 +142,11 @@ class CaptionSpace extends StatelessWidget {
 /// Minimize, maximize and close buttons plus the top resize edge, laid over
 /// the whole app (above dialogs too) while the custom frame is on.
 class WindowCaptionOverlay extends StatelessWidget {
-  const WindowCaptionOverlay({super.key, required this.child});
+  const WindowCaptionOverlay({super.key, this.scale = 1, required this.child});
+
+  /// The interface zoom: the buttons keep filling the space and the height
+  /// the toolbars below them have.
+  final double scale;
   final Widget child;
 
   @override
@@ -150,7 +157,16 @@ class WindowCaptionOverlay extends StatelessWidget {
         : Stack(
             children: [
               child!,
-              const Positioned(top: 0, right: 0, child: _CaptionButtons()),
+              Positioned(
+                top: 0,
+                right: 0,
+                width: WindowFrame.buttonsWidth * scale,
+                height: WindowFrame.buttonsHeight * scale,
+                child: const FittedBox(
+                  fit: BoxFit.fill,
+                  child: _CaptionButtons(),
+                ),
+              ),
               const Positioned(
                 top: 0,
                 left: 0,

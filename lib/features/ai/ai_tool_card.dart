@@ -13,6 +13,7 @@ import '../../core/widgets/kit/spinner.dart';
 import '../../domain/ai/ai_tool_run.dart';
 import '../settings/connections/mcp_brand.dart';
 import '../settings/connections/mcp_strings.dart';
+import '../../core/widgets/kit/text_menu.dart';
 
 class AiToolCard extends StatefulWidget {
   const AiToolCard(this.run, {super.key, required this.onDecision});
@@ -226,7 +227,11 @@ class _AiToolCardState extends State<AiToolCard> {
                 constraints: const BoxConstraints(maxHeight: 204),
                 child: SingleChildScrollView(
                   primary: false,
-                  child: SelectableText(pretty, style: style),
+                  child: SelectableText(
+                    contextMenuBuilder: fieldMenu,
+                    pretty,
+                    style: style,
+                  ),
                 ),
               )
             : Text(

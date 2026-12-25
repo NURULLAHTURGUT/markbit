@@ -155,7 +155,6 @@ const trCanvas = <String, String>{
   'Whole canvas': 'Tüm tuval',
   'The canvas is too large to export at 2×.':
       'Tuval 2× boyutta dışa aktarılacak kadar küçük değil.',
-  'Choose an image under 4 MB.': '4 MB altında bir görsel seçin.',
   'Could not open the image.': 'Görsel açılamadı.',
   'Import SQL…': 'SQL içe aktar…',
   'Export SQL': 'SQL dışa aktar',

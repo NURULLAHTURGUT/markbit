@@ -77,7 +77,17 @@ class NoteTask {
   final TaskPriority priority;
   final TaskRepeat? repeat;
   String get key => '$noteId:${id ?? line}';
+
+  /// Its date, priority and repeat rule; the id is empty while the task has
+  /// none of them.
+  TaskMeta get meta =>
+      TaskMeta(id ?? '', due: due, priority: priority, repeat: repeat);
 }
+
+/// Whether [task] is open and due before the end of today, overdue included.
+bool dueByToday(NoteTask task, DateTime now) =>
+    !task.done &&
+    task.due?.isBefore(DateTime(now.year, now.month, now.day + 1)) == true;
 
 final _taskLine = RegExp(r'^\s*(?:[-*+]|\d+[.)]) \[([ xX])\]\s+(.*)$');
 final _meta = RegExp(r'\s*<!-- task:([\w-]+)((?: [a-z]+:[^ ]+)*) -->');
@@ -91,6 +101,57 @@ Map<String, String> _fields(String raw) => {
         part.indexOf(':') + 1,
       ),
 };
+
+/// The date, priority and repeat rule a task keeps in its hidden comment.
+class TaskMeta {
+  const TaskMeta(
+    this.id, {
+    this.due,
+    this.priority = TaskPriority.none,
+    this.repeat,
+  });
+
+  final String id;
+  final DateTime? due;
+  final TaskPriority priority;
+  final TaskRepeat? repeat;
+
+  /// Reads the first task comment in [source].
+  static TaskMeta? parse(String source) {
+    final match = _meta.firstMatch(source);
+    if (match == null) return null;
+    final fields = _fields(match[2]!);
+    return TaskMeta(
+      match[1]!,
+      due: DateTime.tryParse(fields['due'] ?? ''),
+      priority: TaskPriority.parse(fields['prio']),
+      repeat: TaskRepeat.parse(fields['repeat']),
+    );
+  }
+
+  bool get isEmpty =>
+      due == null && priority == TaskPriority.none && repeat == null;
+
+  TaskMeta withId(String id) =>
+      TaskMeta(id, due: due, priority: priority, repeat: repeat);
+  TaskMeta withDue(DateTime? due) =>
+      TaskMeta(id, due: due, priority: priority, repeat: repeat);
+  TaskMeta withPriority(TaskPriority priority) =>
+      TaskMeta(id, due: due, priority: priority, repeat: repeat);
+  TaskMeta withRepeat(TaskRepeat? repeat) =>
+      TaskMeta(id, due: due, priority: priority, repeat: repeat);
+
+  /// The comment stored in the note; empty when nothing is set.
+  String get comment => _metaComment(id, due, priority, repeat).trimLeft();
+}
+
+/// The visible text of a checklist item and its task comment (empty when
+/// it has none).
+(String, String) splitTaskComment(String text) {
+  final match = _meta.firstMatch(text);
+  if (match == null) return (text, '');
+  return (text.replaceRange(match.start, match.end, ''), match[0]!.trimLeft());
+}
 
 /// Tasks already parsed, per note version. Notes are immutable, so a parse
 /// stays valid until the note is replaced; the dashboard, calendar and
@@ -116,6 +177,7 @@ Iterable<(int, String)> _proseLines(String body) sync* {
 List<NoteTask> _parseTasks(Note note) {
   if (note.trashed || note.kind != NoteKind.markdown) return const [];
   final tasks = <NoteTask>[];
+  final ids = <String>{};
   for (final (i, line) in _proseLines(note.body)) {
     final m = _taskLine.firstMatch(
       line.endsWith('\r') ? line.substring(0, line.length - 1) : line,
@@ -129,7 +191,9 @@ List<NoteTask> _parseTasks(Note note) {
         i,
         m[2]!.replaceAll(_metaTag, '').trim(),
         m[1]!.toLowerCase() == 'x',
-        meta?[1],
+        // Of tasks that share an id (a line copied by hand) only the first
+        // owns it; the others get one with their next change.
+        meta != null && ids.add(meta[1]!) ? meta[1] : null,
         DateTime.tryParse(fields['due'] ?? ''),
         priority: TaskPriority.parse(fields['prio']),
         repeat: TaskRepeat.parse(fields['repeat']),
@@ -153,6 +217,19 @@ String _metaComment(
       '${priority == TaskPriority.none ? '' : ' prio:${priority.name}'}'
       '${repeat == null ? '' : ' repeat:${repeat.name}'}'
       ' -->';
+}
+
+/// [text] on its way into [body]: tasks whose id is taken there, or used
+/// twice in the text itself, get one from [newId].
+String renewTaskIds(String text, String body, String Function() newId) {
+  if (!_meta.hasMatch(text)) return text;
+  final used = {for (final match in _meta.allMatches(body)) match[1]!};
+  return text.replaceAllMapped(
+    _meta,
+    (match) => used.add(match[1]!)
+        ? match[0]!
+        : match[0]!.replaceFirst('task:${match[1]}', 'task:${newId()}'),
+  );
 }
 
 String checklistLabel(String text) =>
@@ -195,6 +272,23 @@ String? addChecklistTask(
     return null;
   }
   return next;
+}
+
+/// The body of [note] with [text] added as a paragraph of its own; null when
+/// the note cannot take it.
+String? appendParagraph(Note note, String text) {
+  final added = text.trim();
+  if (added.isEmpty ||
+      note.isLocked ||
+      note.trashed ||
+      note.kind != NoteKind.markdown) {
+    return null;
+  }
+  final newline = note.body.contains('\r\n') ? '\r\n' : '\n';
+  final body = note.body.replaceFirst(RegExp(r'[\r\n]+$'), '');
+  if (body.trim().isEmpty) return added;
+  final heading = RegExp(r'^#{1,6}\s').hasMatch(body.split('\n').last);
+  return '$body$newline${heading ? '' : newline}$added$newline';
 }
 
 /// Rewrites the line of [task] in [note]. Returns the unchanged body when the

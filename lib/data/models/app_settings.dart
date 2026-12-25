@@ -4,6 +4,16 @@ enum ViewMode { live, edit, split, preview }
 
 enum SortField { updated, created, title }
 
+/// What the window shows when Markbit starts.
+enum StartView {
+  today('Today'),
+  allNotes('All Notes'),
+  lastNote('Last open note');
+
+  const StartView(this.label);
+  final String label;
+}
+
 /// How code runs.
 enum ExecutionMode {
   /// Use local toolchains when installed, otherwise the remote API.
@@ -39,6 +49,7 @@ class AppSettings {
     this.backdropAccent = false,
     this.shortcuts = const {},
     this.defaultViewMode = ViewMode.live,
+    this.startView = StartView.today,
     this.sortField = SortField.updated,
     this.sortAscending = false,
     this.sidebarWidth = 248,
@@ -99,6 +110,7 @@ class AppSettings {
   /// Rebound keyboard shortcuts: action name -> serialized key combination.
   final Map<String, String> shortcuts;
   final ViewMode defaultViewMode;
+  final StartView startView;
   final SortField sortField;
   final bool sortAscending;
   final double sidebarWidth;
@@ -130,6 +142,7 @@ class AppSettings {
     bool? backdropAccent,
     Map<String, String>? shortcuts,
     ViewMode? defaultViewMode,
+    StartView? startView,
     SortField? sortField,
     bool? sortAscending,
     double? sidebarWidth,
@@ -161,6 +174,7 @@ class AppSettings {
       backdropAccent: backdropAccent ?? this.backdropAccent,
       shortcuts: shortcuts ?? this.shortcuts,
       defaultViewMode: defaultViewMode ?? this.defaultViewMode,
+      startView: startView ?? this.startView,
       sortField: sortField ?? this.sortField,
       sortAscending: sortAscending ?? this.sortAscending,
       sidebarWidth: sidebarWidth ?? this.sidebarWidth,
@@ -195,6 +209,7 @@ class AppSettings {
     'shortcuts': shortcuts,
     'defaultViewMode': defaultViewMode.name,
     'liveModeMigrated': true,
+    'startView': startView.name,
     'sortField': sortField.name,
     'sortAscending': sortAscending,
     'sidebarWidth': sidebarWidth,
@@ -259,6 +274,7 @@ class AppSettings {
               d.defaultViewMode,
             )
           : d.defaultViewMode,
+      startView: pick(StartView.values, j['startView'] as String?, d.startView),
       sortField: pick(SortField.values, j['sortField'] as String?, d.sortField),
       sortAscending: (j['sortAscending'] as bool?) ?? d.sortAscending,
       sidebarWidth: (j['sidebarWidth'] as num?)?.toDouble() ?? d.sidebarWidth,

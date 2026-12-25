@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../theme/app_palette.dart';
 import '../../theme/app_theme.dart';
@@ -15,9 +16,20 @@ import '../../theme/tokens.dart';
 /// It is a regular [Tooltip] underneath, so `find.byTooltip` and
 /// accessibility keep working.
 class AppTooltip extends StatefulWidget {
-  const AppTooltip({super.key, required this.message, required this.child});
+  const AppTooltip({
+    super.key,
+    required this.message,
+    required this.child,
+    this.triggerMode,
+  });
   final String message;
   final Widget child;
+
+  /// How touch opens it; a long press by default.
+  final TooltipTriggerMode? triggerMode;
+
+  /// Longer texts wrap instead of running across the window.
+  static const constraints = BoxConstraints(minHeight: 24, maxWidth: 340);
 
   @override
   State<AppTooltip> createState() => _AppTooltipState();
@@ -53,6 +65,8 @@ class _AppTooltipState extends State<AppTooltip> {
     final p = context.palette;
     return Tooltip(
       message: widget.message,
+      triggerMode: widget.triggerMode,
+      constraints: AppTooltip.constraints,
       positionDelegate: _position,
       decoration: ShapeDecoration(
         color: p.bgPrimary,
@@ -67,6 +81,30 @@ class _AppTooltipState extends State<AppTooltip> {
       child: widget.child,
     );
   }
+}
+
+/// A small "i" that explains the title or control next to it on hover, or
+/// on a tap.
+class InfoTip extends StatelessWidget {
+  const InfoTip(this.message, {super.key});
+  final String message;
+
+  @override
+  Widget build(BuildContext context) => AppTooltip(
+    message: message,
+    triggerMode: TooltipTriggerMode.tap,
+    child: MouseRegion(
+      cursor: SystemMouseCursors.help,
+      child: SizedBox.square(
+        dimension: Density.controlSm,
+        child: Icon(
+          LucideIcons.info,
+          size: Density.iconSm,
+          color: context.palette.textMuted,
+        ),
+      ),
+    ),
+  );
 }
 
 /// Written by the position delegate during layout, read during paint.

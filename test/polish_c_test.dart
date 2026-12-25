@@ -490,16 +490,17 @@ void main() {
       // Quick open (notes mode): shows Notes section, not Commands.
       await tester.tap(find.text('Open notes'));
       await tester.pumpAndSettle();
-      expect(find.text('Notes'), findsOneWidget);
-      expect(find.text('Commands'), findsNothing);
+      Finder group(String name) => find.byKey(ValueKey('palette-group-$name'));
+      expect(group('Notes'), findsOneWidget);
+      expect(group('Commands'), findsNothing);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
 
       // Command palette (commands mode) on unpinned/unstarred note n1.
       await tester.tap(find.text('Open commands'));
       await tester.pumpAndSettle();
-      expect(find.text('Commands'), findsOneWidget);
-      expect(find.text('Notes'), findsNothing);
+      expect(group('Commands'), findsOneWidget);
+      expect(group('Notes'), findsNothing);
       expect(find.byIcon(LucideIcons.pin), findsOneWidget);
       expect(find.byIcon(LucideIcons.pinOff), findsNothing);
       expect(find.byIcon(LucideIcons.starOff), findsNothing);

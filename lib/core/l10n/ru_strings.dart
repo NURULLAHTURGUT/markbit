@@ -1365,8 +1365,8 @@ const Map<String, String> ruStrings = {
   'Import notebooks and tags from a Joplin .jex export.':
       'Импортируйте блокноты и теги из экспорта Joplin .jex.',
   'Bring Google Calendar into Markbit': 'Подключите Google Календарь к Markbit',
-  'This build has no Google client yet.':
-      'В этой сборке пока нет клиента Google.',
+  'Google sign-in is coming soon. Until then, add your calendar with its secret iCal address.':
+      'Вход через Google скоро появится. А пока добавьте календарь по его секретному адресу iCal.',
   'Connect your Google Calendar account': 'Подключите аккаунт Google Календаря',
   'Connect with your OAuth client': 'Подключить через свой клиент OAuth',
   'Could not read your Google account email.':
@@ -1397,8 +1397,8 @@ const Map<String, String> ruStrings = {
   'Keep a copy of synced events for offline viewing.':
       'Храните копию синхронизированных событий для офлайн-просмотра.',
   'No calendars were found.': 'Календари не найдены.',
-  'Outlook account sign-in is available in official builds. You can still add a published ICS link.':
-      'Вход в аккаунт Outlook доступен в официальных сборках. Можно добавить опубликованную ссылку ICS.',
+  'Microsoft sign-in is coming soon. Until then, add a published ICS link.':
+      'Вход через Microsoft скоро появится. А пока добавьте опубликованную ссылку ICS.',
   'Open Apple Account': 'Открыть аккаунт Apple',
   'CalDAV server URL': 'URL сервера CalDAV',
   'Enter a valid HTTPS CalDAV URL.': 'Введите корректный URL CalDAV с HTTPS.',
@@ -1407,7 +1407,8 @@ const Map<String, String> ruStrings = {
   'Enter a valid account username.': 'Введите корректное имя пользователя.',
   'App-specific password': 'Пароль приложения',
   'Enter a password.': 'Введите пароль.',
-  'Available in official builds': 'Доступно в официальных сборках',
+  'Coming soon': 'Скоро',
+  'Sign-in coming soon': 'Вход появится скоро',
   'Connect your Microsoft account': 'Подключите аккаунт Microsoft',
   'Connect account': 'Подключить аккаунт',
   'Adding your account…': 'Добавление аккаунта…',
@@ -1788,7 +1789,6 @@ const Map<String, String> ruStrings = {
   'Whole canvas': 'Весь холст',
   'The canvas is too large to export at 2×.':
       'Холст слишком велик для экспорта в 2×.',
-  'Choose an image under 4 MB.': 'Выберите изображение меньше 4 МБ.',
   'Could not open the image.': 'Не удалось открыть изображение.',
   'Import SQL…': 'Импорт SQL…',
   'Export SQL': 'Экспорт SQL',

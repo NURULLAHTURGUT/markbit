@@ -157,6 +157,7 @@ class _BlockPromptState extends State<_BlockPrompt> {
   Widget build(BuildContext context) => AppDialog(
     title: context.tr(widget.title),
     content: TextField(
+      contextMenuBuilder: fieldMenu,
       controller: _controller,
       autofocus: true,
       minLines: widget.multiline ? 4 : 1,

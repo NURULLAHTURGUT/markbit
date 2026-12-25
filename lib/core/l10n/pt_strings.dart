@@ -1378,8 +1378,8 @@ const Map<String, String> ptStrings = {
   'Import notebooks and tags from a Joplin .jex export.':
       'Importe cadernos e tags de uma exportação .jex do Joplin.',
   'Bring Google Calendar into Markbit': 'Traga o Google Agenda para o Markbit',
-  'This build has no Google client yet.':
-      'Esta versão ainda não tem um cliente Google.',
+  'Google sign-in is coming soon. Until then, add your calendar with its secret iCal address.':
+      'O login com o Google chegará em breve. Enquanto isso, adicione sua agenda com o endereço secreto iCal.',
   'Connect your Google Calendar account': 'Conecte sua conta do Google Agenda',
   'Connect with your OAuth client': 'Conectar com seu cliente OAuth',
   'Could not read your Google account email.':
@@ -1410,8 +1410,8 @@ const Map<String, String> ptStrings = {
   'Keep a copy of synced events for offline viewing.':
       'Mantenha uma cópia dos eventos sincronizados para ver offline.',
   'No calendars were found.': 'Nenhuma agenda encontrada.',
-  'Outlook account sign-in is available in official builds. You can still add a published ICS link.':
-      'O login na conta do Outlook está disponível nas versões oficiais. Você ainda pode adicionar um link ICS publicado.',
+  'Microsoft sign-in is coming soon. Until then, add a published ICS link.':
+      'O login com a Microsoft chegará em breve. Enquanto isso, adicione um link ICS publicado.',
   'Open Apple Account': 'Abrir Conta Apple',
   'CalDAV server URL': 'URL do servidor CalDAV',
   'Enter a valid HTTPS CalDAV URL.': 'Digite uma URL CalDAV HTTPS válida.',
@@ -1420,7 +1420,8 @@ const Map<String, String> ptStrings = {
   'Enter a valid account username.': 'Digite um nome de usuário válido.',
   'App-specific password': 'Senha de app',
   'Enter a password.': 'Digite uma senha.',
-  'Available in official builds': 'Disponível nas versões oficiais',
+  'Coming soon': 'Em breve',
+  'Sign-in coming soon': 'Login em breve',
   'Connect your Microsoft account': 'Conecte sua conta Microsoft',
   'Connect account': 'Conectar conta',
   'Adding your account…': 'Adicionando sua conta…',
@@ -1802,7 +1803,6 @@ const Map<String, String> ptStrings = {
   'Whole canvas': 'Tela inteira',
   'The canvas is too large to export at 2×.':
       'A tela é grande demais para exportar em 2×.',
-  'Choose an image under 4 MB.': 'Escolha uma imagem com menos de 4 MB.',
   'Could not open the image.': 'Não foi possível abrir a imagem.',
   'Import SQL…': 'Importar SQL…',
   'Export SQL': 'Exportar SQL',

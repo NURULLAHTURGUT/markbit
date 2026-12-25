@@ -52,8 +52,12 @@ import '../../core/widgets/kit/toggles.dart';
 import '../../core/widgets/kit/spinner.dart';
 import '../../core/util/friendly_error.dart';
 import '../../core/util/file_dialogs.dart';
+import '../../core/widgets/kit/text_menu.dart';
 
-Future<void> showSettingsDialog(BuildContext context, {int initialTab = 0}) {
+Future<void> showSettingsDialog(
+  BuildContext context, {
+  int initialTab = generalSettingsTab,
+}) {
   return showAppDialog<void>(
     context: context,
     barrierColor: Colors.black.withValues(alpha: .42),
@@ -65,22 +69,57 @@ Future<void> showSettingsDialog(BuildContext context, {int initialTab = 0}) {
   );
 }
 
-const _tabs = <(String, IconData)>[
-  ('Appearance', LucideIcons.palette),
-  ('Editor', LucideIcons.pencil),
-  ('AI assistant', MarkbitIcons.ai),
-  ('Code execution', LucideIcons.squareTerminal),
-  ('Data', LucideIcons.folder),
-  ('Keyboard shortcuts', LucideIcons.keyboard),
-  ('Integrations', LucideIcons.plug),
-  ('Connectors', LucideIcons.workflow),
+/// Name, icon and what the page is for.
+const _tabs = <(String, IconData, String)>[
+  (
+    'Appearance',
+    LucideIcons.palette,
+    'Colours, background and size of the app.',
+  ),
+  ('Editor', LucideIcons.pencil, 'How notes look while you write them.'),
+  (
+    'AI assistant',
+    MarkbitIcons.ai,
+    'Connect a provider to use AI in your notes.',
+  ),
+  (
+    'Code execution',
+    LucideIcons.squareTerminal,
+    'Where the code in your notes runs.',
+  ),
+  (
+    'Data',
+    LucideIcons.folder,
+    'Where your notes are kept, backed up and cleaned up.',
+  ),
+  (
+    'Keyboard shortcuts',
+    LucideIcons.keyboard,
+    'Click an action and press the new key combination.',
+  ),
+  (
+    'Integrations',
+    LucideIcons.plug,
+    'Connect calendars, bring in notes, and choose where backups are saved.',
+  ),
+  (
+    'Connectors',
+    LucideIcons.workflow,
+    'Let the AI assistant use tools from your connected services.',
+  ),
+  (
+    'General',
+    LucideIcons.slidersHorizontal,
+    'Language, start page, note order and reminders.',
+  ),
 ];
 
 const integrationsSettingsTab = 6;
 const connectorsSettingsTab = 7;
+const generalSettingsTab = 8;
 
 class SettingsView extends ConsumerStatefulWidget {
-  const SettingsView({super.key, this.initialTab = 0});
+  const SettingsView({super.key, this.initialTab = generalSettingsTab});
   final int initialTab;
 
   @override
@@ -88,7 +127,7 @@ class SettingsView extends ConsumerStatefulWidget {
 }
 
 const _navGroups = <(String, List<int>)>[
-  ('General', [0, 1, 5]),
+  ('Markbit', [generalSettingsTab, 0, 1, 5]),
   ('AI & Code', [2, 3, connectorsSettingsTab]),
   ('Connections', [integrationsSettingsTab]),
   ('Maintenance', [4]),
@@ -103,16 +142,13 @@ const _settingTitles = <List<String>>[
     'Dark',
     'Accent colour',
     'More themes',
-    'Language',
     'Interface size',
   ],
   [
     'Font size',
     'Line numbers',
     'Markdown suggestions',
-    'Task reminders as system notifications',
     'Default view for notes',
-    'Sort notes by',
   ],
   [
     'Providers',
@@ -167,6 +203,15 @@ const _settingTitles = <List<String>>[
     'Export tasks as .ics',
   ],
   ['MCP server URL', 'Add custom connector', 'Auto-run read-only tools'],
+  [
+    'Language',
+    'Show at start',
+    'Today',
+    'Last open note',
+    'Sort notes by',
+    'Notifications',
+    'Task reminders as system notifications',
+  ],
 ];
 
 class _SettingsViewState extends ConsumerState<SettingsView> {
@@ -272,6 +317,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         SizedBox(
           height: Density.control,
           child: TextField(
+            contextMenuBuilder: fieldMenu,
             key: const ValueKey('settings-search'),
             controller: _searchController,
             focusNode: _searchFocus,
@@ -374,6 +420,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       connectorsSettingsTab => McpTab(
         search: _serviceQuery(mcpCatalogue.map((s) => s.name)),
       ),
+      generalSettingsTab => const _GeneralTab(),
       _ => const ShortcutsTab(),
     };
 
@@ -424,20 +471,15 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                                   onPressed: () =>
                                       setState(() => _showNavigation = true),
                                 ),
-                              if (!showNavigation) ...[
-                                Icon(
-                                  _tabs[_tab].$2,
-                                  size: 17,
-                                  color: p.accentText,
-                                ),
-                                const SizedBox(width: Sp.md),
-                              ],
+                              if (wide) const SizedBox(width: Sp.sm),
                               Expanded(
                                 child: Text.rich(
                                   TextSpan(
                                     text: settings,
                                     children: [
-                                      if (!showNavigation) ...[
+                                      // Beside the list the page's own title
+                                      // is enough.
+                                      if (!wide && !showNavigation) ...[
                                         TextSpan(
                                           text: '  /  ',
                                           style: TextStyle(color: p.textFaint),
@@ -488,18 +530,23 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                                     controller: _pageScroll,
                                     padding: const EdgeInsets.all(Sp.xl),
                                     child: Center(
+                                      // One width and one kind of title, so
+                                      // the pages do not jump.
                                       child: ConstrainedBox(
-                                        constraints: BoxConstraints(
-                                          maxWidth:
-                                              _tab == 2 ||
-                                                  _tab ==
-                                                      integrationsSettingsTab
-                                              ? 860
-                                              : 720,
+                                        constraints: const BoxConstraints(
+                                          maxWidth: 760,
                                         ),
-                                        child: SizedBox(
-                                          width: double.infinity,
-                                          child: content,
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.stretch,
+                                          spacing: Sp.xl,
+                                          children: [
+                                            SettingsPageHeader(
+                                              _tabText(_tab, _tabs[_tab].$1),
+                                              _tabText(_tab, _tabs[_tab].$3),
+                                            ),
+                                            content,
+                                          ],
                                         ),
                                       ),
                                     ),
@@ -772,19 +819,6 @@ class _AppearanceTab extends ConsumerWidget {
         SettingsGroup(
           context.tr('Interface'),
           children: [
-            SettingsSection(
-              context.tr('Language'),
-              _SettingsDropdown<String>(
-                value: settings.language,
-                items: {
-                  'system': context.tr('System'),
-                  ...AppStrings.languageNames,
-                },
-                onChanged: (value) =>
-                    notifier.update((s) => s.copyWith(language: value)),
-              ),
-              trailing: true,
-            ),
             SettingsRow(
               context.tr('Interface size'),
               description: context.tr(
@@ -1100,18 +1134,21 @@ class _SwitchRow extends StatelessWidget {
 /// the same size, fill and border as the text fields around it.
 class _SettingsDropdown<T> extends StatelessWidget {
   const _SettingsDropdown({
+    super.key,
     required this.value,
     required this.items,
     required this.onChanged,
+    this.width = 156,
   });
   final T value;
   final Map<T, String> items;
   final ValueChanged<T> onChanged;
+  final double width;
 
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      width: 156,
+      width: width,
       child: AppSelect<T>(
         value: value,
         items: [for (final e in items.entries) AppSelectItem(e.key, e.value)],
@@ -1211,8 +1248,59 @@ class _EditorTab extends ConsumerWidget {
             ),
           ],
         ),
+      ],
+    );
+  }
+}
+
+// ------------------------------------------------------------------ general
+
+class _GeneralTab extends ConsumerWidget {
+  const _GeneralTab();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final s = ref.watch(settingsProvider);
+    final n = ref.read(settingsProvider.notifier);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: Sp.xxl,
+      children: [
         SettingsGroup(
-          context.tr('Files'),
+          context.tr('App'),
+          children: [
+            SettingsSection(
+              context.tr('Language'),
+              _SettingsDropdown<String>(
+                value: s.language,
+                width: 200,
+                items: {
+                  'system': context.tr('System'),
+                  ...AppStrings.languageNames,
+                },
+                onChanged: (v) => n.update((x) => x.copyWith(language: v)),
+              ),
+              trailing: true,
+            ),
+            SettingsSection(
+              context.tr('Show at start'),
+              _SettingsDropdown<StartView>(
+                key: const ValueKey('settings-start-view'),
+                value: s.startView,
+                width: 200,
+                items: {
+                  for (final view in StartView.values)
+                    view: context.tr(view.label),
+                },
+                onChanged: (v) => n.update((x) => x.copyWith(startView: v)),
+              ),
+              help: context.tr('What you see when you open Markbit.'),
+              trailing: true,
+            ),
+          ],
+        ),
+        SettingsGroup(
+          context.tr('Notes'),
           children: [
             SettingsSection(
               context.tr('Sort notes by'),
@@ -1220,18 +1308,14 @@ class _EditorTab extends ConsumerWidget {
                 spacing: Sp.md,
                 runSpacing: Sp.sm,
                 children: [
-                  SizedBox(
-                    width: 156,
-                    child: _SettingsDropdown<SortField>(
-                      value: s.sortField,
-                      items: {
-                        SortField.updated: context.tr('Last updated'),
-                        SortField.created: context.tr('Date created'),
-                        SortField.title: context.tr('Title'),
-                      },
-                      onChanged: (v) =>
-                          n.update((x) => x.copyWith(sortField: v)),
-                    ),
+                  _SettingsDropdown<SortField>(
+                    value: s.sortField,
+                    items: {
+                      SortField.updated: context.tr('Last updated'),
+                      SortField.created: context.tr('Date created'),
+                      SortField.title: context.tr('Title'),
+                    },
+                    onChanged: (v) => n.update((x) => x.copyWith(sortField: v)),
                   ),
                   SegmentedControl<bool>(
                     segments: [
@@ -1440,6 +1524,7 @@ class _ExecutionTabState extends ConsumerState<_ExecutionTab> {
             SettingsSection(
               context.tr('Remote API endpoint'),
               TextField(
+                contextMenuBuilder: fieldMenu,
                 controller: _endpoint,
                 keyboardType: TextInputType.url,
                 onChanged: (v) =>
@@ -1452,6 +1537,7 @@ class _ExecutionTabState extends ConsumerState<_ExecutionTab> {
             SettingsSection(
               context.tr('Remote API key / token (optional)'),
               TextField(
+                contextMenuBuilder: fieldMenu,
                 controller: _key,
                 obscureText: true,
                 autocorrect: false,
@@ -1729,7 +1815,10 @@ class _DataTabState extends ConsumerState<_DataTab> {
             'Close other programs using them and delete them by hand. Markbit will restart now.',
           ),
           width: 520,
-          content: SelectableText(failed.join('\n')),
+          content: SelectableText(
+            contextMenuBuilder: fieldMenu,
+            failed.join('\n'),
+          ),
           actions: const [DialogCancelButton(label: 'OK')],
         ),
       );
@@ -1760,6 +1849,7 @@ class _DataTabState extends ConsumerState<_DataTab> {
               children: [
                 Expanded(
                   child: SelectableText(
+                    contextMenuBuilder: fieldMenu,
                     repo.location,
                     maxLines: 1,
                     style: TextStyle(color: p.textMuted, fontSize: Fs.small),
@@ -1815,7 +1905,11 @@ class _DataTabState extends ConsumerState<_DataTab> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 for (final warning in warnings)
-                  SelectableText(warning, style: TextStyle(color: p.danger)),
+                  SelectableText(
+                    contextMenuBuilder: fieldMenu,
+                    warning,
+                    style: TextStyle(color: p.dangerText),
+                  ),
                 OutlinedButton(
                   onPressed: _busy ? null : _recover,
                   child: Text(context.tr('Retry recovery')),
@@ -1940,6 +2034,7 @@ class _DataTabState extends ConsumerState<_DataTab> {
                         Padding(
                           padding: const EdgeInsets.only(top: Sp.sm),
                           child: SelectableText(
+                            contextMenuBuilder: fieldMenu,
                             backup.folder!,
                             style: TextStyle(
                               color: p.textMuted,
@@ -1973,7 +2068,10 @@ class _DataTabState extends ConsumerState<_DataTab> {
                           }),
                         ),
                       if (backup.error != null)
-                        Text(backup.error!, style: TextStyle(color: p.danger)),
+                        Text(
+                          backup.error!,
+                          style: TextStyle(color: p.dangerText),
+                        ),
                     ],
                   ),
                   help: context.tr(
@@ -2051,7 +2149,7 @@ class _DataTabState extends ConsumerState<_DataTab> {
             SettingsSection(
               context.tr('Trash'),
               OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(foregroundColor: p.danger),
+                style: OutlinedButton.styleFrom(foregroundColor: p.dangerText),
                 onPressed: trashed == 0
                     ? null
                     : () async {
@@ -2077,7 +2175,7 @@ class _DataTabState extends ConsumerState<_DataTab> {
                   key: const ValueKey('delete-all-data'),
                   style: FilledButton.styleFrom(
                     backgroundColor: p.danger.withValues(alpha: .12),
-                    foregroundColor: p.danger,
+                    foregroundColor: p.dangerText,
                   ),
                   onPressed: _busy ? null : _deleteAll,
                   icon: const Icon(LucideIcons.triangleAlert, size: 18),

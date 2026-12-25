@@ -63,8 +63,43 @@ void main() {
     test('snippet strips markdown and skips fences', () {
       expect(
         makeSnippet('# Head\n\n**bold** text\n```\ncode\n```'),
-        'Head bold text',
+        'bold text',
       );
+    });
+
+    test('snippet leaves the callout type out', () {
+      expect(
+        makeSnippet('Intro.\n\n> [!NOTE]\n> Read this first.'),
+        'Intro. Read this first.',
+      );
+      expect(
+        makeSnippet('> [!tip]- Shortcut\n> Press it.'),
+        'Shortcut Press it.',
+      );
+      expect(firstTextLine('> [!warning] Careful'), 'Careful');
+    });
+
+    test('snippet keeps headings and list items apart', () {
+      // Text first; a heading only when there is nothing else to show.
+      expect(
+        makeSnippet('## Plan\nShip it.\n## Next\nRest.'),
+        'Ship it. Rest.',
+      );
+      expect(makeSnippet('- milk\n- bread\n- eggs'), 'milk · bread · eggs');
+      expect(makeSnippet('# Only heading'), 'Only heading');
+      expect(
+        makeSnippet(
+          '- [ ] Call Ada <!-- task:t1 due:2026-12-24T17:30:00.000 -->',
+        ),
+        'Call Ada',
+      );
+      expect(makeSnippet('Weekly\n\nAgenda', title: 'Weekly'), 'Agenda');
+    });
+
+    test('the first line of text names an untitled note', () {
+      expect(firstTextLine('\n\n## Shopping list\n- milk'), 'Shopping list');
+      expect(firstTextLine('- [ ] Call Ada'), 'Call Ada');
+      expect(firstTextLine(' \n\n'), isEmpty);
     });
 
     test('wiki links are linkified', () {

@@ -29,6 +29,24 @@ enum CanvasKind {
   final String label;
 
   bool get isCard => this == card || this == noteCard;
+  bool get isLine => this == line || this == pen;
+
+  /// Writes its title inside its outline, with its own size and alignment.
+  bool get isLabelled =>
+      !isCard && !isLine && this != section && this != table && this != image;
+
+  /// Has corners that can be round or sharp.
+  bool get hasCorners =>
+      isCard ||
+      const {
+        rectangle,
+        rounded,
+        subprocess,
+        text,
+        section,
+        table,
+        image,
+      }.contains(this);
 }
 
 typedef CanvasNoteCardContent = ({String title, String snippet});
@@ -133,9 +151,29 @@ class CanvasStyle {
     this.textSize = 13,
     this.align = TextAlign.center,
     this.opacity = 1,
+    this.ink = CanvasTone.neutral,
+    this.bold,
   });
 
   final CanvasTone fill, stroke;
+
+  /// Colour of the text; neutral follows the theme.
+  final CanvasTone ink;
+
+  /// Null leaves the weight to the kind of node, see [CanvasNode.bold].
+  final bool? bold;
+
+  Object get _values => (
+    (fill, stroke, pattern, width, rounded, solid),
+    (textSize, align, opacity, ink, bold),
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is CanvasStyle && other._values == _values;
+
+  @override
+  int get hashCode => _values.hashCode;
   final CanvasStroke pattern;
   final double width, textSize, opacity;
   final bool rounded, solid;
@@ -151,6 +189,8 @@ class CanvasStyle {
     double? textSize,
     TextAlign? align,
     double? opacity,
+    CanvasTone? ink,
+    bool? bold,
   }) => CanvasStyle(
     fill: fill ?? this.fill,
     stroke: stroke ?? this.stroke,
@@ -161,6 +201,8 @@ class CanvasStyle {
     textSize: textSize ?? this.textSize,
     align: align ?? this.align,
     opacity: opacity ?? this.opacity,
+    ink: ink ?? this.ink,
+    bold: bold ?? this.bold,
   );
 
   Map<String, dynamic> toJson() => {
@@ -173,6 +215,8 @@ class CanvasStyle {
     'textSize': textSize,
     'align': align.name,
     'opacity': opacity,
+    if (ink != CanvasTone.neutral) 'ink': ink.name,
+    if (bold != null) 'bold': bold,
   };
 
   factory CanvasStyle.fromJson(Map<String, dynamic> j) => CanvasStyle(
@@ -185,6 +229,8 @@ class CanvasStyle {
     textSize: _number(j['textSize'], 13).clamp(8, 100),
     align: _enum(TextAlign.values, j['align'], TextAlign.center),
     opacity: _number(j['opacity'], 1).clamp(0.05, 1),
+    ink: _enum(CanvasTone.values, j['ink'], CanvasTone.neutral),
+    bold: j['bold'] is bool ? j['bold'] as bool : null,
   );
 }
 
@@ -221,6 +267,12 @@ class CanvasNode {
   static const tableHeader = 38.0;
   static const rowHeight = 27.0;
 
+  /// Where a card draws its icon, relative to its top left corner.
+  static const cardIcon = Rect.fromLTWH(12, 16.5, 18, 18);
+
+  /// Where a card's title starts, next to the icon when it has one.
+  double get cardTitleX => icon.isEmpty ? 12 : cardIcon.right + 8;
+
   final String id, title, description, icon, footer, footerIcon, prefix, image;
   final String noteId;
 
@@ -246,6 +298,15 @@ class CanvasNode {
     }
     yield* keys.values.where((c) => !ordered.contains(c.id));
   }
+
+  /// Whether a text has a background or a border; every other shape does.
+  bool get hasBox =>
+      kind != CanvasKind.text ||
+      style.fill != CanvasTone.none ||
+      style.stroke != CanvasTone.none;
+
+  /// Shapes are bold and text boxes are not, until the user says otherwise.
+  bool get bold => style.bold ?? kind != CanvasKind.text;
 
   /// Points for a line or a freehand stroke in normalized node coordinates.
   final List<Offset> points;
@@ -370,6 +431,7 @@ class CanvasNode {
     if (group != null) 'group': group,
     if (locked) 'locked': locked,
     'style': style.toJson(),
+    if (kind == CanvasKind.text && hasBox) 'box': true,
     if (columns.isNotEmpty) 'columns': columns.map((c) => c.toJson()).toList(),
     if (primaryOrder.isNotEmpty) 'primaryOrder': primaryOrder,
     if (uniqueGroups.isNotEmpty) 'uniqueGroups': uniqueGroups,
@@ -384,9 +446,17 @@ class CanvasNode {
     if (r is! List || r.length != 4 || _string(j['id']).isEmpty) {
       throw const FormatException('Invalid canvas node');
     }
+    final kind = _enum(CanvasKind.values, j['kind'], CanvasKind.rectangle);
+    var style = j['style'] is Map<String, dynamic>
+        ? CanvasStyle.fromJson(j['style'])
+        : const CanvasStyle();
+    // Text had no box at first, whatever colours were saved with it.
+    if (kind == CanvasKind.text && j['box'] != true) {
+      style = style.copyWith(fill: CanvasTone.none, stroke: CanvasTone.none);
+    }
     return CanvasNode(
       id: _string(j['id']),
-      kind: _enum(CanvasKind.values, j['kind'], CanvasKind.rectangle),
+      kind: kind,
       rect: Rect.fromLTWH(
         _number(r[0], 0).clamp(-1e7, 1e7),
         _number(r[1], 0).clamp(-1e7, 1e7),
@@ -405,9 +475,7 @@ class CanvasNode {
       parent: j['parent'] as String?,
       group: j['group'] as String?,
       locked: j['locked'] == true,
-      style: j['style'] is Map<String, dynamic>
-          ? CanvasStyle.fromJson(j['style'])
-          : const CanvasStyle(),
+      style: style,
       columns: _objects(j['columns']).map(CanvasColumn.fromJson).toList(),
       primaryOrder: (j['primaryOrder'] as List? ?? [])
           .whereType<String>()

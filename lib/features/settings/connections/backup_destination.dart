@@ -178,7 +178,7 @@ class _BackupFolderState extends State<_BackupFolder> {
         if (_failed || configured && backup.error != null)
           Text(
             context.tr('Could not set the backup folder.'),
-            style: TextStyle(color: context.palette.danger),
+            style: TextStyle(color: context.palette.dangerText),
           ),
       ],
       action: AppButton.primary(

@@ -7,6 +7,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../application/calendar_sync.dart';
 import '../../application/library_notifier.dart';
+import '../../application/note_vault.dart';
 import '../../application/persistence_coordinator.dart';
 import '../../application/providers.dart';
 import '../../application/ui_providers.dart';
@@ -21,16 +22,16 @@ import '../../core/widgets/kit/modal.dart';
 import '../../core/widgets/kit/pressable.dart';
 import '../../core/widgets/kit/toggles.dart';
 import '../../core/widgets/segmented_control.dart';
+import '../../core/widgets/window_frame.dart';
 import '../../data/integrations/calendar_source.dart';
 import '../../data/models/note.dart';
 import '../../domain/note_tasks.dart';
+import '../../domain/template_variables.dart' show formatLocalDate;
 import '../settings/integrations_tab.dart';
 import '../settings/settings_dialog.dart';
 import 'dialogs.dart';
 import 'task_dashboard.dart';
-
-Future<void> showCalendarView(BuildContext context) =>
-    showAppDialog<void>(context: context, builder: (_) => const CalendarView());
+import '../../core/widgets/kit/text_menu.dart';
 
 DateTime _day(DateTime d) => DateTime(d.year, d.month, d.day);
 DateTime _days(DateTime d, int days) => DateTime(d.year, d.month, d.day + days);
@@ -148,10 +149,7 @@ class _CalendarViewState extends ConsumerState<CalendarView> {
     super.dispose();
   }
 
-  void _open(String id) {
-    ref.read(openNoteProvider.notifier).open(id);
-    Navigator.pop(context);
-  }
+  void _open(String id) => ref.read(openNoteProvider.notifier).open(id);
 
   void _shift(int delta) {
     setState(() {
@@ -196,6 +194,9 @@ class _CalendarViewState extends ConsumerState<CalendarView> {
   @override
   Widget build(BuildContext context) {
     final library = ref.watch(libraryProvider);
+    // Tasks of a protected note leave the page when the note locks again.
+    ref.watch(noteVaultProvider);
+    ref.watch(todayProvider);
     final notifier = ref.read(libraryProvider.notifier);
     final sync = ref.watch(calendarSyncProvider);
     _activeSync = sync;
@@ -226,7 +227,10 @@ class _CalendarViewState extends ConsumerState<CalendarView> {
     };
     final p = context.palette;
     final size = MediaQuery.sizeOf(context);
-    final compact = size.width < 860;
+    // The window's own buttons take part of the header.
+    final compact = size.width - WindowFrame.captionWidth < 800;
+    // The day's list stays next to the grid for as long as both have room.
+    final split = size.width >= 720;
     void select(DateTime date) {
       setState(() => _selected = date);
       sync.showDate(date);
@@ -283,7 +287,6 @@ class _CalendarViewState extends ConsumerState<CalendarView> {
         final sheet = switch (_mode) {
           _Mode.month => _MonthGrid(
             days: days,
-            firstWeekday: firstWeekday,
             month: first.month,
             today: today,
             selected: _selected,
@@ -363,16 +366,17 @@ class _CalendarViewState extends ConsumerState<CalendarView> {
                             visible: state.focused,
                             radius: Rad.pill,
                             color: p.focusRing,
-                            child: CircleAvatar(
-                              radius: 12,
-                              backgroundColor: p.selection,
-                              foregroundColor: p.accentText,
-                              child: account == null || account.trim().isEmpty
-                                  ? const Icon(
-                                      LucideIcons.calendar,
-                                      size: Density.iconSm,
-                                    )
-                                  : Text(
+                            child: account == null || account.trim().isEmpty
+                                ? Icon(
+                                    LucideIcons.calendarCheck,
+                                    size: Density.icon,
+                                    color: p.iconSecondary,
+                                  )
+                                : CircleAvatar(
+                                    radius: 12,
+                                    backgroundColor: p.selection,
+                                    foregroundColor: p.accentText,
+                                    child: Text(
                                       account
                                           .trim()
                                           .characters
@@ -382,7 +386,7 @@ class _CalendarViewState extends ConsumerState<CalendarView> {
                                         fontSize: Fs.caption,
                                       ),
                                     ),
-                            ),
+                                  ),
                           ),
                         ),
                       ),
@@ -398,7 +402,7 @@ class _CalendarViewState extends ConsumerState<CalendarView> {
                 ],
               )
             : AppButton(
-                variant: AppButtonVariant.ghost,
+                variant: AppButtonVariant.secondary,
                 size: AppButtonSize.small,
                 leadingIcon: LucideIcons.plug,
                 label: context.tr('Connect calendar'),
@@ -446,8 +450,6 @@ class _CalendarViewState extends ConsumerState<CalendarView> {
         );
         return AppDialog(
           title: locale.formatMonthYear(first),
-          width: 1120,
-          height: 760,
           scrollable: false,
           bodyPadding: EdgeInsets.zero,
           headerActions: [
@@ -459,8 +461,13 @@ class _CalendarViewState extends ConsumerState<CalendarView> {
                     navigation,
                     const SizedBox(width: Sp.sm),
                     modes,
-                    const Spacer(),
-                    integration,
+                    // Gives way first where labels are long.
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: integration,
+                      ),
+                    ),
                     const SizedBox(width: Sp.xs),
                     options,
                   ],
@@ -528,7 +535,7 @@ class _CalendarViewState extends ConsumerState<CalendarView> {
                   ),
                 ),
               Expanded(
-                child: compact
+                child: !split
                     ? Column(
                         children: [
                           Expanded(flex: 3, child: sheet),
@@ -541,7 +548,7 @@ class _CalendarViewState extends ConsumerState<CalendarView> {
                         children: [
                           Expanded(child: sheet),
                           VerticalDivider(width: 1, color: p.border),
-                          SizedBox(width: 300, child: detail),
+                          SizedBox(width: compact ? 260 : 300, child: detail),
                         ],
                       ),
               ),
@@ -549,6 +556,31 @@ class _CalendarViewState extends ConsumerState<CalendarView> {
           ),
         );
       },
+    );
+  }
+}
+
+bool _weekend(DateTime date) =>
+    date.weekday == DateTime.saturday || date.weekday == DateTime.sunday;
+
+/// "Mon", "Tue"… as written in the app's language.
+class _Weekday extends StatelessWidget {
+  const _Weekday(this.date);
+  final DateTime date;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return Text(
+      formatLocalDate(date, 'EEE', Localizations.localeOf(context).toString()),
+      maxLines: 1,
+      overflow: TextOverflow.clip,
+      softWrap: false,
+      style: TextStyle(
+        color: _weekend(date) ? p.textFaint : p.textMuted,
+        fontSize: Fs.caption,
+        fontWeight: FontWeight.w500,
+      ),
     );
   }
 }
@@ -695,7 +727,6 @@ class _DateBadge extends StatelessWidget {
 class _MonthGrid extends StatelessWidget {
   const _MonthGrid({
     required this.days,
-    required this.firstWeekday,
     required this.month,
     required this.today,
     required this.selected,
@@ -704,35 +735,21 @@ class _MonthGrid extends StatelessWidget {
   });
 
   final List<DateTime> days;
-  final int firstWeekday, month;
+  final int month;
   final DateTime today, selected;
   final ValueChanged<DateTime> onSelect;
   final List<_Item> Function(DateTime) items;
 
   @override
   Widget build(BuildContext context) {
-    final p = context.palette;
-    final locale = MaterialLocalizations.of(context);
-    final weekdays = locale.narrowWeekdays;
     return Column(
       children: [
         SizedBox(
           height: Density.row,
           child: Row(
             children: [
-              for (var i = 0; i < 7; i++)
-                Expanded(
-                  child: Center(
-                    child: Text(
-                      weekdays[(firstWeekday + i) % 7],
-                      style: TextStyle(
-                        color: p.textMuted,
-                        fontSize: Fs.caption,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ),
-                ),
+              for (final date in days.take(7))
+                Expanded(child: Center(child: _Weekday(date))),
             ],
           ),
         ),
@@ -787,7 +804,11 @@ class _MonthGrid extends StatelessWidget {
         decoration: BoxDecoration(
           color: date == selected
               ? p.selection
-              : (state.hover || state.focused ? p.hover : null),
+              : state.hover || state.focused
+              ? p.hover
+              : _weekend(date)
+              ? p.weekend
+              : null,
           border: Border(
             top: BorderSide(color: p.border),
             left: col == 0 ? BorderSide.none : BorderSide(color: p.border),
@@ -902,19 +923,13 @@ class _WeekGridState extends State<_WeekGrid> {
                     child: ColoredBox(
                       color: date == widget.selected
                           ? p.selection
+                          : _weekend(date)
+                          ? p.weekend
                           : Colors.transparent,
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Flexible(
-                            child: Text(
-                              locale.narrowWeekdays[date.weekday % 7],
-                              style: TextStyle(
-                                color: p.textMuted,
-                                fontSize: Fs.caption,
-                              ),
-                            ),
-                          ),
+                          Flexible(child: _Weekday(date)),
                           const SizedBox(width: Sp.xs),
                           _DateBadge(date, today: widget.today),
                         ],
@@ -949,7 +964,11 @@ class _WeekGridState extends State<_WeekGrid> {
                     onTap: () => widget.onSelect(date),
                     child: Container(
                       decoration: BoxDecoration(
-                        color: date == widget.selected ? p.selection : null,
+                        color: date == widget.selected
+                            ? p.selection
+                            : _weekend(date)
+                            ? p.weekend
+                            : null,
                         border: Border(left: BorderSide(color: p.border)),
                       ),
                       padding: const EdgeInsets.all(Sp.xs),
@@ -1434,7 +1453,7 @@ class _DayDetail extends StatelessWidget {
             ],
             if (event.description.isNotEmpty) ...[
               const SizedBox(height: Sp.md),
-              SelectableText(event.description),
+              SelectableText(contextMenuBuilder: fieldMenu, event.description),
             ],
           ],
         ),

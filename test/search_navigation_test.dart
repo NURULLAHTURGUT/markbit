@@ -225,19 +225,13 @@ void main() {
       await c.read(persistenceProvider).flush();
     });
 
-    test('recent and starred lists', () async {
+    test('starred list', () async {
       final c = await _container([
         _note('a', title: 'A', updated: DateTime(2026, 9, 1)),
         _note('b', title: 'B', starred: true),
         _note('c', title: 'C'),
       ]);
       addTearDown(c.dispose);
-      final open = c.read(openNoteProvider.notifier);
-      open.open('a');
-      open.open('c');
-      open.open('a');
-      c.read(navFilterProvider.notifier).select(const NavFilter.recent());
-      expect(c.read(visibleNotesProvider).map((n) => n.id), ['a', 'c']);
       c.read(navFilterProvider.notifier).select(const NavFilter.starred());
       expect(c.read(visibleNotesProvider).map((n) => n.id), ['b']);
       c.read(libraryProvider.notifier).toggleStar('c');

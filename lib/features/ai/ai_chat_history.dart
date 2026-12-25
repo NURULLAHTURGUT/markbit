@@ -11,6 +11,7 @@ import '../../core/theme/markbit_icons.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/app_menu_item.dart';
 import '../../core/widgets/kit/pressable.dart';
+import '../../core/widgets/kit/text_menu.dart';
 
 /// The conversation title at the left of the assistant header, Notion style:
 /// the AI mark, the active chat's title and a chevron. Clicking it opens the
@@ -217,7 +218,7 @@ class _HistoryPopoverState extends State<_HistoryPopover> {
               Icon(LucideIcons.trash2, size: 15, color: p.danger),
               Text(
                 context.tr('Delete conversation'),
-                style: TextStyle(color: p.danger),
+                style: TextStyle(color: p.dangerText),
               ),
             ],
           ),
@@ -419,6 +420,7 @@ class _SearchField extends StatelessWidget {
     return CallbackShortcuts(
       bindings: {const SingleActivator(LogicalKeyboardKey.escape): onClose},
       child: TextField(
+        contextMenuBuilder: fieldMenu,
         key: const ValueKey('ai-chat-search'),
         controller: controller,
         autofocus: true,

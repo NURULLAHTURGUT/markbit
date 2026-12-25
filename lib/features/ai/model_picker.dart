@@ -15,6 +15,7 @@ import '../../core/widgets/kit/pressable.dart';
 import '../../data/repository/settings_store.dart';
 import '../../domain/ai/ai_model.dart';
 import '../settings/connections/ai_provider_presets.dart';
+import '../../core/widgets/kit/text_menu.dart';
 
 /// What the model popover hands back: a model, an effort or both.
 typedef ModelChoice = ({String? model, String? effort, String? endpoint});
@@ -818,6 +819,7 @@ class _ModelPopoverState extends ConsumerState<ModelPopover> {
                   const SizedBox(width: Sp.sm),
                   Expanded(
                     child: TextField(
+                      contextMenuBuilder: fieldMenu,
                       key: const ValueKey('ai-model-search'),
                       controller: _search,
                       focusNode: _searchFocus,

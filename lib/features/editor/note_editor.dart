@@ -9,7 +9,6 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:pasteboard/pasteboard.dart';
-import 'package:desktop_drop/desktop_drop.dart';
 
 import '../../data/html_paste.dart';
 import '../../data/note_attachment_service.dart';
@@ -42,6 +41,7 @@ import '../../core/theme/tokens.dart';
 import '../../core/util/platform_info.dart';
 import '../../core/widgets/app_dialog.dart';
 import '../../core/widgets/app_icon_button.dart';
+import '../../core/widgets/kit/file_drop.dart';
 import '../../core/widgets/kit/pressable.dart';
 import '../../core/widgets/resize_handle.dart';
 import '../../data/note_image_service.dart';
@@ -56,10 +56,12 @@ import '../ai/ai_panel.dart';
 import '../canvas/canvas_note.dart';
 import '../dialogs/dialogs.dart';
 import '../dialogs/note_picker.dart';
+import '../templates/templates_dialog.dart' show showTemplatePicker;
 import '../runner/run_panel.dart';
 import 'code_text_editor.dart';
 import 'format_toolbar.dart';
 import 'markdown_commands.dart';
+import 'note_column.dart';
 import 'note_meta_bar.dart';
 import 'note_cover_header.dart';
 import 'visual_block_dialog.dart';
@@ -76,6 +78,7 @@ import 'note_lock.dart';
 import 'share_dialog.dart';
 import '../backdrop/ascii_backdrop.dart';
 import '../shell/layout_picker.dart';
+import '../shell/note_file_drop.dart';
 import '../shell/note_window.dart';
 import '../../domain/note_tasks.dart';
 import '../dialogs/task_dashboard.dart' show dueLabel;
@@ -327,16 +330,7 @@ class _EmptyEditor extends ConsumerWidget {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Container(
-                    width: 64,
-                    height: 64,
-                    decoration: Squircle.decoration(Rad.dialog, color: p.fill2),
-                    child: Icon(
-                      LucideIcons.notebookPen,
-                      size: 32,
-                      color: p.textMuted,
-                    ),
-                  ),
+                  Icon(LucideIcons.notebookPen, size: 32, color: p.textFaint),
                   const SizedBox(height: Sp.lg),
                   Text(
                     context.tr('Select a note'),
@@ -363,9 +357,10 @@ class _EmptyEditor extends ConsumerWidget {
                   const SizedBox(height: Sp.sm),
                   Wrap(
                     alignment: WrapAlignment.center,
-                    spacing: Sp.xs,
+                    spacing: Sp.sm,
+                    runSpacing: Sp.sm,
                     children: [
-                      TextButton.icon(
+                      OutlinedButton.icon(
                         key: const ValueKey('empty-daily-note'),
                         onPressed: () => open(
                           ref.read(libraryProvider.notifier).dailyNote().id,
@@ -373,7 +368,7 @@ class _EmptyEditor extends ConsumerWidget {
                         icon: const Icon(LucideIcons.calendarDays, size: 16),
                         label: Text(context.tr('Daily note')),
                       ),
-                      TextButton.icon(
+                      OutlinedButton.icon(
                         key: const ValueKey('empty-new-canvas'),
                         onPressed: () => createNoteInContext(
                           container,
@@ -1006,7 +1001,10 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
         MarkdownCommands.insert(_body!, '[$words](${text.trim()})');
         _onChanged();
       } else {
-        MarkdownCommands.insert(_body!, text);
+        final kept = selection.isValid
+            ? original.replaceRange(selection.start, selection.end, '')
+            : original;
+        MarkdownCommands.insert(_body!, renewTaskIds(text, kept, newId));
         _onChanged();
       }
     } catch (e) {
@@ -1708,8 +1706,20 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
                 ),
                 // In Live mode the cover, meta row and toolbar scroll away
                 // with the document (see _documentHeader).
-                if (mode != ViewMode.live || isCode) ..._documentHeader(note),
-                if (note.attachments.isNotEmpty) AttachmentPanel(note: note),
+                if (mode != ViewMode.live || isCode)
+                  ..._documentHeader(note, isCode ? ViewMode.edit : effective),
+                if (note.attachments.isNotEmpty)
+                  _NoteColumnBuilder(
+                    mode: isCode ? ViewMode.edit : effective,
+                    rail: !isCode,
+                    builder: (context, column) => AttachmentPanel(
+                      note: note,
+                      padding: EdgeInsets.only(
+                        left: column.left,
+                        right: column.right,
+                      ),
+                    ),
+                  ),
                 if (note.trashed) _TrashBanner(noteId: widget.noteId),
                 if (searching)
                   FindReplaceBar(
@@ -1744,6 +1754,7 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
                   child: HeadingsMinimap(
                     noteId: note.isLocked || note.trashed ? null : note.id,
                     enabled: !isCode,
+                    column: (width) => NoteColumn.of(width, mode: effective),
                     body: _previewText,
                     scrollChanges: _headingScrollChanges,
                     activeHeading: (headings) =>
@@ -1921,31 +1932,46 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
     }
   }
 
-  /// Cover/title and the notebook-status-tags row.
-  List<Widget> _documentHeader(Note note, {bool scrolling = false}) => [
-    ListenableBuilder(
-      listenable: Listenable.merge([_coverCollapsed, _titleFocus]),
-      // The cover and the meta row span the whole pane, like Notion; only
-      // the body keeps a readable column.
-      builder: (context, _) => SizedBox(
-        width: double.infinity,
-        child: NoteCoverHeader(
-          note: note,
-          controller: _title,
-          focusNode: _titleFocus,
-          onChanged: () => _onChanged(rebuild: false),
-          onSubmitted: _focusBody,
-          onCoverChanged: (image) => _library.setCover(widget.noteId, image),
-          // A header that scrolls with the page never needs to shrink.
-          collapsed: !scrolling && _coverCollapsed.value,
-        ),
-      ),
-    ),
-    SizedBox(
-      width: double.infinity,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(Sp.xlg, Sp.xs, Sp.xl, Sp.sm),
-        child: NoteMetaBar(noteId: widget.noteId),
+  /// Cover/title and the notebook-status-tags row, in the column of the text.
+  List<Widget> _documentHeader(
+    Note note,
+    ViewMode mode, {
+    bool scrolling = false,
+  }) => [
+    _NoteColumnBuilder(
+      mode: mode,
+      rail: note.kind != NoteKind.code,
+      builder: (context, column) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ListenableBuilder(
+            listenable: Listenable.merge([_coverCollapsed, _titleFocus]),
+            // A cover image spans the whole pane, like Notion.
+            builder: (context, _) => NoteCoverHeader(
+              note: note,
+              controller: _title,
+              focusNode: _titleFocus,
+              left: column.left,
+              right: column.right,
+              onChanged: () => _onChanged(rebuild: false),
+              onSubmitted: _focusBody,
+              onCoverChanged: (image) =>
+                  _library.setCover(widget.noteId, image),
+              // A header that scrolls with the page never needs to shrink.
+              collapsed: !scrolling && _coverCollapsed.value,
+            ),
+          ),
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              // The first icon, not its button, lines up with the title.
+              column.left - NoteMetaBar.leading,
+              Sp.xs,
+              column.right,
+              Sp.sm,
+            ),
+            child: NoteMetaBar(noteId: widget.noteId),
+          ),
+        ],
       ),
     ),
   ];
@@ -1961,28 +1987,38 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
   ) {
     final p = context.palette;
     final body = _body!;
+    final shortcuts = ref.watch(shortcutsProvider);
     final effective = isCode
         ? ViewMode.edit
         : (mode == ViewMode.split && !canSplit ? ViewMode.edit : mode);
 
-    Widget dropTarget(Widget child) => DropTarget(
-      onDragEntered: (_) => setState(() => _dropping = true),
-      onDragExited: (_) => setState(() => _dropping = false),
-      onDragDone: (details) {
-        setState(() => _dropping = false);
-        _attachFiles(details.files.map((f) => f.path).toList());
+    Widget dropTarget(Widget child) => AppDropTarget(
+      onHover: (position) {
+        final over = position != null;
+        if (over != _dropping) setState(() => _dropping = over);
       },
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          border: _dropping ? Border.all(color: p.accent, width: 2) : null,
-        ),
-        child: CallbackShortcuts(
-          bindings: {
-            const SingleActivator(LogicalKeyboardKey.keyV, control: true):
-                _paste,
-            const SingleActivator(LogicalKeyboardKey.keyV, meta: true): _paste,
-          },
-          child: child,
+      onFiles: (paths, _) {
+        // Shared out there: Markdown files open as notes of their own.
+        if (!NoteFileDrop.covers(context)) _attachFiles(paths);
+      },
+      child: FileDropZone(
+        title: 'Drop to open as a note',
+        hint:
+            'Markdown files open as notes. Other files are attached to this note.',
+        onFiles: (paths, _) => _attachFiles(paths),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            border: _dropping ? Border.all(color: p.accent, width: 2) : null,
+          ),
+          child: CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.keyV, control: true):
+                  _paste,
+              const SingleActivator(LogicalKeyboardKey.keyV, meta: true):
+                  _paste,
+            },
+            child: child,
+          ),
         ),
       ),
     );
@@ -1994,13 +2030,7 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
       _openInPane(n.id);
     }
 
-    void toggleTask(int line, bool checked) {
-      // Repeating tasks move to their next date instead.
-      final (updated, next) = toggleTaskLine(
-        note.copyWith(body: body.text),
-        line,
-        checked,
-      );
+    void replaceBody(String updated) {
       body.value = TextEditingValue(
         text: updated,
         selection: TextSelection.collapsed(
@@ -2010,6 +2040,36 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
       _previewText.value = updated;
       _onChanged();
       _flush();
+    }
+
+    void changeTaskMeta(TaskMeta meta, int? line) {
+      final current = note.copyWith(body: body.text);
+      final task = noteTasks(current)
+          .where((t) => line == null ? t.id == meta.id : t.line == line)
+          .firstOrNull;
+      if (task == null) return;
+      replaceBody(
+        changeTask(
+          current,
+          task,
+          id: newId(),
+          due: meta.due,
+          setDate: true,
+          priority: meta.priority,
+          repeat: meta.repeat,
+          setRepeat: true,
+        ),
+      );
+    }
+
+    void toggleTask(int line, bool checked) {
+      // Repeating tasks move to their next date instead.
+      final (updated, next) = toggleTaskLine(
+        note.copyWith(body: body.text),
+        line,
+        checked,
+      );
+      replaceBody(updated);
       if (next != null && context.mounted) {
         showToast(
           context,
@@ -2023,11 +2083,16 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
     String? resolveNote(String title) =>
         ref.read(libraryProvider).findNoteIdByTitle(title);
 
-    FormatToolbar formatToolbar({BlockEditorHandle? live}) => FormatToolbar(
+    FormatToolbar formatToolbar({
+      BlockEditorHandle? live,
+      NoteColumn column = const NoteColumn(Sp.lg, Sp.lg),
+    }) => FormatToolbar(
       controller: body,
       focusNode: _bodyFocus,
       live: live,
+      inset: EdgeInsets.only(left: column.left, right: column.right),
       shortcuts: ref.watch(shortcutsProvider),
+      onInsertTemplate: () => showTemplatePicker(context),
       onChanged: (_) => _onChanged(),
       onInsertImage: _insertImage,
       onAttachFile: _attachFiles,
@@ -2052,43 +2117,55 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
       },
     );
 
-    Widget editorArea(Widget editor) => Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (!isCode && !note.trashed)
-          TextFieldTapRegion(child: formatToolbar()),
-        Expanded(child: dropTarget(editor)),
-      ],
-    );
-
-    Widget source() => editorArea(
-      CodeTextEditor(
-        key: _sourceEditorKey,
-        controller: body,
-        focusNode: _bodyFocus,
-        scrollController: _editScroll,
-        metrics: _metrics,
-        fontSize: settings.editorFontSize,
-        showLineNumbers: settings.lineNumbers,
-        isCode: isCode,
-        markdownSuggestions: settings.markdownSuggestions,
-        completionNoteTitles: () => ref
-            .read(libraryProvider)
-            .notes
-            .values
-            .where((n) => !n.trashed && n.id != widget.noteId)
-            .map((n) => n.displayTitle),
-        completionImageUris: () =>
-            note.images.keys.map((id) => 'attachment:$id'),
-        readOnly: note.trashed,
-        hint: isCode
-            ? context.tr('Write code\u2026')
-            : context.tr('Write in Markdown\u2026'),
-        onChanged: (_) => _onChanged(rebuild: false),
-        onRun: _runAtCursor,
-        onMoveUpFromTop: _focusTitleEnd,
-        shortcuts: ref.watch(shortcutsProvider),
-      ),
+    Widget source() => _NoteColumnBuilder(
+      mode: effective,
+      rail: !isCode,
+      builder: (context, column) {
+        final editor = CodeTextEditor(
+          key: _sourceEditorKey,
+          leading: column.left,
+          trailing: column.right,
+          controller: body,
+          focusNode: _bodyFocus,
+          scrollController: _editScroll,
+          metrics: _metrics,
+          fontSize: settings.editorFontSize,
+          showLineNumbers: settings.lineNumbers,
+          isCode: isCode,
+          markdownSuggestions: settings.markdownSuggestions,
+          completionNoteTitles: () => ref
+              .read(libraryProvider)
+              .notes
+              .values
+              // Links written by title need one; a note known by its first
+              // line has none to find it by.
+              .where(
+                (n) =>
+                    !n.trashed &&
+                    n.id != widget.noteId &&
+                    n.title.trim().isNotEmpty,
+              )
+              .map((n) => n.displayTitle),
+          completionImageUris: () =>
+              note.images.keys.map((id) => 'attachment:$id'),
+          readOnly: note.trashed,
+          hint: isCode
+              ? context.tr('Write code\u2026')
+              : context.tr('Write in Markdown\u2026'),
+          onChanged: (_) => _onChanged(rebuild: false),
+          onRun: _runAtCursor,
+          onMoveUpFromTop: _focusTitleEnd,
+          shortcuts: shortcuts,
+        );
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (!isCode && !note.trashed)
+              TextFieldTapRegion(child: formatToolbar(column: column)),
+            Expanded(child: dropTarget(editor)),
+          ],
+        );
+      },
     );
 
     final preview = ValueListenableBuilder<String>(
@@ -2106,6 +2183,9 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
         attachments: note.attachments,
         onEditImage: note.trashed ? null : _resizeImage,
         scrollController: _previewScroll,
+        column: effective == ViewMode.split
+            ? null
+            : (width) => NoteColumn.of(width, mode: ViewMode.preview),
         onActiveHeading: (line) => _previewHeadingLine.value = line,
         resolveNoteId: resolveNote,
         onOpenNote: _openInPane,
@@ -2113,10 +2193,15 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
         onRun: _run,
         onEditVisual: note.trashed ? null : _editVisual,
         onToggleTask: note.trashed ? null : toggleTask,
+        onTaskMeta: note.trashed ? null : changeTaskMeta,
       ),
     );
 
     final liveToolbar = formatToolbar(live: _live);
+
+    Widget columnToolbar() => _NoteColumnBuilder(
+      builder: (context, column) => formatToolbar(live: _live, column: column),
+    );
 
     // Once the title and toolbar scroll away, a copy of the toolbar stays
     // pinned above the text.
@@ -2124,16 +2209,16 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
       _PinnedToolbar(
         scroll: _liveScroll,
         anchor: _liveToolbarKey,
-        toolbar: note.trashed ? null : formatToolbar(live: _live),
+        toolbar: note.trashed ? null : columnToolbar(),
         editor: BlockEditor(
           header: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              ..._documentHeader(note, scrolling: true),
+              ..._documentHeader(note, ViewMode.live, scrolling: true),
               if (!note.trashed)
                 KeyedSubtree(
                   key: _liveToolbarKey,
-                  child: TextFieldTapRegion(child: liveToolbar),
+                  child: TextFieldTapRegion(child: columnToolbar()),
                 ),
             ],
           ),
@@ -2150,6 +2235,7 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
             onRun: _run,
             onEditVisual: note.trashed ? null : _editVisual,
             onToggleTask: note.trashed ? null : toggleTask,
+            onTaskMeta: note.trashed ? null : changeTaskMeta,
           ),
           readOnly: note.trashed,
           fontSize: settings.editorFontSize,
@@ -2214,7 +2300,7 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
       from: .35,
       child: switch (effective) {
         ViewMode.live => live(),
-        ViewMode.edit => _DocumentColumn(child: source()),
+        ViewMode.edit => source(),
         ViewMode.preview => preview,
         ViewMode.split => _ResizableEditorSplit(
           first: source(),
@@ -2225,17 +2311,24 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
   }
 }
 
-class _DocumentColumn extends StatelessWidget {
-  const _DocumentColumn({required this.child});
+/// Lays out part of a note in its [NoteColumn], following the pane's width
+/// while it is being resized.
+class _NoteColumnBuilder extends StatelessWidget {
+  const _NoteColumnBuilder({
+    required this.builder,
+    this.mode = ViewMode.live,
+    this.rail = true,
+  });
 
-  final Widget child;
+  final Widget Function(BuildContext context, NoteColumn column) builder;
+  final ViewMode mode;
+  final bool rail;
 
   @override
-  Widget build(BuildContext context) => Align(
-    alignment: Alignment.topCenter,
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 760),
-      child: SizedBox(width: double.infinity, child: child),
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) => builder(
+      context,
+      NoteColumn.of(constraints.maxWidth, mode: mode, rail: rail),
     ),
   );
 }
@@ -2816,12 +2909,16 @@ class _RunChip extends StatelessWidget {
                     child: AppSpinner(color: p.success),
                   )
                 else
-                  Icon(LucideIcons.play, size: Density.icon, color: p.success),
+                  Icon(
+                    LucideIcons.play,
+                    size: Density.icon,
+                    color: p.successText,
+                  ),
                 const SizedBox(width: 4),
                 Text(
                   context.tr('Run'),
                   style: TextStyle(
-                    color: p.success,
+                    color: p.successText,
                     fontWeight: FontWeight.w600,
                     fontSize: Fs.small,
                   ),
@@ -2992,7 +3089,7 @@ class _TrashBanner extends ConsumerWidget {
             child: Text(context.tr('Restore')),
           ),
           TextButton(
-            style: TextButton.styleFrom(foregroundColor: p.danger),
+            style: TextButton.styleFrom(foregroundColor: p.dangerText),
             onPressed: () async {
               final ok = await confirmAction(
                 context,

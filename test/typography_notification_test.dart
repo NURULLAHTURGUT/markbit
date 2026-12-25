@@ -154,7 +154,7 @@ void main() {
     expect(ascii.decode(bytes.take(5).toList()), '%PDF-');
   });
   testWidgets(
-    'notifications animate at top queue auto dismiss and retain actions',
+    'notifications in the corner queue, auto dismiss and retain actions',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(1200, 800));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -185,8 +185,8 @@ void main() {
       final bounds = tester.getRect(
         find.byKey(const ValueKey('app-notification')),
       );
-      expect(bounds.top, lessThan(50));
-      expect(bounds.top, greaterThanOrEqualTo(14));
+      expect(bounds.right, inInclusiveRange(1200 - 40, 1200 - 8));
+      expect(bounds.bottom, inInclusiveRange(800 - 60, 800 - 28));
       expect(bounds.width, lessThanOrEqualTo(460));
       expect(find.byType(SnackBar), findsNothing);
       expect(find.text('Saved'), findsOneWidget);

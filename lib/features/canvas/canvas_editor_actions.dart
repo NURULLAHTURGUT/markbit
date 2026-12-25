@@ -63,13 +63,13 @@ extension _CanvasEditorActions on _CanvasEditorState {
           'Group',
           LucideIcons.group,
           shortcut: 'Ctrl+G',
-          enabled: writable,
+          enabled: writable && controller.canGroup,
         ),
         _MenuItem(
           'Ungroup',
           LucideIcons.ungroup,
           shortcut: 'Ctrl+Shift+G',
-          enabled: writable,
+          enabled: writable && controller.canUngroup,
         ),
         _MenuItem(
           locked ? 'Unlock' : 'Lock',
@@ -78,26 +78,51 @@ extension _CanvasEditorActions on _CanvasEditorState {
         ),
         null,
         _MenuItem(
-          'Bring forward',
+          'Bring to front',
           LucideIcons.bringToFront,
+          shortcut: 'Ctrl+Shift+]',
+          enabled: writable,
+        ),
+        _MenuItem(
+          'Bring forward',
+          LucideIcons.arrowUp,
           shortcut: 'Ctrl+]',
           enabled: writable,
         ),
         _MenuItem(
           'Send backward',
-          LucideIcons.sendToBack,
+          LucideIcons.arrowDown,
           shortcut: 'Ctrl+[',
+          enabled: writable,
+        ),
+        _MenuItem(
+          'Send to back',
+          LucideIcons.sendToBack,
+          shortcut: 'Ctrl+Shift+[',
           enabled: writable,
         ),
         null,
       ],
       if (controller.selection.length > 1) ...[
         for (final (i, label) in canvasAlignLabels.indexed)
-          _MenuItem(label, _alignIcons[i], enabled: writable),
+          _MenuItem(
+            label,
+            _alignIcons[i],
+            enabled: writable && (i < 6 || controller.selection.length > 2),
+          ),
         null,
       ],
-      const _MenuItem('Select all', LucideIcons.boxSelect, shortcut: 'Ctrl+A'),
-      _MenuItem('Auto layout', LucideIcons.wandSparkles, enabled: writable),
+      _MenuItem(
+        'Select all',
+        LucideIcons.boxSelect,
+        shortcut: 'Ctrl+A',
+        enabled: doc.nodes.isNotEmpty,
+      ),
+      _MenuItem(
+        'Auto layout',
+        LucideIcons.wandSparkles,
+        enabled: writable && doc.nodes.length > 1,
+      ),
       const _MenuItem('Copy as PNG', LucideIcons.clipboardCopy),
       if (selected) ...[
         null,
@@ -150,10 +175,7 @@ extension _CanvasEditorActions on _CanvasEditorState {
       case 'Show grid':
         refresh(() => showGrid = !showGrid);
       case 'Minimap':
-        refresh(() {
-          minimap = !minimap;
-          if (minimap) inspectorOpen = false;
-        });
+        _toggleMinimap();
       case 'AI assistant':
         widget.onAi?.call();
       case 'Export and share':
@@ -191,10 +213,14 @@ extension _CanvasEditorActions on _CanvasEditorState {
         if (writable) controller.group(false);
       case 'Lock / unlock' || 'Lock' || 'Unlock':
         if (writable) controller.lock();
+      case 'Bring to front':
+        if (writable) controller.order(true, all: true);
       case 'Bring forward':
         if (writable) controller.order(true);
       case 'Send backward':
         if (writable) controller.order(false);
+      case 'Send to back':
+        if (writable) controller.order(false, all: true);
       case 'Auto layout':
         if (writable) _layout();
       case 'Snap to grid':
@@ -267,12 +293,15 @@ extension _CanvasEditorActions on _CanvasEditorState {
         refresh(() => flyout = null);
       } else if (drag != null) {
         _cancel();
+      } else if (_toning != null && _toning == _toneKey && _hasSelection) {
+        refresh(() => _toning = null);
       } else if (finding) {
         _closeFind();
       } else if (zen) {
         _toggleZen();
       } else if (outlineOpen || libraryOpen || _showInspector) {
-        refresh(() => outlineOpen = libraryOpen = inspectorOpen = false);
+        refresh(() => outlineOpen = libraryOpen = false);
+        if (inspectorOpen) _closeInspector();
       } else {
         controller.select();
         _choose(_Tool.select);
@@ -346,12 +375,24 @@ extension _CanvasEditorActions on _CanvasEditorState {
           _paste();
         case LogicalKeyboardKey.keyG:
           controller.group(!shift);
-        case LogicalKeyboardKey.bracketLeft:
-          controller.order(false);
-        case LogicalKeyboardKey.bracketRight:
-          controller.order(true);
+        case LogicalKeyboardKey.keyB:
+          _toggleBold();
+        // Some systems report the character that Shift makes of the key.
+        case LogicalKeyboardKey.bracketLeft || LogicalKeyboardKey.braceLeft:
+          controller.order(false, all: shift);
+        case LogicalKeyboardKey.bracketRight || LogicalKeyboardKey.braceRight:
+          controller.order(true, all: shift);
         default:
-          return KeyEventResult.ignored;
+          // Layouts with letters on the bracket keys, like the Turkish one,
+          // use the same keys.
+          final forward = event.physicalKey == PhysicalKeyboardKey.bracketRight;
+          if (!forward &&
+                  event.physicalKey != PhysicalKeyboardKey.bracketLeft ||
+              key.keyLabel.isEmpty ||
+              key.keyLabel.codeUnitAt(0) < 128) {
+            return KeyEventResult.ignored;
+          }
+          controller.order(forward, all: shift);
       }
       return KeyEventResult.handled;
     }
@@ -374,6 +415,18 @@ extension _CanvasEditorActions on _CanvasEditorState {
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
+  }
+
+  void _toggleBold() {
+    final nodes = [
+      for (final n in controller.selectedNodes)
+        if (n.kind.isLabelled && !n.locked) n,
+    ];
+    if (nodes.isEmpty) return;
+    final bold = !nodes.every((n) => n.bold);
+    controller.restyle({
+      for (final n in nodes) n.id,
+    }, (s) => s.copyWith(bold: bold));
   }
 
   void _openFind() {
@@ -448,38 +501,51 @@ extension _CanvasEditorActions on _CanvasEditorState {
     );
   }
 
-  void _fit({bool selection = false, bool animate = true, Rect? around}) {
+  /// [beside] leaves room for the open properties panel.
+  void _fit({
+    bool selection = false,
+    bool animate = true,
+    Rect? around,
+    bool beside = true,
+  }) {
     _stopAnimation();
     final bounds =
         around ?? (selection ? controller.selectedDocument.bounds : doc.bounds);
     if (bounds.isEmpty && selection) return;
     if (around == null && presenting != null) refresh(() => presenting = null);
-    final available = _usableArea;
-    final target = fitCanvas(
-      bounds,
-      available.size,
-      maximum: zen && presenting != null ? 2.0 : 1.0,
-      padding: math.min(48, available.shortestSide / 5),
-    );
     final begin = view;
-    final destination = target.offset + available.topLeft;
     final fitted = !selection && around == null;
-    if (!animate || MediaQuery.disableAnimationsOf(context)) {
-      controller.view(
-        CanvasViewport(offset: destination, zoom: target.zoom),
-        fitted: fitted,
+    _fitAround = fitted ? null : bounds;
+    _fitBeside = beside && _showInspector;
+    _pushed = null;
+    void show(double t) {
+      // The space can still change on the way: focus mode closes the sidebar.
+      final available = beside ? _usableArea : _fitArea;
+      final target = fitCanvas(
+        bounds,
+        available.size,
+        maximum: zen && presenting != null ? 2.0 : 1.0,
+        padding: math.min(48, available.shortestSide / 5),
       );
-      return;
-    }
-    _animate(
-      (t) => controller.view(
+      controller.view(
         CanvasViewport(
-          offset: Offset.lerp(begin.offset, destination, t)!,
+          offset: Offset.lerp(
+            begin.offset,
+            target.offset + available.topLeft,
+            t,
+          )!,
           zoom: begin.zoom + (target.zoom - begin.zoom) * t,
         ),
         fitted: fitted,
-      ),
-    );
+      );
+      _fitView = view;
+    }
+
+    if (!animate || MediaQuery.disableAnimationsOf(context)) {
+      show(1);
+    } else {
+      _animate(show);
+    }
   }
 
   Future<bool> _animate(ValueChanged<double> frame) async {
@@ -545,45 +611,141 @@ extension _CanvasEditorActions on _CanvasEditorState {
       } on Exception {
         bytes = null;
       }
-      if (bytes != null && mounted && writable) _insertImage(bytes);
+      if (bytes case final image? when mounted && writable) {
+        await _insertImages([() async => image]);
+      }
     }
   }
 
-  static const _imageLimit = 4 * 1024 * 1024;
+  static const _imageTypes = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'];
 
-  void _insertImage(Uint8List bytes) {
-    if (bytes.length > _imageLimit) {
-      showToast(context, context.tr('Choose an image under 4 MB.'));
-      return;
+  /// Pictures the app cannot show; taken anyway to say so instead of opening
+  /// them as text.
+  static const _otherImages = [
+    'svg',
+    'tif',
+    'tiff',
+    'heic',
+    'heif',
+    'avif',
+    'ico',
+    'psd',
+  ];
+
+  /// Pictures dropped on the board stay on it.
+  Widget _dropZone(Widget child) {
+    String type(String path) => path.split('.').last.toLowerCase();
+    return FileDropZone(
+      enabled: writable,
+      title: 'Drop to add to the canvas',
+      hint: 'Images land where you drop them. Markdown files open as notes.',
+      outlined: true,
+      takes: (path) =>
+          _imageTypes.contains(type(path)) || _otherImages.contains(type(path)),
+      onFiles: (paths, position) => _insertImages([
+        for (final path in paths)
+          () async {
+            if (!_imageTypes.contains(type(path))) {
+              throw const FormatException(
+                'Use a PNG, JPEG, WebP, GIF or BMP image.',
+              );
+            }
+            final file = File(path);
+            if (await file.length() > 128 * 1024 * 1024) {
+              throw const FormatException(
+                'Choose an image smaller than 10 MB.',
+              );
+            }
+            return file.readAsBytes();
+          },
+      ], local: box?.globalToLocal(position)),
+      child: child,
+    );
+  }
+
+  /// Adds pictures at [local] or the pointer, each in its own proportions
+  /// and all as one step to undo.
+  Future<void> _insertImages(
+    List<Future<Uint8List> Function()> sources, {
+    Offset? local,
+  }) async {
+    final original = controller;
+    final at = view.toWorld(
+      local ?? (cursor == Offset.zero ? _usableArea.center : cursor),
+    );
+    final images = <(String, Size)>[];
+    String? problem;
+    for (final read in sources) {
+      try {
+        // Rejects damaged files and makes large photos smaller.
+        final uri = await NoteImageService.embed(await read());
+        final data = uri.substring(uri.indexOf(',') + 1);
+        images.add((data, await _imageSize(base64Decode(data))));
+      } on FormatException catch (error) {
+        problem = error.message;
+      } on Exception {
+        problem = 'Could not open the image.';
+      }
     }
-    final center = view.toWorld(
-      cursor == Offset.zero ? area.center(Offset.zero) : cursor,
+    if (!mounted || !writable || controller != original) return;
+    if (problem != null) showToast(context, context.tr(problem));
+    if (images.isEmpty) return;
+    const gap = 24.0;
+    final origin = at - images.first.$2.center(Offset.zero);
+    var x = 0.0, y = 0.0, row = 0.0;
+    final added = <CanvasNode>[];
+    for (final (i, (data, size)) in images.indexed) {
+      if (i > 0 && i % 3 == 0) {
+        x = 0;
+        y += row + gap;
+        row = 0;
+      }
+      final rect = (origin + Offset(x, y)) & size;
+      added.add(
+        canvasNewNode(
+          CanvasKind.image,
+          rect.topLeft,
+          rect: rect,
+        ).copyWith(image: data, parent: controller.parentAt(rect.center)),
+      );
+      x += size.width + gap;
+      row = math.max(row, size.height);
+    }
+    _choose(_Tool.select);
+    controller.commit(doc.copyWith(nodes: [...doc.nodes, ...added]));
+    controller.select(ids: {for (final n in added) n.id});
+    if (added.length > 1) _fit(selection: true);
+  }
+
+  /// How large a picture starts out on the board.
+  Future<Size> _imageSize(Uint8List bytes) async {
+    const longest = 360.0;
+    final codec = await instantiateImageCodec(
+      bytes,
+      targetWidth: longest.toInt(),
+      allowUpscaling: false,
     );
-    controller.insert(
-      canvasNewNode(
-        CanvasKind.image,
-        center,
-      ).copyWith(image: base64Encode(bytes)),
-    );
-    _afterCreate();
+    try {
+      final image = (await codec.getNextFrame()).image;
+      final size = Size(image.width.toDouble(), image.height.toDouble());
+      image.dispose();
+      final scale = size.longestSide > longest
+          ? longest / size.longestSide
+          : math.max(1.0, 48 / size.longestSide);
+      return size * scale;
+    } finally {
+      codec.dispose();
+    }
   }
 
   Future<void> _pickImage() async {
     try {
       final file = await FilePicker.pickFile(
         type: FileType.custom,
-        allowedExtensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'],
+        allowedExtensions: _imageTypes,
       );
       if (!mounted || file == null) return;
-      if (await file.byteLength() > _imageLimit) {
-        if (mounted) {
-          showToast(context, context.tr('Choose an image under 4 MB.'));
-        }
-        return;
-      }
-      final bytes = await file.readAsBytes();
-      if (!mounted) return;
-      _insertImage(bytes);
+      await _insertImages([file.readAsBytes], local: _usableArea.center);
     } on Exception {
       if (mounted) showToast(context, context.tr('Could not open the image.'));
     }
@@ -603,6 +765,7 @@ extension _CanvasEditorActions on _CanvasEditorState {
           ),
           width: 620,
           content: TextField(
+            contextMenuBuilder: fieldMenu,
             key: const ValueKey('canvas-sql-input'),
             controller: source,
             autofocus: true,
@@ -698,6 +861,7 @@ extension _CanvasEditorActions on _CanvasEditorState {
                   child: SingleChildScrollView(
                     padding: const EdgeInsets.all(Sp.md),
                     child: SelectableText(
+                      contextMenuBuilder: fieldMenu,
                       preview.isEmpty
                           ? context.tr('No tables to export.')
                           : preview,
@@ -849,6 +1013,7 @@ extension _CanvasEditorActions on _CanvasEditorState {
                   palette,
                   assets,
                   background: background,
+                  fontFamily: font,
                 ),
               ),
             )
@@ -920,12 +1085,27 @@ extension _CanvasEditorActions on _CanvasEditorState {
       return AppDialog(
         icon: LucideIcons.keyboard,
         title: context.tr('Keyboard shortcuts'),
-        width: 560,
+        width: 640,
         content: LayoutBuilder(
           builder: (context, box) {
-            final tools = group('Tools', [
-              for (final t in _Tool.values) (t.label, t.key),
-            ]);
+            final tools = Column(
+              children: [
+                group('Tools', [
+                  for (final t in _Tool.values) (t.label, t.key),
+                ]),
+                group('Edit', const [
+                  ('Edit label', 'Double-click'),
+                  ('Bold', 'Ctrl + B'),
+                  ('Copy', 'Ctrl + C'),
+                  ('Cut', 'Ctrl + X'),
+                  ('Paste', 'Ctrl + V'),
+                  ('Duplicate', 'Ctrl + D'),
+                  ('Delete', 'Del'),
+                  ('Undo', 'Ctrl + Z'),
+                  ('Redo', 'Ctrl + Shift + Z'),
+                ]),
+              ],
+            );
             final actions = Column(
               children: [
                 group('View', const [
@@ -937,16 +1117,22 @@ extension _CanvasEditorActions on _CanvasEditorState {
                   ('Zoom', 'Ctrl + Scroll'),
                   ('Zoom to fit', 'Shift + 1'),
                   ('Zoom to selection', 'Shift + 2'),
+                  ('100%', 'Ctrl + 0'),
                   ('Find on canvas', 'Ctrl + F'),
+                  ('Keyboard shortcuts', '?'),
                 ]),
-                group('Edit', const [
-                  ('Duplicate', 'Ctrl + D'),
+                group('Selection', const [
+                  ('Select all', 'Ctrl + A'),
+                  ('Add to selection', 'Shift + Click'),
+                  ('Move selection', '← ↑ ↓ →'),
+                  ('Move selection further', 'Shift + ← ↑ ↓ →'),
+                  ('Duplicate while dragging', 'Alt + Drag'),
                   ('Group', 'Ctrl + G'),
                   ('Ungroup', 'Ctrl + Shift + G'),
-                  ('Undo', 'Ctrl + Z'),
-                  ('Redo', 'Ctrl + Shift + Z'),
-                  ('Edit label', 'Double-click'),
-                  ('Keyboard shortcuts', '?'),
+                  ('Bring to front', 'Ctrl + Shift + ]'),
+                  ('Bring forward', 'Ctrl + ]'),
+                  ('Send backward', 'Ctrl + ['),
+                  ('Send to back', 'Ctrl + Shift + ['),
                 ]),
               ],
             );
@@ -985,7 +1171,7 @@ extension _CanvasEditorActions on _CanvasEditorState {
               border: Border.all(color: p.border),
             ),
             child: Text(
-              context.tr(key),
+              canvasKeys(context.tr(key)),
               style: TextStyle(color: p.textMuted, fontSize: Fs.caption),
             ),
           ),

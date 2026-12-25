@@ -16,6 +16,7 @@ import '../dialogs/dialogs.dart';
 import '../../core/widgets/kit/modal.dart';
 import '../../core/widgets/kit/spinner.dart';
 import '../../core/util/friendly_error.dart';
+import '../../core/widgets/kit/text_menu.dart';
 
 /// Minimum password length for locked notes.
 const int minNotePasswordLength = 6;
@@ -109,6 +110,7 @@ class _LockDialogState extends ConsumerState<_LockDialog> {
         children: [
           DialogLabel(context.tr('Password')),
           TextField(
+            contextMenuBuilder: fieldMenu,
             key: const ValueKey('lock-password'),
             controller: _password,
             obscureText: !_show,
@@ -119,6 +121,7 @@ class _LockDialogState extends ConsumerState<_LockDialog> {
           const SizedBox(height: Sp.md),
           DialogLabel(context.tr('Confirm password')),
           TextField(
+            contextMenuBuilder: fieldMenu,
             key: const ValueKey('lock-confirm'),
             controller: _confirm,
             obscureText: !_show,
@@ -158,7 +161,7 @@ class _LockDialogState extends ConsumerState<_LockDialog> {
             const SizedBox(height: Sp.sm),
             Text(
               _error!,
-              style: TextStyle(color: p.danger, fontSize: Fs.small),
+              style: TextStyle(color: p.dangerText, fontSize: Fs.small),
             ),
           ],
         ],
@@ -275,20 +278,10 @@ class _LockedNoteViewState extends ConsumerState<LockedNoteView> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Center(
-                      child: Container(
-                        width: 56,
-                        height: 56,
-                        decoration: BoxDecoration(
-                          color: p.accent.withValues(
-                            alpha: p.isDark ? .16 : .10,
-                          ),
-                          borderRadius: BorderRadius.circular(Rad.lg),
-                        ),
-                        child: Icon(
-                          LucideIcons.lock,
-                          color: p.accent,
-                          size: 26,
-                        ),
+                      child: Icon(
+                        LucideIcons.lock,
+                        color: p.iconSecondary,
+                        size: 28,
                       ),
                     ),
                     const SizedBox(height: Sp.lg),
@@ -311,6 +304,7 @@ class _LockedNoteViewState extends ConsumerState<LockedNoteView> {
                     ),
                     const SizedBox(height: Sp.lg),
                     TextField(
+                      contextMenuBuilder: fieldMenu,
                       key: const ValueKey('unlock-password'),
                       controller: _password,
                       obscureText: !_show,

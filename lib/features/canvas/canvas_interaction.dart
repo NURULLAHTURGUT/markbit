@@ -121,7 +121,43 @@ extension _CanvasInteraction on _CanvasEditorState {
   CanvasNode? get _handleNode => doc.byId[hovered] ?? controller.selectedNode;
 
   Offset _handlePoint(CanvasAnchor a, {bool plus = false}) =>
-      view.toScreen(_anchorWorld(a)) + a.side!.direction * (plus ? 23 : 5);
+      view.toScreen(_anchorWorld(a)) + a.side!.direction * (plus ? 27 : 10);
+
+  /// The resize handles [n] has room for. On a small shape the ones in the
+  /// middle of a side would lie under the connection circles.
+  Iterable<(int, Alignment)> _resizeSides(CanvasNode n) {
+    const room = 44.0;
+    final size = n.rect.size * view.zoom;
+    return _resizeHandles.indexed.where(
+      (h) =>
+          (h.$2.x != 0 || size.width >= room) &&
+          (h.$2.y != 0 || size.height >= room),
+    );
+  }
+
+  /// Where a connector is bent by hand: its middle, or right after its label.
+  Offset _bendPoint(CanvasEdge edge, CanvasEdgeGeometry g) {
+    final metric = edge.label.isEmpty
+        ? null
+        : g.path.computeMetrics().firstOrNull;
+    final middle = metric?.getTangentForOffset(metric.length / 2);
+    if (metric == null || middle == null) return g.midpoint;
+    final gap = 9 / view.zoom;
+    final label = canvasLabelRect(edge, middle.position, _fontFamily);
+    final along =
+        (middle.vector.dx.abs() > middle.vector.dy.abs()
+                ? label.width
+                : label.height) /
+            2 +
+        gap;
+    final at = metric.length / 2 + along;
+    final point = at > metric.length - gap * 2
+        ? null
+        : metric.getTangentForOffset(at)?.position;
+    return point == null || label.inflate(gap / 2).contains(point)
+        ? label.bottomCenter + Offset(0, gap)
+        : point;
+  }
 
   bool _close(Offset a, Offset b, [double radius = 8]) =>
       (a - b).distanceSquared <= radius * radius;
@@ -171,6 +207,7 @@ extension _CanvasInteraction on _CanvasEditorState {
   void _down(PointerDownEvent event) {
     final local = _screen(event);
     cursor = local;
+    _uncovering?.cancel();
     if (flyout != null) refresh(() => flyout = null);
     if ((event.buttons & kSecondaryMouseButton) != 0) {
       _contextMenu(local, event.position);
@@ -219,7 +256,7 @@ extension _CanvasInteraction on _CanvasEditorState {
           return;
         }
         if (edge!.route == CanvasRoute.elbow &&
-            _close(local, view.toScreen(g.midpoint), 7)) {
+            _close(local, view.toScreen(_bendPoint(edge, g)), 7)) {
           changedEdge = edge;
           controller.beginGesture();
           refresh(() => drag = _DragMode.bend);
@@ -230,7 +267,7 @@ extension _CanvasInteraction on _CanvasEditorState {
       if (selected != null &&
           !selected.locked &&
           selected.kind != CanvasKind.table) {
-        for (final side in _resizeHandles) {
+        for (final (_, side) in _resizeSides(selected)) {
           final h = view.toScreen(side.withinRect(selected.rect));
           if (_close(local, h, 5)) {
             resizeSide = side;
@@ -394,7 +431,10 @@ extension _CanvasInteraction on _CanvasEditorState {
         final r = original.rect;
         var width = math.max(20.0, r.width + delta.dx * side.x);
         var height = math.max(20.0, r.height + delta.dy * side.y);
-        if (shift && r.width > 0 && r.height > 0) {
+        // A picture keeps its proportions unless Shift is held; everything
+        // else keeps them only then.
+        final keep = original.kind == CanvasKind.image ? !shift : shift;
+        if (keep && r.width > 0 && r.height > 0) {
           final scale = side.x == 0
               ? height / r.height
               : side.y == 0
@@ -402,6 +442,13 @@ extension _CanvasInteraction on _CanvasEditorState {
               : math.max(width / r.width, height / r.height);
           width = r.width * scale;
           height = r.height * scale;
+        }
+        if (original.kind == CanvasKind.text) {
+          final needed = controller.textBoxHeight(original, width);
+          final hugs =
+              side.y == 0 &&
+              r.height <= controller.textBoxHeight(original, r.width);
+          height = hugs ? needed : math.max(height, needed);
         }
         final x = side.x < 0
             ? r.right - width
@@ -534,6 +581,7 @@ extension _CanvasInteraction on _CanvasEditorState {
     }
     controller.endGesture();
     _resetGesture();
+    if (!moved && _showInspector) _uncoverSoon();
   }
 
   /// Whether a click at [local] completes a double click.
@@ -799,7 +847,7 @@ extension _CanvasInteraction on _CanvasEditorState {
     final g = edge == null ? null : edgeGeometry(doc, edge);
     final handles = <Widget>[
       if (node != null && node.kind != CanvasKind.table && !node.locked)
-        for (final (i, side) in _resizeHandles.indexed)
+        for (final (i, side) in _resizeSides(node))
           marker(
             view.toScreen(side.withinRect(node.rect)),
             size: 7,
@@ -811,7 +859,7 @@ extension _CanvasInteraction on _CanvasEditorState {
         marker(view.toScreen(g.to), size: 8, key: 'canvas-edge-end'),
         if (edge!.route == CanvasRoute.elbow)
           marker(
-            view.toScreen(g.midpoint),
+            view.toScreen(_bendPoint(edge, g)),
             size: 8,
             round: false,
             key: 'canvas-edge-midpoint',
@@ -994,7 +1042,7 @@ extension _CanvasInteraction on _CanvasEditorState {
           size = Fs.body;
           align = TextAlign.left;
         case CanvasKind.card:
-          final x = b.left + (n.icon.isEmpty ? 12 : 47);
+          final x = b.left + n.cardTitleX;
           r = Rect.fromLTRB(x - pad, b.top + 11, b.right - 8, b.top + 37);
           align = TextAlign.left;
         case CanvasKind.table when row != null:
@@ -1032,10 +1080,8 @@ extension _CanvasInteraction on _CanvasEditorState {
           align = TextAlign.left;
         default:
           multiline = true;
-          weight = n.kind == CanvasKind.text
-              ? FontWeight.w400
-              : FontWeight.w600;
-          if (n.kind == CanvasKind.sticky) size += 2;
+          weight = n.textWeight;
+          size = n.textSize;
           final inset = n.kind == CanvasKind.diamond ? b.width * .2 : 4.0;
           r = Rect.fromLTRB(
             b.left + inset,
@@ -1051,17 +1097,18 @@ extension _CanvasInteraction on _CanvasEditorState {
       fontSize: size * zoom,
       fontWeight: weight,
       height: 1.25,
-      color: p.text,
-      fontFamily: mono
-          ? AppTheme.monoFallback.first
-          : Theme.of(context).textTheme.bodyMedium?.fontFamily,
+      color: n == null || n.kind == CanvasKind.table ? p.text : canvasInk(p, n),
+      fontFamily: mono ? AppTheme.monoFallback.first : _fontFamily,
       fontFamilyFallback: mono ? AppTheme.monoFallback : null,
     );
+    final height = math.max(18.0, r.height * zoom);
+    // A text box grows while it is written, over what is painted below it.
+    final grows = n?.kind == CanvasKind.text;
     return Positioned(
       left: at.dx,
       top: at.dy,
       width: math.max(40, r.width * zoom),
-      height: math.max(18, r.height * zoom),
+      height: grows ? null : height,
       child: Focus(
         onKeyEvent: (_, event) {
           if (event is! KeyDownEvent) return KeyEventResult.ignored;
@@ -1092,9 +1139,12 @@ extension _CanvasInteraction on _CanvasEditorState {
           return KeyEventResult.ignored;
         },
         child: Container(
+          constraints: grows ? BoxConstraints(minHeight: height) : null,
           decoration: BoxDecoration(
             color: row != null || n?.kind == CanvasKind.section || n == null
                 ? p.editorBg
+                : grows
+                ? canvasFill(p, n)
                 : Colors.transparent,
             borderRadius: BorderRadius.circular(Rad.sm),
             border: Border.all(color: p.accent, width: 1.5),
@@ -1103,6 +1153,7 @@ extension _CanvasInteraction on _CanvasEditorState {
           child: Material(
             type: MaterialType.transparency,
             child: TextField(
+              contextMenuBuilder: fieldMenu,
               key: const ValueKey('canvas-inline-editor'),
               controller: inline,
               focusNode: inlineFocus,

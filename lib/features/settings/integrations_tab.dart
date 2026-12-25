@@ -32,6 +32,7 @@ import 'connections/connection_detail_dialog.dart';
 import 'connections/backup_destination.dart';
 import '../../core/util/file_dialogs.dart';
 import '../../core/util/time_ago.dart';
+import '../../core/widgets/kit/text_menu.dart';
 
 part 'connections/calendar_account_widgets.dart';
 
@@ -118,6 +119,17 @@ Iterable<String> get integrationSearchNames sync* {
   yield 'Microsoft 365';
 }
 
+/// Builds without a Google or Microsoft client can't offer account sign-in
+/// yet. Google keeps "Use your own OAuth client", so a connected account
+/// works as before.
+bool _signInComingSoon(CalendarSync sync, _FeedConnection feed) =>
+    (feed.brand == Brand.googleCalendar &&
+        !sync.connected &&
+        sync.googleCredentials.clientId.isEmpty) ||
+    (feed.account == CalendarAccountKind.outlook &&
+        sync.accountFor(CalendarAccountKind.outlook) == null &&
+        sync.microsoftClientId.isEmpty);
+
 bool _needsAttention(CalendarSync sync, _FeedConnection feed) =>
     (feed.brand == Brand.googleCalendar &&
         sync.errors.containsKey(CalendarSync.googleError)) ||
@@ -144,10 +156,6 @@ class IntegrationsTab extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: Sp.xl,
         children: [
-          const ConnectionHeader(
-            'Connections',
-            'Connect calendars, bring in notes, and choose where backups are saved.',
-          ),
           ConnectionCatalog(
             key: ValueKey(search),
             initialQuery: search,
@@ -162,6 +170,8 @@ class IntegrationsTab extends ConsumerWidget {
                     description: feed.description,
                     status: _needsAttention(sync, feed)
                         ? 'Needs attention'
+                        : _signInComingSoon(sync, feed)
+                        ? 'Sign-in coming soon'
                         : null,
                     action: _needsAttention(sync, feed) ? 'Manage' : 'Connect',
                     connected:
@@ -249,8 +259,12 @@ class IntegrationsTab extends ConsumerWidget {
     final accountConnected = isGoogle
         ? sync.connected
         : accountKind != null && sync.accountFor(accountKind) != null;
+    // Start on the feed when it is in use, or is the only way to connect.
     final initialMethod =
-        hasAccount && !accountConnected && _subscriptions(sync, feed).isNotEmpty
+        hasAccount &&
+            !accountConnected &&
+            (_subscriptions(sync, feed).isNotEmpty ||
+                (_signInComingSoon(sync, feed) && !_needsAttention(sync, feed)))
         ? 1
         : 0;
     showAppDialog<void>(
@@ -259,6 +273,7 @@ class IntegrationsTab extends ConsumerWidget {
         listenable: sync,
         builder: (context, _) {
           final subscriptions = _subscriptions(sync, feed);
+          final comingSoon = _signInComingSoon(sync, feed);
           return ConnectionDetailDialog(
             brand: feed.brand,
             title: feed.cardTitle,
@@ -267,7 +282,7 @@ class IntegrationsTab extends ConsumerWidget {
               if (isGoogle)
                 ConnectionMethod(
                   'Your account',
-                  'Sync with Google Calendar',
+                  comingSoon ? 'Coming soon' : 'Sync with Google Calendar',
                   LucideIcons.userRound,
                   (_) => _GoogleAccount(sync),
                   connected:
@@ -282,7 +297,7 @@ class IntegrationsTab extends ConsumerWidget {
                     CalendarAccountKind.iCloud => 'Your iCloud account',
                     CalendarAccountKind.calDav => 'CalDAV account',
                   },
-                  'Choose calendars to show',
+                  comingSoon ? 'Coming soon' : 'Choose calendars to show',
                   LucideIcons.userRound,
                   (_) => _ReadOnlyAccount(sync, accountKind, feed.brand),
                   connected:
@@ -551,6 +566,7 @@ class _GoogleAccountState extends State<_GoogleAccount> {
             key: _credentialFields,
             builder: (context, constraints) {
               final id = TextField(
+                contextMenuBuilder: fieldMenu,
                 controller: _id,
                 enabled: !sync.busy,
                 decoration: InputDecoration(
@@ -558,6 +574,7 @@ class _GoogleAccountState extends State<_GoogleAccount> {
                 ),
               );
               final secret = TextField(
+                contextMenuBuilder: fieldMenu,
                 controller: _secret,
                 enabled: !sync.busy,
                 obscureText: true,
@@ -721,7 +738,9 @@ class _GoogleAccountState extends State<_GoogleAccount> {
               children: [
                 if (!_bundled)
                   _ConnectionNotice(
-                    context.tr('This build has no Google client yet.'),
+                    context.tr(
+                      'Google sign-in is coming soon. Until then, add your calendar with its secret iCal address.',
+                    ),
                   ),
                 Wrap(
                   alignment: WrapAlignment.end,
@@ -745,16 +764,10 @@ class _GoogleAccountState extends State<_GoogleAccount> {
                     else
                       _AccountSignIn(
                         brand: Brand.googleCalendar,
-                        label: 'Connect your Google Calendar account',
-                        onPressed: sync.busy
-                            ? null
-                            : () {
-                                if (_bundled) {
-                                  _connect();
-                                } else {
-                                  _toggleOwnClient();
-                                }
-                              },
+                        label: _bundled
+                            ? 'Connect your Google Calendar account'
+                            : 'Coming soon',
+                        onPressed: sync.busy || !_bundled ? null : _connect,
                       ),
                   ],
                 ),
@@ -932,6 +945,7 @@ class _FeedMethodState extends State<_FeedMethod> {
               spacing: Sp.sm,
               children: [
                 TextFormField(
+                  contextMenuBuilder: fieldMenu,
                   controller: _name,
                   enabled: !sync.busy,
                   decoration: InputDecoration(
@@ -942,6 +956,7 @@ class _FeedMethodState extends State<_FeedMethod> {
                       : null,
                 ),
                 TextFormField(
+                  contextMenuBuilder: fieldMenu,
                   controller: _url,
                   obscureText: true,
                   keyboardType: TextInputType.url,

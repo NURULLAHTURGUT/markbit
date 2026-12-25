@@ -12,6 +12,7 @@ import '../../core/widgets/kit/pressable.dart';
 import '../../domain/markdown_utils.dart';
 import 'editor_popover.dart';
 import 'heading_bookmark_button.dart';
+import 'note_column.dart';
 
 class HeadingsMinimap extends StatefulWidget {
   const HeadingsMinimap({
@@ -24,6 +25,7 @@ class HeadingsMinimap extends StatefulWidget {
     required this.pinned,
     this.onDismiss,
     this.tapRegionGroupId,
+    this.column = NoteColumn.of,
     required this.onJump,
     required this.child,
   });
@@ -36,6 +38,11 @@ class HeadingsMinimap extends StatefulWidget {
   final bool pinned;
   final VoidCallback? onDismiss;
   final Object? tapRegionGroupId;
+
+  /// Where the text starts in a pane of a given width. The marks at the edge
+  /// only show where they do not cover the text, its line numbers or its
+  /// block buttons; the pinned list opens either way.
+  final NoteColumn Function(double width) column;
   final ValueChanged<int> onJump;
   final Widget child;
 
@@ -49,10 +56,7 @@ class _HeadingsMinimapState extends State<HeadingsMinimap> {
   static const _left = Sp.md;
   static const _cardGap = Sp.xs;
   static const _maximumDashes = 40;
-
-  /// Below this pane width, the 280px pinned card overlaps the centered text
-  /// column, so Esc or clicking outside dismisses it.
-  static const _noOverlapMinWidth = 1360.0;
+  static const _minCardWidth = 160.0;
 
   final _rows = ScrollController();
   final _active = ValueNotifier<int?>(null);
@@ -198,14 +202,21 @@ class _HeadingsMinimapState extends State<HeadingsMinimap> {
     }
 
     final open = widget.pinned;
-    _overlaps = size.width < _noOverlapMinWidth;
-    final dismissible = open && _overlaps && widget.onDismiss != null;
+    final column = widget.column(size.width);
+    final rail = column.fitsRail;
+    final cardLeft = rail ? _left + _railWidth + _cardGap : _left;
     final cardHeight = (size.height * .6).clamp(
       0.0,
       _headings.length * Density.row + 2 * Rad.sm,
     );
-    final cardWidth = (size.width - _left - _railWidth - _cardGap - Sp.sm)
+    // Beside the text when it fits there, over the block buttons that only
+    // show on hover. Over the text, Esc or clicking outside dismisses the
+    // pinned card.
+    final beside = column.left - Sp.md - cardLeft;
+    _overlaps = beside < _minCardWidth;
+    final cardWidth = (_overlaps ? size.width - cardLeft - Sp.sm : beside)
         .clamp(0.0, 280.0);
+    final dismissible = open && _overlaps && widget.onDismiss != null;
     final railHeight = (dashCount * _dashHeight).clamp(0.0, size.height);
     final railTop = (size.height - railHeight) / 2;
     final pointer = railTop + (_pointerY ?? railHeight / 2);
@@ -226,7 +237,7 @@ class _HeadingsMinimapState extends State<HeadingsMinimap> {
       children: [
         if (cardWidth > 0 && cardHeight >= Density.row)
           Positioned(
-            left: _left + _railWidth + _cardGap,
+            left: cardLeft,
             top: cardTop,
             width: cardWidth,
             height: cardHeight,
@@ -280,44 +291,45 @@ class _HeadingsMinimapState extends State<HeadingsMinimap> {
               ),
             ),
           ),
-        Positioned(
-          key: const ValueKey('headings-minimap'),
-          left: _left,
-          top: railTop,
-          width: _railWidth,
-          height: railHeight,
-          child: TapRegion(
-            groupId: _tapGroup,
-            child: MouseRegion(
-              onEnter: (event) {
-                if (!open) _pointerY = event.localPosition.dy;
-                _hoverY.value = event.localPosition.dy;
-              },
-              onHover: (event) {
-                if (!open) _pointerY = event.localPosition.dy;
-                _hoverY.value = event.localPosition.dy;
-              },
-              onExit: (_) {
-                _hoverY.value = null;
-              },
-              child: ValueListenableBuilder<double?>(
-                valueListenable: _hoverY,
-                builder: (context, hoverY, _) => ListView(
-                  padding: EdgeInsets.zero,
-                  primary: false,
-                  physics: railHeight < dashCount * _dashHeight
-                      ? const ClampingScrollPhysics()
-                      : const NeverScrollableScrollPhysics(),
-                  children: [
-                    for (var i = 0; i < sample.length; i++)
-                      _dash(context, sample[i], i, hoverY, active),
-                  ],
+        if (rail)
+          Positioned(
+            key: const ValueKey('headings-minimap'),
+            left: _left,
+            top: railTop,
+            width: _railWidth,
+            height: railHeight,
+            child: TapRegion(
+              groupId: _tapGroup,
+              child: MouseRegion(
+                onEnter: (event) {
+                  if (!open) _pointerY = event.localPosition.dy;
+                  _hoverY.value = event.localPosition.dy;
+                },
+                onHover: (event) {
+                  if (!open) _pointerY = event.localPosition.dy;
+                  _hoverY.value = event.localPosition.dy;
+                },
+                onExit: (_) {
+                  _hoverY.value = null;
+                },
+                child: ValueListenableBuilder<double?>(
+                  valueListenable: _hoverY,
+                  builder: (context, hoverY, _) => ListView(
+                    padding: EdgeInsets.zero,
+                    primary: false,
+                    physics: railHeight < dashCount * _dashHeight
+                        ? const ClampingScrollPhysics()
+                        : const NeverScrollableScrollPhysics(),
+                    children: [
+                      for (var i = 0; i < sample.length; i++)
+                        _dash(context, sample[i], i, hoverY, active),
+                    ],
+                  ),
                 ),
               ),
             ),
           ),
-        ),
-        if (!open)
+        if (rail && !open)
           ValueListenableBuilder<double?>(
             valueListenable: _hoverY,
             builder: (context, hoverY, _) {

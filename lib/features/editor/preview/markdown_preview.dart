@@ -12,10 +12,13 @@ import '../../../core/theme/app_palette.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../domain/markdown_utils.dart';
 import '../../../domain/markdown_extras.dart';
+import '../../../domain/note_tasks.dart' show TaskMeta;
+import '../note_column.dart';
 import 'markdown_extras_view.dart';
 
 import 'dart:typed_data';
 import 'markdown_render.dart';
+import '../../../core/widgets/kit/text_menu.dart';
 
 /// Rendered markdown. Prose is delegated to `flutter_markdown_plus`; fenced
 /// code blocks are rendered by [CodeBlockView] so they can be run.
@@ -31,9 +34,11 @@ class MarkdownPreview extends StatefulWidget {
     this.noteId,
     this.onEditVisual,
     this.onToggleTask,
+    this.onTaskMeta,
     this.onActiveHeading,
     this.onCodeLanguage,
     this.showContents = true,
+    this.column,
     this.images = const {},
     this.attachments = const {},
     this.onEditImage,
@@ -51,9 +56,13 @@ class MarkdownPreview extends StatefulWidget {
   final AutoScrollController? scrollController;
   final ValueChanged<CodeSegment>? onEditVisual;
   final void Function(int line, bool value)? onToggleTask;
+  final void Function(TaskMeta meta, int? line)? onTaskMeta;
   final ValueChanged<int?>? onActiveHeading;
   final void Function(CodeSegment, String)? onCodeLanguage;
   final bool showContents;
+
+  /// Where the text sits in a pane of a given width; centered when null.
+  final NoteColumn Function(double width)? column;
 
   @override
   MarkdownPreviewState createState() => MarkdownPreviewState();
@@ -287,6 +296,7 @@ class MarkdownPreviewState extends State<MarkdownPreview> {
       onEditVisual: widget.onEditVisual,
       onEditImage: widget.onEditImage,
       onToggleTask: widget.onToggleTask,
+      onTaskMeta: widget.onTaskMeta,
       onCodeLanguage: widget.onCodeLanguage,
       footnoteNumbers: _prepared.numbers,
       onFootnote: () => _jumpTo(visible.length),
@@ -306,6 +316,9 @@ class MarkdownPreviewState extends State<MarkdownPreview> {
       builder: (context, constraints) {
         _scheduleActiveHeading();
         final gutter = (constraints.maxWidth - _contentWidth) / 2;
+        final column =
+            widget.column?.call(constraints.maxWidth) ??
+            const NoteColumn(Sp.xl, Sp.xl);
         final showContents =
             widget.showContents && _headings.isNotEmpty && gutter >= 90;
         return Stack(
@@ -313,6 +326,7 @@ class MarkdownPreviewState extends State<MarkdownPreview> {
           children: [
             Positioned.fill(
               child: SelectionArea(
+                contextMenuBuilder: selectionMenu,
                 child: ScrollConfiguration(
                   behavior: ScrollConfiguration.of(
                     context,
@@ -326,10 +340,10 @@ class MarkdownPreviewState extends State<MarkdownPreview> {
                       controller: _scroll,
                       primary: false,
                       physics: const ClampingScrollPhysics(),
-                      padding: const EdgeInsets.fromLTRB(
-                        Sp.xl,
+                      padding: EdgeInsets.fromLTRB(
+                        column.left,
                         Sp.lg,
-                        Sp.xl,
+                        column.right,
                         96,
                       ),
                       child: Column(

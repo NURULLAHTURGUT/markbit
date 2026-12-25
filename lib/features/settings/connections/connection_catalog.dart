@@ -9,6 +9,7 @@ import '../../../core/theme/tokens.dart';
 import '../../../core/widgets/brand_logo.dart';
 import '../../../core/widgets/kit/pressable.dart';
 import '../../../core/widgets/kit/button.dart';
+import '../../../core/widgets/kit/text_menu.dart';
 
 enum ConnectionType {
   account('Account sign-in'),
@@ -42,33 +43,6 @@ class ConnectionEntry {
   final VoidCallback open;
 
   String get name => title ?? brand.name;
-}
-
-class ConnectionHeader extends StatelessWidget {
-  const ConnectionHeader(this.title, this.description, {super.key});
-
-  final String title;
-  final String description;
-
-  @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    spacing: Sp.xs,
-    children: [
-      Text(
-        context.tr(title),
-        style: TextStyle(
-          fontSize: Fs.headline - 2,
-          fontWeight: FontWeight.w600,
-          color: context.palette.text,
-        ),
-      ),
-      Text(
-        context.tr(description),
-        style: TextStyle(fontSize: Fs.small, color: context.palette.textMuted),
-      ),
-    ],
-  );
 }
 
 class ConnectionCatalog extends StatefulWidget {
@@ -172,6 +146,7 @@ class _ConnectionCatalogState extends State<ConnectionCatalog> {
     }
 
     final search = TextField(
+      contextMenuBuilder: fieldMenu,
       key: const ValueKey('connection-search'),
       controller: _controller,
       onChanged: (value) => setState(() => _query = foldSearch(value.trim())),

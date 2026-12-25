@@ -8,6 +8,7 @@ import '../../core/theme/app_palette.dart';
 import 'find_pattern.dart';
 import 'syntax_controller.dart';
 import 'blocks/block_editor.dart';
+import '../../core/widgets/kit/text_menu.dart';
 
 List<TextRange> findTextMatches(
   String text,
@@ -275,6 +276,7 @@ class _FindReplaceBarState extends State<FindReplaceBar> {
                     children: [
                       Expanded(
                         child: TextField(
+                          contextMenuBuilder: fieldMenu,
                           autofocus: true,
                           focusNode: _focus,
                           controller: _query,
@@ -285,7 +287,7 @@ class _FindReplaceBarState extends State<FindReplaceBar> {
                           },
                           onSubmitted: (_) => _navigate(1),
                           style: _invalid
-                              ? TextStyle(color: context.palette.danger)
+                              ? TextStyle(color: context.palette.dangerText)
                               : null,
                           decoration: InputDecoration(
                             hintText: context.tr('Find in note'),
@@ -348,6 +350,7 @@ class _FindReplaceBarState extends State<FindReplaceBar> {
                         ? constraints.maxWidth - 225
                         : constraints.maxWidth,
                     child: TextField(
+                      contextMenuBuilder: fieldMenu,
                       controller: _replacement,
                       onSubmitted: (_) => _replace(false),
                       decoration: InputDecoration(

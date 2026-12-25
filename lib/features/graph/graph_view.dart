@@ -22,6 +22,7 @@ import '../../domain/search_query.dart';
 import '../../data/models/note.dart';
 import '../../domain/markdown_utils.dart';
 import '../../core/widgets/kit/modal.dart';
+import '../../core/widgets/kit/text_menu.dart';
 
 part 'graph_canvas.dart';
 
@@ -66,9 +67,12 @@ final _uriLink = RegExp(r'markbit://note/([A-Za-z0-9_-]+)');
 
 /// Undirected links between notes, used by the graph view.
 class NoteGraph {
-  NoteGraph(this.nodes, this.edges);
+  NoteGraph(this.nodes, this.edges, {this.unlinked = 0});
   final List<Note> nodes;
   final List<(int, int)> edges;
+
+  /// Notes in the library without any link, in the graph or left out of it.
+  final int unlinked;
 
   factory NoteGraph.build(
     Library lib, {
@@ -124,26 +128,31 @@ class NoteGraph {
         if (index.containsKey(a) && index.containsKey(b))
           (index[a]!, index[b]!),
     ];
-    return NoteGraph(nodes, edges);
+    return NoteGraph(
+      nodes,
+      edges,
+      unlinked: notes.where((n) => !degree.containsKey(n.id)).length,
+    );
   }
 }
 
 Future<void> showGraphView(BuildContext context, {String? focusId}) =>
     showAppDialog<void>(
       context: context,
-      builder: (_) => _GraphDialog(focusId: focusId),
+      builder: (_) => GraphView(focusId: focusId),
     );
 
-class _GraphDialog extends ConsumerStatefulWidget {
-  const _GraphDialog({this.focusId});
+/// The link graph, as a page or (around one note) in a dialog.
+class GraphView extends ConsumerStatefulWidget {
+  const GraphView({super.key, this.focusId});
   final String? focusId;
 
   @override
-  ConsumerState<_GraphDialog> createState() => _GraphDialogState();
+  ConsumerState<GraphView> createState() => _GraphViewState();
 }
 
-class _GraphDialogState extends ConsumerState<_GraphDialog> {
-  bool _unlinked = true;
+class _GraphViewState extends ConsumerState<GraphView> {
+  bool _unlinked = false;
   late bool _local = widget.focusId != null;
   bool _canvases = true;
   final _search = TextEditingController();
@@ -186,7 +195,7 @@ class _GraphDialogState extends ConsumerState<_GraphDialog> {
     final index = hits.isEmpty ? null : hits[_match % hits.length];
     void open(String id) {
       final open = ref.read(openNoteProvider.notifier);
-      Navigator.of(context).pop();
+      closeToolView(context);
       open.open(id);
     }
 
@@ -220,12 +229,20 @@ class _GraphDialogState extends ConsumerState<_GraphDialog> {
       String label,
       IconData icon,
       bool active,
-      ValueChanged<bool> toggle,
-    ) => FilterChip(
+      ValueChanged<bool> toggle, {
+      int count = 0,
+    }) => FilterChip(
       mouseCursor: WidgetStateMouseCursor.clickable,
       avatar: Icon(icon, size: 14, color: active ? p.accentText : p.textMuted),
+      avatarBoxConstraints: const BoxConstraints.tightFor(
+        width: Density.icon + Sp.xs,
+        height: Density.icon,
+      ),
+      labelPadding: const EdgeInsets.symmetric(horizontal: Sp.xs),
       showCheckmark: false,
-      label: Text(context.tr(label)),
+      label: Text(
+        count == 0 ? context.tr(label) : '${context.tr(label)} ($count)',
+      ),
       selected: active,
       onSelected: (value) => setState(() {
         _match = 0;
@@ -243,7 +260,7 @@ class _GraphDialogState extends ConsumerState<_GraphDialog> {
       headerActions: [
         if (graph.nodes.isNotEmpty)
           if (size.width >= 760)
-            TextButton.icon(
+            OutlinedButton.icon(
               key: const ValueKey('graph-to-canvas'),
               onPressed: createCanvas,
               icon: const Icon(LucideIcons.shapes, size: 16),
@@ -319,12 +336,15 @@ class _GraphDialogState extends ConsumerState<_GraphDialog> {
                           local,
                           (v) => _local = v,
                         ),
-                      chip(
-                        'Unlinked notes',
-                        LucideIcons.circleDashed,
-                        _unlinked,
-                        (v) => _unlinked = v,
-                      ),
+                      // Around one note there are only linked notes.
+                      if (!local && (graph.unlinked > 0 || _unlinked))
+                        chip(
+                          'Unlinked notes',
+                          LucideIcons.circleDashed,
+                          _unlinked,
+                          (v) => _unlinked = v,
+                          count: graph.unlinked,
+                        ),
                       if (lib.notes.values.any(
                         (n) => n.kind == NoteKind.canvas && !n.trashed,
                       ))
@@ -367,6 +387,10 @@ class _GraphDialogState extends ConsumerState<_GraphDialog> {
                     message: context.tr(
                       'No links yet. Link notes with [[Note title]] to see them here.',
                     ),
+                    actionLabel: graph.unlinked == 0
+                        ? null
+                        : context.tr('Show unlinked notes'),
+                    onAction: () => setState(() => _unlinked = true),
                   )
                 : ColoredBox(
                     color: p.editorBg,
@@ -375,7 +399,7 @@ class _GraphDialogState extends ConsumerState<_GraphDialog> {
                       graph: graph,
                       match: index,
                       currentId: current,
-                      notebookIds: [for (final nb in lib.notebooks) nb.id],
+                      library: lib,
                       onOpen: open,
                     ),
                   ),
@@ -392,13 +416,13 @@ class _GraphCanvas extends StatefulWidget {
     required this.graph,
     required this.match,
     required this.currentId,
-    required this.notebookIds,
+    required this.library,
     required this.onOpen,
   });
 
   final NoteGraph graph;
   final String? currentId;
-  final List<String> notebookIds;
+  final Library library;
   final ValueChanged<String> onOpen;
   final int? match;
 
@@ -642,7 +666,7 @@ class _GraphCanvasState extends State<_GraphCanvas>
                         radius: _radius,
                         hover: _hover ?? widget.match,
                         currentId: widget.currentId,
-                        notebookIds: widget.notebookIds,
+                        inboxId: widget.library.inbox.id,
                         palette: p,
                         fontFamily: Theme.of(
                           context,
@@ -654,6 +678,16 @@ class _GraphCanvasState extends State<_GraphCanvas>
                 ),
               ),
             ),
+            if (constraints.maxWidth >= 560 && constraints.maxHeight >= 320)
+              Positioned(
+                left: Sp.md,
+                bottom: Sp.md,
+                child: _GraphLegend(
+                  graph: widget.graph,
+                  library: widget.library,
+                  currentId: widget.currentId,
+                ),
+              ),
             Positioned(
               bottom: Sp.md,
               right: Sp.md,
@@ -694,6 +728,114 @@ class _GraphCanvasState extends State<_GraphCanvas>
   }
 }
 
+/// Says what the colours and shapes in the graph stand for.
+class _GraphLegend extends StatelessWidget {
+  const _GraphLegend({
+    required this.graph,
+    required this.library,
+    required this.currentId,
+  });
+
+  final NoteGraph graph;
+  final Library library;
+  final String? currentId;
+
+  static const _most = 6;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final counts = <String, int>{};
+    var canvases = 0;
+    var current = false;
+    for (final note in graph.nodes) {
+      if (note.id == currentId) current = true;
+      if (note.kind == NoteKind.canvas) {
+        canvases++;
+      } else {
+        final id = library.notebook(note.notebookId)?.id ?? library.inbox.id;
+        counts[id] = (counts[id] ?? 0) + 1;
+      }
+    }
+    final notebooks = counts.keys.toList()
+      ..sort((a, b) => counts[b]!.compareTo(counts[a]!));
+    final rest = notebooks.length - _most;
+
+    Widget row(Color? color, String label, {int? count, bool square = false}) =>
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox.square(
+                dimension: 10,
+                child: color == null
+                    ? null
+                    : DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: color,
+                          borderRadius: BorderRadius.circular(square ? 2 : 5),
+                        ),
+                      ),
+              ),
+              const SizedBox(width: Sp.sm),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: p.text, fontSize: Fs.caption),
+                ),
+              ),
+              if (count != null) ...[
+                const SizedBox(width: Sp.sm),
+                Text(
+                  '$count',
+                  style: TextStyle(color: p.textFaint, fontSize: Fs.caption),
+                ),
+              ],
+            ],
+          ),
+        );
+
+    return IgnorePointer(
+      child: Container(
+        key: const ValueKey('graph-legend'),
+        constraints: const BoxConstraints(maxWidth: 220),
+        padding: const EdgeInsets.symmetric(horizontal: Sp.md, vertical: Sp.sm),
+        decoration: BoxDecoration(
+          color: p.surface.withValues(alpha: .94),
+          border: Border.all(color: p.border),
+          borderRadius: BorderRadius.circular(Rad.lg),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final id in notebooks.take(_most))
+              row(
+                AppPalette.notebookColor(id),
+                id == library.inbox.id
+                    ? context.tr('General')
+                    : library.notebook(id)!.name,
+                count: counts[id],
+              ),
+            if (rest > 0) row(null, context.tr('+{n} more', {'n': rest})),
+            if (canvases > 0)
+              row(
+                p.synType,
+                context.tr('Canvas'),
+                count: canvases,
+                square: true,
+              ),
+            if (current) row(p.accent, context.tr('Current note')),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _GraphPainter extends CustomPainter {
   _GraphPainter({
     required this.graph,
@@ -701,7 +843,7 @@ class _GraphPainter extends CustomPainter {
     required this.radius,
     required this.hover,
     required this.currentId,
-    required this.notebookIds,
+    required this.inboxId,
     required this.palette,
     required this.labels,
     required this.fontFamily,
@@ -714,7 +856,7 @@ class _GraphPainter extends CustomPainter {
   final double Function(int) radius;
   final int? hover;
   final String? currentId;
-  final List<String> notebookIds;
+  final String inboxId;
   final AppPalette palette;
 
   @override
@@ -741,13 +883,11 @@ class _GraphPainter extends CustomPainter {
       final note = graph.nodes[i];
       final current = note.id == currentId;
       final lit = i == hover || neighbours.contains(i) || !dim;
-      final nb = notebookIds.indexOf(note.notebookId ?? '');
       final base = note.kind == NoteKind.canvas
           ? p.synType
           : current
           ? p.accent
-          : AppPalette.tagColors[(nb < 0 ? 0 : nb) %
-                AppPalette.tagColors.length];
+          : AppPalette.notebookColor(note.notebookId ?? inboxId);
       final r = radius(i);
       final fill = Paint()..color = base.withValues(alpha: lit ? 1 : .25);
       if (note.kind == NoteKind.canvas) {

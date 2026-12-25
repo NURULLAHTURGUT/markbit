@@ -59,13 +59,6 @@ class McpTab extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: Sp.xl,
       children: [
-        ConnectionHeader(
-          mcpText(context, 'Connectors'),
-          mcpText(
-            context,
-            'Let the AI assistant use tools from your connected services.',
-          ),
-        ),
         DecoratedBox(
           decoration: BoxDecoration(
             color: palette.bgSecondary,

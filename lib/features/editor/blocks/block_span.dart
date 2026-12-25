@@ -324,18 +324,27 @@ extension _BlockSpan on BlockEditorState {
     final head = _blocks[first];
     final tail = _blocks[last];
     _remember();
+    final rest = tail.text.slice(endOffset);
     final text = head.text
         .slice(0, startOffset)
         .append(RichText(insert))
-        .append(tail.text.slice(endOffset));
-    _blocks.replaceRange(first, last + 1, [
-      head.copy(text: text, trailing: tail.trailing),
-    ]);
+        .append(rest);
+    // When only text of the last block is left, that block stays, so a task
+    // keeps its checkbox and its date.
+    final keepTail = startOffset == 0 && rest.text.isNotEmpty;
+    final joined = keepTail
+        ? tail.copy(text: text, gap: head.gap)
+        : head.copy(
+            task: head.task.isEmpty && rest.text.isNotEmpty ? tail.task : null,
+            text: text,
+            trailing: tail.trailing,
+          );
+    _blocks.replaceRange(first, last + 1, [joined]);
     _span = null;
     _structureChanged();
     _paintSpan();
     _focusBlock(
-      head.id,
+      joined.id,
       selection: TextSelection.collapsed(offset: startOffset + insert.length),
     );
   }

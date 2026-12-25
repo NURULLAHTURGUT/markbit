@@ -16,6 +16,7 @@ import 'fr_strings.dart';
 import 'it_strings.dart';
 import 'ja_strings.dart';
 import 'ko_strings.dart';
+import 'pages_strings.dart';
 import 'pt_strings.dart';
 import 'ru_strings.dart';
 import 'tr_ai.dart';
@@ -83,6 +84,7 @@ class AppStrings {
     ...trAi,
     ...trCanvas,
     ...trFeatures,
+    ...?pagesStrings['tr'],
   };
 
   static final Map<String, Map<String, String>> _tables = {
@@ -93,6 +95,7 @@ class AppStrings {
       ...deAi,
       ...deCanvas,
       ...deFeatures,
+      ...?pagesStrings['de'],
     },
     'es': {
       ...esStrings,
@@ -100,14 +103,15 @@ class AppStrings {
       ...esAi,
       ...esCanvas,
       ...esFeatures,
+      ...?pagesStrings['es'],
     },
-    'fr': frStrings,
-    'pt': ptStrings,
-    'it': itStrings,
-    'ru': ruStrings,
-    'zh': zhStrings,
-    'ja': jaStrings,
-    'ko': koStrings,
+    'fr': {...frStrings, ...?pagesStrings['fr']},
+    'pt': {...ptStrings, ...?pagesStrings['pt']},
+    'it': {...itStrings, ...?pagesStrings['it']},
+    'ru': {...ruStrings, ...?pagesStrings['ru']},
+    'zh': {...zhStrings, ...?pagesStrings['zh']},
+    'ja': {...jaStrings, ...?pagesStrings['ja']},
+    'ko': {...koStrings, ...?pagesStrings['ko']},
   };
 
   bool get isTurkish => locale.languageCode == 'tr';

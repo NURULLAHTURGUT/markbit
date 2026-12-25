@@ -1260,7 +1260,8 @@ const Map<String, String> zhStrings = {
   'Import notebooks and tags from a Joplin .jex export.':
       '从 Joplin 的 .jex 导出中导入笔记本和标签。',
   'Bring Google Calendar into Markbit': '将 Google 日历接入 Markbit',
-  'This build has no Google client yet.': '此版本还没有 Google 客户端。',
+  'Google sign-in is coming soon. Until then, add your calendar with its secret iCal address.':
+      'Google 登录即将推出。在此之前，请使用 iCal 私密地址添加你的日历。',
   'Connect your Google Calendar account': '连接你的 Google 日历账户',
   'Connect with your OAuth client': '使用你的 OAuth 客户端连接',
   'Could not read your Google account email.': '无法读取你的 Google 账户邮箱。',
@@ -1284,8 +1285,8 @@ const Map<String, String> zhStrings = {
   'Choose which calendars appear in Markbit.': '选择要在 Markbit 中显示的日历。',
   'Keep a copy of synced events for offline viewing.': '保留已同步日程的副本，以便离线查看。',
   'No calendars were found.': '未找到日历。',
-  'Outlook account sign-in is available in official builds. You can still add a published ICS link.':
-      'Outlook 账户登录仅在官方版本中提供。你仍可以添加已发布的 ICS 链接。',
+  'Microsoft sign-in is coming soon. Until then, add a published ICS link.':
+      'Microsoft 登录即将推出。在此之前，请添加已发布的 ICS 链接。',
   'Open Apple Account': '打开 Apple 账户',
   'CalDAV server URL': 'CalDAV 服务器 URL',
   'Enter a valid HTTPS CalDAV URL.': '请输入有效的 HTTPS CalDAV URL。',
@@ -1294,7 +1295,8 @@ const Map<String, String> zhStrings = {
   'Enter a valid account username.': '请输入有效的用户名。',
   'App-specific password': 'App 专用密码',
   'Enter a password.': '请输入密码。',
-  'Available in official builds': '仅官方版本提供',
+  'Coming soon': '即将推出',
+  'Sign-in coming soon': '登录功能即将推出',
   'Connect your Microsoft account': '连接你的 Microsoft 账户',
   'Connect account': '连接账户',
   'Adding your account…': '正在添加你的账户…',
@@ -1650,7 +1652,6 @@ const Map<String, String> zhStrings = {
   'Copy as PNG': '复制为 PNG',
   'Whole canvas': '整个画布',
   'The canvas is too large to export at 2×.': '画布太大，无法以 2× 导出。',
-  'Choose an image under 4 MB.': '请选择小于 4 MB 的图片。',
   'Could not open the image.': '无法打开图片。',
   'Import SQL…': '导入 SQL…',
   'Export SQL': '导出 SQL',

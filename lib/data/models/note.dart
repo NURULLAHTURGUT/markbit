@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../../core/l10n/app_strings.dart';
+import '../../domain/markdown_utils.dart' show firstTextLine;
 import '../../domain/note_crypto.dart';
 import '../../features/canvas/canvas_model.dart';
 
@@ -126,8 +127,17 @@ class Note {
       !pinned &&
       !starred;
 
-  String get displayTitle =>
-      title.trim().isEmpty ? trs('Untitled') : title.trim();
+  static final _firstLines = Expando<String>();
+
+  /// The title, or for a note without one the first line of its text.
+  String get displayTitle {
+    final own = title.trim();
+    if (own.isNotEmpty) return own;
+    final line = isLocked || kind != NoteKind.markdown
+        ? ''
+        : _firstLines[this] ??= firstTextLine(body);
+    return line.isEmpty ? trs('Untitled') : line;
+  }
 
   Note copyWith({
     String? title,

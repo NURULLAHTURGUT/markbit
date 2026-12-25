@@ -124,6 +124,7 @@ class _CreateGraphCanvasState extends State<_CreateGraphCanvas> {
         spacing: Sp.md,
         children: [
           TextField(
+            contextMenuBuilder: fieldMenu,
             controller: _title,
             autofocus: true,
             onChanged: (_) => setState(() {}),

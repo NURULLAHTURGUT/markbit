@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
@@ -80,6 +82,9 @@ class AppPalette extends ThemeExtension<AppPalette> {
   final Color synMarker;
 
   bool get isDark => brightness == Brightness.dark;
+
+  /// Saturday and Sunday in the calendar: just enough to tell weeks apart.
+  Color get weekend => text.withValues(alpha: isDark ? .035 : .025);
 
   /// Colours offered when creating tags.
   static const List<Color> tagColors = [
@@ -180,6 +185,11 @@ class AppPalette extends ThemeExtension<AppPalette> {
       ? (isDark ? const Color(0xFF232323) : const Color(0xFFEBEBEA))
       : Color.alphaBlend(hover, surface);
 
+  /// Text and icons of a control that can not be used right now. Fainter
+  /// than [textFaint], which stays readable.
+  Color get textDisabled =>
+      Color.lerp(textFaint, editorBg.withValues(alpha: 1), .4)!;
+
   /// Icons: foreground/icon/primary … quaternary.
   Color get iconPrimary => text;
   Color get iconSecondary => textMuted;
@@ -252,6 +262,41 @@ class AppPalette extends ThemeExtension<AppPalette> {
   Color get ghostHover => accentShade(isDark ? 800 : 200);
   Color get ghostActive => accentShade(isDark ? 700 : 300);
   Color get ghostFg => accentShade(isDark ? 300 : 700);
+
+  /// Status colours for text. The plain ones suit icons and fills but are
+  /// too weak for small letters, above all on a wash of themselves.
+  Color get dangerText => _asText(danger);
+  Color get successText => _asText(success);
+  Color get warningText => _asText(warning);
+
+  static final _textColors = <(String, Color), Color>{};
+
+  /// [color] moved toward black or white until it reads well (4.5:1) on every
+  /// background of this theme.
+  Color _asText(Color color) => _textColors[(id, color)] ??= () {
+    final page = editorBg.withValues(alpha: 1);
+    final wash = color.withValues(alpha: .12);
+    final grounds = [
+      for (final ground in [page, sidebarBg, surface])
+        Color.alphaBlend(
+          wash,
+          Color.alphaBlend(ground, page),
+        ).computeLuminance(),
+    ];
+    final end = isDark ? Colors.white : Colors.black;
+    for (var step = 0; step < 20; step++) {
+      final shade = Color.lerp(color, end, step / 20)!;
+      final light = shade.computeLuminance();
+      if (grounds.every(
+        (ground) =>
+            (math.max(light, ground) + .05) / (math.min(light, ground) + .05) >=
+            4.5,
+      )) {
+        return shade;
+      }
+    }
+    return end;
+  }();
 
   /// Focus ring.
   Color get focusRing => accent;
@@ -467,11 +512,11 @@ abstract final class Palettes {
     codeBg: Color(0xFFF7F7F7),
     border: Color(0xFFEBEBEB),
     text: Color(0xFF0A0A0A),
-    textMuted: Color(0xFF737373),
-    textFaint: Color(0xFFA1A1A1),
+    textMuted: Color(0xFF5F5F5F),
+    textFaint: Color(0xFF707070),
     accent: Color(0xFF2B7FFF),
     onAccent: Color(0xFFFFFFFF),
-    sectionLabel: Color(0xFF737373),
+    sectionLabel: Color(0xFF6B6B6B),
     selection: Color(0x1A2B7FFF),
     hover: Color(0x0A000000),
     success: Color(0xFF5EA500),
@@ -501,7 +546,7 @@ abstract final class Palettes {
     border: Color(0xFF262626),
     text: Color(0xFFFAFAFA),
     textMuted: Color(0xFFA3A3A3),
-    textFaint: Color(0xFF858585),
+    textFaint: Color(0xFF8A8A8A),
     accent: Color(0xFF2B7FFF),
     onAccent: Color(0xFFFFFFFF),
     sectionLabel: Color(0xFFA3A3A3),
@@ -533,8 +578,8 @@ abstract final class Palettes {
     codeBg: Color(0xFF00222C),
     border: Color(0xFF0B3C49),
     text: Color(0xFFA4B2B3),
-    textMuted: Color(0xFF7E9599),
-    textFaint: Color(0xFF5C7479),
+    textMuted: Color(0xFF96A9AD),
+    textFaint: Color(0xFF899CA0),
     accent: Color(0xFF3AA0E8),
     onAccent: Color(0xFF00212B),
     sectionLabel: Color(0xFF7C82D6),
@@ -566,11 +611,11 @@ abstract final class Palettes {
     codeBg: Color(0xFFF3ECD8),
     border: Color(0xFFDDD5BC),
     text: Color(0xFF4A5E66),
-    textMuted: Color(0xFF6D8088),
-    textFaint: Color(0xFF8E9C9C),
+    textMuted: Color(0xFF526167),
+    textFaint: Color(0xFF5F6969),
     accent: Color(0xFF1F7FC4),
     onAccent: Color(0xFFFFFFFF),
-    sectionLabel: Color(0xFF6C71C4),
+    sectionLabel: Color(0xFF5B5FA8),
     selection: Color(0xFFE3DAB9),
     hover: Color(0x14000000),
     success: Color(0xFF2E9E85),
@@ -599,8 +644,8 @@ abstract final class Palettes {
     codeBg: Color(0xFF2A303B),
     border: Color(0xFF3B4252),
     text: Color(0xFFD8DEE9),
-    textMuted: Color(0xFF9AA5B8),
-    textFaint: Color(0xFF6F7B91),
+    textMuted: Color(0xFFB6BFCF),
+    textFaint: Color(0xFFA6AFC0),
     accent: Color(0xFF88C0D0),
     onAccent: Color(0xFF242933),
     sectionLabel: Color(0xFF81A1C1),
@@ -632,8 +677,8 @@ abstract final class Palettes {
     codeBg: Color(0xFF21222C),
     border: Color(0xFF373A4D),
     text: Color(0xFFF1F1EC),
-    textMuted: Color(0xFFA3A8C8),
-    textFaint: Color(0xFF7A80A3),
+    textMuted: Color(0xFFA9AECE),
+    textFaint: Color(0xFF9AA0BE),
     accent: Color(0xFFBD93F9),
     onAccent: Color(0xFF1E1F29),
     sectionLabel: Color(0xFF9AA0C8),

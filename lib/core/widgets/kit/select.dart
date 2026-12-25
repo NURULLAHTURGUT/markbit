@@ -9,6 +9,7 @@ import '../../theme/app_palette.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
 import 'pressable.dart';
+import 'text_menu.dart';
 
 /// One option of an [AppSelect].
 @immutable
@@ -82,7 +83,7 @@ class _AppSelectState<T> extends State<AppSelect<T>>
     final box = _triggerKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) return;
     final media = MediaQuery.of(context);
-    final top = box.localToGlobal(Offset.zero).dy;
+    final top = overlayPoint(context, box.localToGlobal(Offset.zero)).dy;
     final bottom = top + box.size.height;
     final above = top - media.padding.top - _gap;
     final below =
@@ -243,7 +244,7 @@ class _AppSelectState<T> extends State<AppSelect<T>>
                         Fs.small,
                         weight: FontWeight.w500,
                         color: current == null
-                            ? p.textFaint
+                            ? p.textDisabled
                             : enabled
                             ? p.text
                             : p.textMuted,

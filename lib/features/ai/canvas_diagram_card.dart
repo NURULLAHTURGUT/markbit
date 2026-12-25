@@ -60,23 +60,17 @@ class CanvasDiagramCard extends StatelessWidget {
       child: Row(
         spacing: Sp.md,
         children: [
-          Container(
-            width: 36,
-            height: 36,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: (failed ? p.errorFg : p.accent).withValues(
-                alpha: p.isDark ? .16 : .1,
-              ),
-              borderRadius: BorderRadius.circular(Rad.md),
+          SizedBox.square(
+            dimension: 20,
+            child: Center(
+              child: streaming
+                  ? const AppSpinner(size: 16)
+                  : Icon(
+                      failed ? LucideIcons.triangleAlert : LucideIcons.workflow,
+                      size: 18,
+                      color: failed ? p.errorFg : p.accentText,
+                    ),
             ),
-            child: streaming
-                ? const AppSpinner(size: 16)
-                : Icon(
-                    failed ? LucideIcons.triangleAlert : LucideIcons.workflow,
-                    size: 17,
-                    color: failed ? p.errorFg : p.accent,
-                  ),
           ),
           Expanded(
             child: Column(

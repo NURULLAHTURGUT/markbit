@@ -15,17 +15,23 @@ import '../../../core/l10n/app_strings.dart';
 import '../../../core/theme/app_palette.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/tokens.dart';
+import '../../../core/util/ids.dart';
 import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/app_menu_item.dart';
+import '../../../core/widgets/kit/cascade_menu.dart';
 import '../../../core/widgets/kit/pressable.dart';
+import '../../../core/widgets/kit/text_menu.dart';
 import '../../../core/widgets/kit/toggles.dart';
 import '../../../domain/languages.dart';
 import '../../../domain/markdown_callout.dart';
 import '../../../domain/markdown_extras.dart';
 import '../../../domain/markdown_utils.dart';
+import '../../../domain/note_tasks.dart' show TaskMeta;
 import '../../../domain/visual_block.dart';
 import '../../dialogs/dialogs.dart';
+import '../../dialogs/task_meta.dart';
 import '../markdown_commands.dart';
+import '../note_column.dart';
 import '../note_tools.dart';
 import '../preview/callout_view.dart';
 import '../preview/markdown_extras_view.dart';
@@ -1127,7 +1133,27 @@ class BlockEditorState extends State<BlockEditor> {
     }
   }
 
+  /// A duplicated or pasted task needs an id of its own: reminders and the
+  /// task list tell tasks apart by it.
+  void _renewTaskIds() {
+    final seen = <String>{};
+    for (var i = 0; i < _blocks.length; i++) {
+      final block = _blocks[i];
+      if (block.type != BlockType.todo || block.task.isEmpty) continue;
+      final meta = TaskMeta.parse(block.task);
+      if (meta == null || seen.add(meta.id)) continue;
+      _blocks[i] = block.copy(task: meta.withId(newId()).comment);
+    }
+  }
+
+  void _changeTaskMeta(Block block, TaskMeta meta) {
+    final current = _block(block.id);
+    if (widget.readOnly || current == null) return;
+    _replaceBlock(current.copy(task: meta.comment));
+  }
+
   void _structureChanged() {
+    _renewTaskIds();
     _indexBlocks();
     _refreshFields();
     setState(() {});

@@ -7,6 +7,8 @@ import '../../core/theme/app_palette.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/brand_logo.dart';
 import 'canvas_model.dart';
+import 'canvas_painters.dart';
+import '../../core/widgets/kit/text_menu.dart';
 
 const canvasIcons = <String, IconData>{
   'browser': LucideIcons.panelsTopLeft,
@@ -64,6 +66,15 @@ const canvasKindIcons = <CanvasKind, IconData>{
   CanvasKind.subprocess: LucideIcons.panelsLeftBottom,
 };
 
+/// What stands for a kind in lists: the outline of a shape, or an icon.
+Widget canvasKindGlyph(
+  CanvasKind kind, {
+  required double size,
+  required Color color,
+}) => kind.isLabelled && kind != CanvasKind.text && kind != CanvasKind.sticky
+    ? CanvasShapeGlyph(kind, width: size, color: color)
+    : Icon(canvasKindIcons[kind] ?? LucideIcons.box, size: size, color: color);
+
 Brand? canvasBrand(String icon) => icon.startsWith('brand:')
     ? Brand.values.where((b) => b.asset == icon.substring(6)).firstOrNull
     : null;
@@ -81,13 +92,12 @@ class CanvasLibraryItem {
 
   Widget glyph(BuildContext context, [double size = 17]) {
     final brand = canvasBrand(icon);
-    return brand == null
-        ? Icon(
-            canvasIcons[icon] ?? canvasKindIcons[kind],
-            size: size,
-            color: context.palette.textMuted,
-          )
-        : BrandLogo(brand, size, tile: false);
+    final color = context.palette.textMuted;
+    if (brand != null) return BrandLogo(brand, size, tile: false);
+    final own = canvasIcons[icon];
+    return own == null
+        ? canvasKindGlyph(kind, size: size, color: color)
+        : Icon(own, size: size, color: color);
   }
 }
 
@@ -275,6 +285,7 @@ class _CanvasLibraryState extends State<CanvasLibrary> {
             vertical: Sp.xs,
           ),
           child: TextField(
+            contextMenuBuilder: fieldMenu,
             onChanged: (v) => setState(() => query = v.trim().toLowerCase()),
             decoration: InputDecoration(
               isDense: true,

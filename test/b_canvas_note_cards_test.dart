@@ -107,7 +107,7 @@ void main() {
       CanvasDocument shown() =>
           (tester.widget<CustomPaint>(surface).painter! as CanvasScenePainter)
               .document();
-      expect(shown().nodes.single.description, 'Milestones First step');
+      expect(shown().nodes.single.description, 'First step');
       final node = shown().nodes.single;
       final center =
           tester.getTopLeft(surface) +

@@ -20,6 +20,7 @@ import '../settings_section.dart';
 import 'ai_provider_detail.dart';
 import 'ai_provider_presets.dart';
 import 'connection_catalog.dart';
+import '../../../core/widgets/kit/text_menu.dart';
 
 class AiSettingsTab extends ConsumerStatefulWidget {
   const AiSettingsTab({super.key});
@@ -126,6 +127,7 @@ class _AiSettingsTabState extends ConsumerState<AiSettingsTab> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 TextField(
+                  contextMenuBuilder: fieldMenu,
                   autofocus: true,
                   onChanged: (v) => update(() => query = v.toLowerCase()),
                   decoration: InputDecoration(
@@ -230,10 +232,6 @@ class _AiSettingsTabState extends ConsumerState<AiSettingsTab> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: Sp.xl,
       children: [
-        const ConnectionHeader(
-          'AI assistant',
-          'Connect a provider to use AI in your notes.',
-        ),
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           spacing: Sp.sm,
@@ -315,6 +313,7 @@ class _AiSettingsTabState extends ConsumerState<AiSettingsTab> {
                 spacing: Sp.sm,
                 children: [
                   TextField(
+                    contextMenuBuilder: fieldMenu,
                     controller: _model,
                     onChanged: _saveModel,
                     decoration: InputDecoration(
@@ -339,6 +338,7 @@ class _AiSettingsTabState extends ConsumerState<AiSettingsTab> {
               context.tr('Behaviour'),
               description: context.tr('System prompt'),
               below: TextField(
+                contextMenuBuilder: fieldMenu,
                 controller: _prompt,
                 minLines: 3,
                 maxLines: 6,
@@ -370,6 +370,7 @@ class _AiSettingsTabState extends ConsumerState<AiSettingsTab> {
                         ),
                         Expanded(
                           child: SelectableText(
+                            contextMenuBuilder: fieldMenu,
                             _testResult!,
                             style: const TextStyle(fontSize: Fs.small),
                           ),

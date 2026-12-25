@@ -399,7 +399,7 @@ extension _BlockSuggestions on BlockEditorState {
         final caret = edit.getLocalRectForCaret(position);
         final global = edit.localToGlobal(caret.bottomLeft);
         local = anchor.globalToLocal(global);
-        bottom = global.dy;
+        bottom = overlayPoint(context, global).dy;
       }
       final height = items.length.clamp(1, 6) * Density.row + Sp.sm;
       final above =

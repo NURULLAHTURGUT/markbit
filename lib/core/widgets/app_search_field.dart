@@ -3,13 +3,17 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../theme/tokens.dart';
+import 'kit/text_menu.dart';
 
-/// Search input with the app-wide field treatment and compact chrome.
+/// Search input with the app-wide field treatment and compact chrome; also
+/// the look of other one-line inputs of a page, with their own [icon].
 class AppSearchField extends StatelessWidget {
   const AppSearchField({
     super.key,
     required this.hint,
     required this.onChanged,
+    this.icon = LucideIcons.search,
+    this.fieldKey,
     this.controller,
     this.focusNode,
     this.autofocus = false,
@@ -20,6 +24,10 @@ class AppSearchField extends StatelessWidget {
 
   final String hint;
   final ValueChanged<String> onChanged;
+  final IconData icon;
+
+  /// Key of the text field itself.
+  final Key? fieldKey;
   final TextEditingController? controller;
   final FocusNode? focusNode;
   final bool autofocus;
@@ -32,6 +40,8 @@ class AppSearchField extends StatelessWidget {
     return SizedBox(
       height: primary ? Density.rowLg : Density.control,
       child: TextField(
+        contextMenuBuilder: fieldMenu,
+        key: fieldKey,
         controller: controller,
         focusNode: focusNode,
         autofocus: autofocus,
@@ -39,7 +49,7 @@ class AppSearchField extends StatelessWidget {
         onSubmitted: onSubmitted,
         style: const TextStyle(fontSize: Fs.small),
         decoration: InputDecoration(
-          prefixIcon: const Icon(LucideIcons.search, size: Density.icon),
+          prefixIcon: Icon(icon, size: Density.icon),
           prefixIconConstraints: primary
               ? const BoxConstraints(
                   minWidth: Density.rowLg,

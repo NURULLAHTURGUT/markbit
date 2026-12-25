@@ -108,9 +108,6 @@ class _StatusBoardState extends ConsumerState<_StatusBoard> {
     if (title == null) {
       widget.onOpen?.call();
     } else {
-      if (ref.read(navFilterProvider).kind == NavKind.recent) {
-        ref.read(recentNotesProvider.notifier).touch(note.id);
-      }
       _draft.clear();
       _focus.requestFocus();
     }
@@ -132,6 +129,7 @@ class _StatusBoardState extends ConsumerState<_StatusBoard> {
       child: CallbackShortcuts(
         bindings: {const SingleActivator(LogicalKeyboardKey.escape): cancel},
         child: TextField(
+          contextMenuBuilder: fieldMenu,
           key: ValueKey('board-input-${status.name}'),
           controller: _draft,
           focusNode: _focus,
@@ -227,7 +225,7 @@ class _StatusBoardState extends ConsumerState<_StatusBoard> {
   ) {
     final p = context.palette;
     final visual = statusVisual(status, p);
-    final color = status == NoteStatus.active ? p.accentText : visual.color;
+    final color = visual.color;
     final collapsed = _collapsed.contains(status);
     final label = context.tr(status.label);
     void toggle() => setState(() {

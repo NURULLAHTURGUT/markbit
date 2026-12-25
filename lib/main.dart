@@ -10,6 +10,7 @@ import 'data/repository/settings_store.dart';
 import 'data/installer_language.dart';
 import 'application/onboarding.dart';
 import 'application/providers.dart';
+import 'application/ui_providers.dart';
 import 'data/repository/library_repository.dart';
 import 'data/seed.dart';
 import 'dart:io';
@@ -76,20 +77,24 @@ Future<void> main([List<String> args = const []]) async {
       repository.reportRecoveryIssue(warning);
     }
 
+    final container = ProviderContainer(
+      overrides: [
+        sharedPrefsProvider.overrideWithValue(prefs),
+        settingsStoreProvider.overrideWithValue(settingsStore),
+        chatStoreProvider.overrideWithValue(chatStore),
+        libraryRepositoryProvider.overrideWithValue(repository),
+        initialLibraryProvider.overrideWithValue(snapshot.handOver()),
+        libraryWatchEnabledProvider.overrideWithValue(true),
+        // Only the main window schedules reminders and backups.
+        reminderPlatformEnabledProvider.overrideWithValue(noteWindow == null),
+        noteWindowProvider.overrideWithValue(noteWindow),
+        onboardingEnabledProvider.overrideWithValue(noteWindow == null),
+      ],
+    );
+    if (noteWindow == null) showStartView(container);
     runApp(
-      ProviderScope(
-        overrides: [
-          sharedPrefsProvider.overrideWithValue(prefs),
-          settingsStoreProvider.overrideWithValue(settingsStore),
-          chatStoreProvider.overrideWithValue(chatStore),
-          libraryRepositoryProvider.overrideWithValue(repository),
-          initialLibraryProvider.overrideWithValue(snapshot.handOver()),
-          libraryWatchEnabledProvider.overrideWithValue(true),
-          // Only the main window schedules reminders and backups.
-          reminderPlatformEnabledProvider.overrideWithValue(noteWindow == null),
-          noteWindowProvider.overrideWithValue(noteWindow),
-          onboardingEnabledProvider.overrideWithValue(noteWindow == null),
-        ],
+      UncontrolledProviderScope(
+        container: container,
         child: const MarkbitApp(),
       ),
     );

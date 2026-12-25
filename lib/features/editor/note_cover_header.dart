@@ -1,6 +1,7 @@
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:file_picker/file_picker.dart';
 // ignore: deprecated_member_use
@@ -10,12 +11,14 @@ import 'package:flutter/services.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/theme/app_palette.dart';
 import '../../core/theme/tokens.dart';
+import '../../core/widgets/app_icon_button.dart';
 import '../../core/widgets/bare_decoration.dart';
 import '../../core/widgets/cover_image.dart';
 import '../../data/models/note.dart';
 import '../dialogs/dialogs.dart';
 import '../../core/widgets/kit/spinner.dart';
 import '../../core/util/file_dialogs.dart';
+import '../../core/widgets/kit/text_menu.dart';
 
 class NoteCoverHeader extends StatefulWidget {
   const NoteCoverHeader({
@@ -27,6 +30,8 @@ class NoteCoverHeader extends StatefulWidget {
     required this.onSubmitted,
     required this.onCoverChanged,
     this.collapsed = false,
+    this.left = Sp.xl,
+    this.right = Sp.lg,
   });
   final Note note;
   final TextEditingController controller;
@@ -38,6 +43,9 @@ class NoteCoverHeader extends StatefulWidget {
   /// Shrinks a cover to a slim band (e.g. once the note is scrolled) so the
   /// content gets the vertical space.
   final bool collapsed;
+
+  /// Where the title starts and ends, measured from the pane's edges.
+  final double left, right;
   @override
   State<NoteCoverHeader> createState() => _NoteCoverHeaderState();
 }
@@ -180,7 +188,7 @@ class _NoteCoverHeaderState extends State<NoteCoverHeader> {
         _picking ||
         widget.focusNode.hasFocus ||
         _actionsFocused;
-    final actions = Focus(
+    Widget actions({bool compact = false}) => Focus(
       canRequestFocus: false,
       skipTraversal: true,
       onFocusChange: (focused) {
@@ -192,23 +200,30 @@ class _NoteCoverHeaderState extends State<NoteCoverHeader> {
         alignment: WrapAlignment.end,
         spacing: 4,
         children: [
-          TextButton.icon(
-            onPressed: disabled || _picking ? null : _pick,
-            style: TextButton.styleFrom(
-              foregroundColor: foreground,
-              backgroundColor: covered
-                  ? Colors.black.withValues(alpha: .45)
-                  : null,
+          if (compact)
+            AppIconButton(
+              icon: LucideIcons.image,
+              tooltip: context.tr('Add cover'),
+              onPressed: disabled || _picking ? null : _pick,
+            )
+          else
+            TextButton.icon(
+              onPressed: disabled || _picking ? null : _pick,
+              style: TextButton.styleFrom(
+                foregroundColor: foreground,
+                backgroundColor: covered
+                    ? Colors.black.withValues(alpha: .45)
+                    : null,
+              ),
+              icon: _picking
+                  ? SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: AppSpinner(color: foreground),
+                    )
+                  : const Icon(LucideIcons.image, size: 17),
+              label: Text(context.tr(covered ? 'Change cover' : 'Add cover')),
             ),
-            icon: _picking
-                ? SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: AppSpinner(color: foreground),
-                  )
-                : const Icon(LucideIcons.image, size: 17),
-            label: Text(context.tr(covered ? 'Change cover' : 'Add cover')),
-          ),
           if (covered)
             IconButton(
               onPressed: disabled || _picking
@@ -225,6 +240,7 @@ class _NoteCoverHeaderState extends State<NoteCoverHeader> {
       skipTraversal: true,
       onKeyEvent: _onTitleKey,
       child: TextField(
+        contextMenuBuilder: fieldMenu,
         key: _titleFieldKey,
         controller: widget.controller,
         focusNode: widget.focusNode,
@@ -257,7 +273,7 @@ class _NoteCoverHeaderState extends State<NoteCoverHeader> {
     );
     // Actions fade in on hover/focus instead of permanently covering the image.
     // Hidden controls are excluded from focus, semantics and pointer hits.
-    final hoverActions = ExcludeFocus(
+    Widget hoverActions({bool compact = false}) => ExcludeFocus(
       excluding: !showActions,
       child: ExcludeSemantics(
         excluding: !showActions,
@@ -266,7 +282,7 @@ class _NoteCoverHeaderState extends State<NoteCoverHeader> {
           child: AnimatedOpacity(
             duration: Motion.fast,
             opacity: showActions ? 1 : 0,
-            child: actions,
+            child: actions(compact: compact),
           ),
         ),
       ),
@@ -282,20 +298,23 @@ class _NoteCoverHeaderState extends State<NoteCoverHeader> {
       return hoverable(
         Padding(
           padding: EdgeInsets.fromLTRB(
-            Sp.xl,
+            widget.left,
             MediaQuery.sizeOf(context).width >= Breakpoints.medium
                 ? Sp.xl + Sp.lg
                 : Sp.lg,
-            Sp.lg,
+            widget.right,
             0,
           ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(child: title),
-              const SizedBox(width: Sp.sm),
-              hoverActions,
-            ],
+          child: LayoutBuilder(
+            builder: (context, constraints) => Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: title),
+                const SizedBox(width: Sp.sm),
+                // A narrow pane keeps its width for the title.
+                hoverActions(compact: constraints.maxWidth < 420),
+              ],
+            ),
           ),
         ),
       );
@@ -331,12 +350,15 @@ class _NoteCoverHeaderState extends State<NoteCoverHeader> {
                   top: collapsed ? 0 : Sp.sm,
                   bottom: collapsed ? 0 : null,
                   right: Sp.sm,
-                  child: Center(child: hoverActions),
+                  child: Center(child: hoverActions()),
                 ),
                 Positioned(
-                  left: Sp.lg + Sp.xs,
+                  left: math.max(Sp.sm, widget.left - Sp.lg),
                   // Leave room for the actions on the collapsed bar.
-                  right: collapsed ? 160 : Sp.lg + Sp.xs,
+                  right: math.max(
+                    collapsed ? 160 : Sp.sm,
+                    widget.right - Sp.lg,
+                  ),
                   bottom: collapsed ? Sp.xs : Sp.lg,
                   child: title,
                 ),

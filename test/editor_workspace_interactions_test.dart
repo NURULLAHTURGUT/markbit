@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:markbit/features/templates/templates_page.dart';
 import 'package:markbit/application/persistence_coordinator.dart';
 import 'package:markbit/application/providers.dart';
 import 'package:markbit/application/ui_providers.dart';
@@ -24,7 +25,6 @@ import 'package:markbit/features/notelist/bulk_note_actions.dart';
 import 'package:markbit/features/notelist/note_list_pane.dart';
 import 'package:markbit/features/notelist/notes_overview.dart';
 import 'package:markbit/features/shell/workspace_page.dart';
-import 'package:markbit/features/templates/templates_dialog.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/feature_library.dart';
@@ -309,44 +309,28 @@ void main() {
     });
   }
 
-  testWorkspace('templates dialog requires a name and still creates notes', (
-    tester,
-  ) async {
-    await pump(
-      tester,
-      mode: ViewMode.edit,
-      home: Builder(
-        builder: (context) => Scaffold(
-          body: Column(
-            children: [
-              TextButton(
-                onPressed: () => showTemplatesDialog(context),
-                child: const Text('Templates'),
-              ),
-              const Expanded(child: EditorPane()),
-            ],
-          ),
-        ),
-      ),
-    );
+  testWorkspace('the toolbar inserts a template at the caret', (tester) async {
+    await pump(tester, mode: ViewMode.edit);
     final source = tester.widget<CodeTextEditor>(find.byType(CodeTextEditor));
     source.controller.selection = const TextSelection.collapsed(offset: 7);
-    await tester.tap(find.text('Templates'));
+    await tester.tap(find.byKey(const ValueKey('toolbar-insert')));
     await tester.pumpAndSettle();
-    expect(find.byTooltip('Insert template…'), findsNWidgets(2));
-    await tester.tap(
-      find.descendant(
-        of: find.widgetWithText(DialogListItem, 'Journal'),
-        matching: find.byTooltip('Insert template…'),
-      ),
-    );
+    await tester.tap(find.text('Insert template…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(DialogListItem, 'Journal'));
     await tester.pumpAndSettle();
     expect(source.controller.text, 'Before Daily logafter');
     expect(container.read(openNoteIdProvider), 'a');
+  });
 
-    await tester.tap(find.text('Templates'));
+  testWorkspace('the templates page requires a name and creates notes', (
+    tester,
+  ) async {
+    await pump(tester, mode: ViewMode.edit);
+    container.read(appPageProvider.notifier).show(AppPage.templates);
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('New template'));
+    expect(find.byType(TemplatesPage), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('template-new')));
     await tester.pumpAndSettle();
     final save = find.widgetWithText(FilledButton, 'Save');
     final name = find.widgetWithText(TextField, 'Template name');
@@ -361,6 +345,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Summary'));
     await tester.pumpAndSettle();
+    expect(find.byType(TemplatesPage), findsNothing);
     final created = container.read(openNoteIdProvider);
     expect(created, isNot('a'));
     expect(container.read(noteProvider(created!))?.title, 'New summary');

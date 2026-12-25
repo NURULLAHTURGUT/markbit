@@ -1,8 +1,8 @@
-import '../../core/util/file_dialogs.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' show instantiateImageCodec;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/gestures.dart';
@@ -37,7 +37,11 @@ import 'canvas_painters.dart';
 import 'canvas_properties.dart';
 import 'canvas_sql.dart';
 import 'canvas_templates.dart';
+import 'canvas_text.dart';
+import '../../data/note_image_service.dart';
 import '../notelist/note_drag.dart';
+import '../shell/note_file_drop.dart';
+import '../../core/widgets/kit/text_menu.dart';
 
 part 'canvas_interaction.dart';
 part 'canvas_editor_actions.dart';
@@ -121,10 +125,15 @@ CanvasNode canvasNewNode(
         ? const [Offset(0, .5), Offset(1, .5)]
         : const [],
     style: CanvasStyle(
+      stroke: kind == CanvasKind.text ? CanvasTone.none : CanvasTone.neutral,
+      // There is a separate shape with round corners.
+      rounded: kind != CanvasKind.rectangle && kind != CanvasKind.subprocess,
       fill:
           tone ??
           switch (kind) {
-            CanvasKind.section => CanvasTone.none,
+            CanvasKind.section ||
+            CanvasKind.text ||
+            CanvasKind.image => CanvasTone.none,
             CanvasKind.sticky => CanvasTone.amber,
             CanvasKind.table => CanvasTone.blue,
             _ => CanvasTone.neutral,
@@ -174,6 +183,7 @@ class CanvasEditor extends StatefulWidget {
     this.onPickHeading,
     this.onOpenHeading,
     this.onPreview,
+    this.onFocusMode,
     this.atWindowEdge = false,
     this.readOnly = false,
   });
@@ -190,6 +200,9 @@ class CanvasEditor extends StatefulWidget {
   final CanvasNoteCardContent? Function(String, String)? sectionContent;
   final Future<String?> Function(CanvasNode node)? onPickHeading;
   final void Function(String id, String heading)? onOpenHeading;
+
+  /// The canvas went into or left focus mode, where only the board shows.
+  final ValueChanged<bool>? onFocusMode;
   final bool atWindowEdge, readOnly;
 
   @override
@@ -219,6 +232,28 @@ class _CanvasEditorState extends State<CanvasEditor>
   Offset cursor = Offset.zero;
   Size area = Size.zero;
   Rect? _previousArea;
+
+  /// The view the last fit produced; any other view is the user's own.
+  CanvasViewport? _fitView;
+
+  /// The part of the board that fit showed; null for all of it.
+  Rect? _fitAround;
+
+  /// Whether that fit left room for the open properties panel.
+  bool _fitBeside = false;
+
+  /// The view before the properties panel pushed it aside, and after.
+  (CanvasViewport, CanvasViewport)? _pushed;
+  Timer? _uncovering;
+
+  /// The selection whose colours the selection bar offers.
+  String? _toning;
+
+  /// The selection the properties last described.
+  String _described = '';
+
+  /// Sections closed in the outline.
+  final _closedSections = <String>{};
   String? hovered, editing;
   int? editingRow;
   bool editingType = false;
@@ -306,6 +341,7 @@ class _CanvasEditorState extends State<CanvasEditor>
       HardwareKeyboard.instance.isControlPressed ||
       HardwareKeyboard.instance.isMetaPressed;
   bool get shift => HardwareKeyboard.instance.isShiftPressed;
+  String? get _fontFamily => Theme.of(context).textTheme.bodyMedium?.fontFamily;
 
   void refresh(VoidCallback change) {
     if (mounted) setState(change);
@@ -324,10 +360,17 @@ class _CanvasEditorState extends State<CanvasEditor>
   void initState() {
     super.initState();
     controller.sceneChanges.addListener(_loadAssets);
+    controller.sceneChanges.addListener(_selected);
     controller.flushInline = _flushInline;
     controller.reveal = _reveal;
     inlineFocus.addListener(_inlineBlur);
     _loadAssets();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    controller.useFont(_fontFamily);
   }
 
   @override
@@ -348,14 +391,21 @@ class _CanvasEditorState extends State<CanvasEditor>
       editing = hovered = presenting = null;
       if (zen) previous.exitFocus(notify: false);
       zen = fitted = finding = false;
-      _previousArea = null;
+      _uncovering?.cancel();
+      _previousArea = _fitAround = null;
+      _fitView = null;
+      _pushed = null;
+      _closedSections.clear();
+      controller.useFont(_fontFamily);
       tool = _Tool.select;
       flyout = null;
       previous.sceneChanges.removeListener(_loadAssets);
+      previous.sceneChanges.removeListener(_selected);
       if (oldWidget.controller.flushInline == _flushInline) {
         oldWidget.controller.flushInline = null;
       }
       controller.sceneChanges.addListener(_loadAssets);
+      controller.sceneChanges.addListener(_selected);
       controller.flushInline = _flushInline;
       controller.reveal = _reveal;
       _loadAssets();
@@ -365,6 +415,7 @@ class _CanvasEditorState extends State<CanvasEditor>
   @override
   void dispose() {
     controller.sceneChanges.removeListener(_loadAssets);
+    controller.sceneChanges.removeListener(_selected);
     if (controller.flushInline == _flushInline) controller.flushInline = null;
     if (controller.reveal == _reveal) controller.reveal = null;
     if (zen) controller.exitFocus(notify: false);
@@ -372,6 +423,7 @@ class _CanvasEditorState extends State<CanvasEditor>
       scheduleMicrotask(controller.endGesture);
     }
     inlineFocus.removeListener(_inlineBlur);
+    _uncovering?.cancel();
     _animation.dispose();
     inlineFocus.dispose();
     inline.dispose();
@@ -466,275 +518,284 @@ class _CanvasEditorState extends State<CanvasEditor>
             builder: (context, _) => _header(),
           ),
           Expanded(
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                area = constraints.biggest;
-                if (!fitted && !area.isEmpty) {
-                  _previousArea = _usableArea;
-                  fitted = true;
-                  if (controller.takePendingReveal()) {
-                    _reveal();
-                  } else if (doc.nodes.isNotEmpty &&
-                      (controller.fittedToContent ||
-                          doc.viewport.offset == Offset.zero &&
-                              doc.viewport.zoom == 1)) {
-                    WidgetsBinding.instance.addPostFrameCallback((_) {
-                      if (mounted) _fit(animate: false);
-                    });
-                  }
-                }
-                return ListenableBuilder(
-                  listenable: controller.sceneChanges,
-                  builder: (context, _) {
-                    final scene = _withNoteContent(doc);
-                    final nextArea = _usableArea;
-                    if (nextArea != _previousArea) {
-                      _previousArea = nextArea;
-                      if (controller.fittedToContent &&
-                          !zen &&
-                          doc.nodes.isNotEmpty) {
-                        final current = controller;
-                        WidgetsBinding.instance.addPostFrameCallback((_) {
-                          if (mounted &&
-                              current == controller &&
-                              controller.fittedToContent &&
-                              !zen &&
-                              nextArea == _usableArea &&
-                              drag == null) {
-                            _fit(animate: false);
-                          }
-                        });
-                      }
+            child: _dropZone(
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  area = constraints.biggest;
+                  if (!fitted && !area.isEmpty) {
+                    _previousArea = _fitArea;
+                    fitted = true;
+                    if (controller.takePendingReveal()) {
+                      _reveal();
+                    } else if (doc.nodes.isNotEmpty &&
+                        (controller.fittedToContent ||
+                            doc.viewport.offset == Offset.zero &&
+                                doc.viewport.zoom == 1)) {
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        if (mounted) _fit(animate: false);
+                      });
                     }
-                    final panelWidth = math
-                        .min(254.0, area.width - _leftInset - 24)
-                        .clamp(0.0, 254.0);
-                    final panelTop = _vertical ? 12.0 : 66.0;
-                    final hasRoom =
-                        area.height > panelTop + 145 && panelWidth >= 190;
-                    Widget buildSurface() => Positioned.fill(
-                      child: DragTarget<NoteDragData>(
-                        onWillAcceptWithDetails: (event) =>
-                            writable && widget.noteCardContent != null,
-                        onAcceptWithDetails: (event) => _dropNotes(
-                          event.data.ids,
-                          box!.globalToLocal(event.offset),
-                        ),
-                        builder: (context, candidates, _) => DecoratedBox(
-                          position: DecorationPosition.foreground,
-                          decoration: BoxDecoration(
-                            border: candidates.isEmpty
-                                ? null
-                                : Border.all(color: p.accent, width: 2),
+                  }
+                  return ListenableBuilder(
+                    listenable: controller.sceneChanges,
+                    builder: (context, _) {
+                      final scene = _withNoteContent(doc);
+                      final nextArea = _fitArea;
+                      if (nextArea != _previousArea) {
+                        _previousArea = nextArea;
+                        if (_followsWindow && doc.nodes.isNotEmpty) {
+                          final current = controller;
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (mounted &&
+                                current == controller &&
+                                nextArea == _fitArea &&
+                                drag == null) {
+                              _refit();
+                            }
+                          });
+                        }
+                      }
+                      final panelWidth = math
+                          .min(254.0, area.width - _leftInset - 24)
+                          .clamp(0.0, 254.0);
+                      final panelTop = _vertical ? 12.0 : 66.0;
+                      final hasRoom =
+                          area.height > panelTop + 145 && panelWidth >= 190;
+                      Widget buildSurface() => Positioned.fill(
+                        child: DragTarget<NoteDragData>(
+                          onWillAcceptWithDetails: (event) =>
+                              writable && widget.noteCardContent != null,
+                          onAcceptWithDetails: (event) => _dropNotes(
+                            event.data.ids,
+                            box!.globalToLocal(event.offset),
                           ),
-                          child: DragTarget<CanvasLibraryItem>(
-                            onWillAcceptWithDetails: (_) => writable,
-                            onAcceptWithDetails: (event) => _insertLibrary(
-                              event.data,
-                              box!.globalToLocal(event.offset),
+                          builder: (context, candidates, _) => DecoratedBox(
+                            position: DecorationPosition.foreground,
+                            decoration: BoxDecoration(
+                              border: candidates.isEmpty
+                                  ? null
+                                  : Border.all(color: p.accent, width: 2),
                             ),
-                            builder: (context, _, _) => MouseRegion(
-                              cursor:
-                                  space ||
-                                      tool == _Tool.hand ||
-                                      drag == _DragMode.pan
-                                  ? (drag == _DragMode.pan
-                                        ? SystemMouseCursors.grabbing
-                                        : SystemMouseCursors.grab)
-                                  : tool == _Tool.select
-                                  ? SystemMouseCursors.basic
-                                  : SystemMouseCursors.precise,
-                              onHover: _hover,
-                              onExit: (_) => refresh(() {
-                                hovered = null;
-                                rowHover = null;
-                                tableHover = null;
-                              }),
-                              child: Listener(
-                                key: surface,
-                                behavior: HitTestBehavior.opaque,
-                                onPointerDown: _down,
-                                onPointerMove: _move,
-                                onPointerUp: _up,
-                                onPointerCancel: (_) => _cancel(),
-                                onPointerSignal: _scroll,
-                                onPointerPanZoomStart: _pinchStart,
-                                onPointerPanZoomUpdate: _pinchUpdate,
-                                onPointerPanZoomEnd: (_) {
-                                  pinchView = null;
-                                  pinchOrigin = null;
-                                },
-                                child: RepaintBoundary(
-                                  child: CustomPaint(
-                                    key: const ValueKey('canvas-surface'),
-                                    painter: CanvasScenePainter(
-                                      document: () =>
-                                          scene.copyWith(viewport: view),
-                                      repaint: controller.viewportChanges,
-                                      palette: p,
-                                      grid: showGrid && !zen,
-                                      presentedSection: zen && !finding
-                                          ? scene.byId[presenting]?.rect
-                                          : null,
-                                      assets: assets,
-                                      fontFamily: Theme.of(
-                                        context,
-                                      ).textTheme.bodyMedium?.fontFamily,
-                                      selection: zen && !finding
-                                          ? const {}
-                                          : controller.selection,
-                                      selectedEdge: controller.edgeId,
-                                      hovered: zen ? null : hovered,
-                                      target: target?.node,
-                                      guides: guides,
-                                      marquee:
-                                          drag == _DragMode.marquee &&
-                                              down != null &&
-                                              end != null
-                                          ? Rect.fromPoints(
-                                              view.toWorld(down!),
-                                              view.toWorld(end!),
-                                            )
-                                          : null,
-                                      inProgress: _creationPreview(),
-                                      hideLabel: editingRow == null
-                                          ? editing
-                                          : null,
-                                      hideCell:
-                                          editing != null && editingRow != null
-                                          ? (editing!, editingRow!, editingType)
-                                          : null,
-                                      connecting: _connectorPreview,
+                            child: DragTarget<CanvasLibraryItem>(
+                              onWillAcceptWithDetails: (_) => writable,
+                              onAcceptWithDetails: (event) => _insertLibrary(
+                                event.data,
+                                box!.globalToLocal(event.offset),
+                              ),
+                              builder: (context, _, _) => MouseRegion(
+                                cursor:
+                                    space ||
+                                        tool == _Tool.hand ||
+                                        drag == _DragMode.pan
+                                    ? (drag == _DragMode.pan
+                                          ? SystemMouseCursors.grabbing
+                                          : SystemMouseCursors.grab)
+                                    : tool == _Tool.select
+                                    ? SystemMouseCursors.basic
+                                    : SystemMouseCursors.precise,
+                                onHover: _hover,
+                                onExit: (_) => refresh(() {
+                                  hovered = null;
+                                  rowHover = null;
+                                  tableHover = null;
+                                }),
+                                child: Listener(
+                                  key: surface,
+                                  behavior: HitTestBehavior.opaque,
+                                  onPointerDown: _down,
+                                  onPointerMove: _move,
+                                  onPointerUp: _up,
+                                  onPointerCancel: (_) => _cancel(),
+                                  onPointerSignal: _scroll,
+                                  onPointerPanZoomStart: _pinchStart,
+                                  onPointerPanZoomUpdate: _pinchUpdate,
+                                  onPointerPanZoomEnd: (_) {
+                                    pinchView = null;
+                                    pinchOrigin = null;
+                                  },
+                                  child: RepaintBoundary(
+                                    child: CustomPaint(
+                                      key: const ValueKey('canvas-surface'),
+                                      painter: CanvasScenePainter(
+                                        document: () =>
+                                            scene.copyWith(viewport: view),
+                                        repaint: controller.viewportChanges,
+                                        palette: p,
+                                        grid: showGrid && !zen,
+                                        presentedSection: zen && !finding
+                                            ? scene.byId[presenting]?.rect
+                                            : null,
+                                        assets: assets,
+                                        fontFamily: _fontFamily,
+                                        selection: zen && !finding
+                                            ? const {}
+                                            : controller.selection,
+                                        selectedEdge: controller.edgeId,
+                                        hovered: zen ? null : hovered,
+                                        target: target?.node,
+                                        guides: guides,
+                                        marquee:
+                                            drag == _DragMode.marquee &&
+                                                down != null &&
+                                                end != null
+                                            ? Rect.fromPoints(
+                                                view.toWorld(down!),
+                                                view.toWorld(end!),
+                                              )
+                                            : null,
+                                        inProgress: _creationPreview(),
+                                        hideLabel: editingRow == null
+                                            ? editing
+                                            : null,
+                                        hideCell:
+                                            editing != null &&
+                                                editingRow != null
+                                            ? (
+                                                editing!,
+                                                editingRow!,
+                                                editingType,
+                                              )
+                                            : null,
+                                        connecting: _connectorPreview,
+                                      ),
+                                      child: const SizedBox.expand(),
                                     ),
-                                    child: const SizedBox.expand(),
                                   ),
                                 ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                    );
-                    // World-space previews can depend on the previous pointer
-                    // positions in screen coordinates. Rebuild those while
-                    // drawing; ordinary pan and zoom only repaint the surface.
-                    final hasPreview =
-                        drag == _DragMode.marquee ||
-                        drag == _DragMode.create ||
-                        connecting != null;
-                    final paintedSurface = hasPreview ? null : buildSurface();
-                    final controls = <Widget>[
-                      if (!zen) ...[
-                        if (doc.nodes.isEmpty &&
-                            writable &&
-                            !finding &&
-                            !libraryOpen &&
-                            !outlineOpen &&
-                            tool == _Tool.select &&
-                            drag == null &&
-                            flyout == null)
-                          _startHere(),
-                        Positioned(
-                          left: _vertical ? Sp.md : Sp.sm,
-                          right: _vertical ? null : Sp.sm,
-                          top: Sp.md,
-                          bottom: _vertical ? 60 : null,
-                          child: Align(
-                            alignment: _vertical
-                                ? Alignment.centerLeft
-                                : Alignment.topCenter,
-                            child: _toolbar(),
-                          ),
-                        ),
-                        if (hasRoom && libraryOpen && writable)
+                      );
+                      // World-space previews can depend on the previous pointer
+                      // positions in screen coordinates. Rebuild those while
+                      // drawing; ordinary pan and zoom only repaint the surface.
+                      final hasPreview =
+                          drag == _DragMode.marquee ||
+                          drag == _DragMode.create ||
+                          connecting != null;
+                      final paintedSurface = hasPreview ? null : buildSurface();
+                      final controls = <Widget>[
+                        if (!zen) ...[
+                          if (doc.nodes.isEmpty &&
+                              writable &&
+                              !finding &&
+                              drag != _DragMode.create)
+                            _startHere(),
                           Positioned(
-                            left: _leftInset + 12,
-                            top: panelTop,
-                            bottom: 60,
-                            width: panelWidth,
-                            child: _panel(
-                              CanvasLibrary(
-                                onInsert: (item) {
-                                  _insertLibrary(item, _usableArea.center);
-                                  if (area.width < 650) {
-                                    refresh(() => libraryOpen = false);
-                                  }
-                                },
-                                onClose: () =>
-                                    refresh(() => libraryOpen = false),
-                              ),
+                            left: _vertical ? Sp.md : Sp.sm,
+                            right: _vertical ? null : Sp.sm,
+                            top: Sp.md,
+                            bottom: _vertical ? 60 : null,
+                            child: Align(
+                              alignment: _vertical
+                                  ? Alignment.centerLeft
+                                  : Alignment.topCenter,
+                              child: _toolbar(),
                             ),
                           ),
-                        if (hasRoom && outlineOpen)
-                          Positioned(
-                            left: _leftInset + 12,
-                            top: panelTop,
-                            bottom: 60,
-                            width: panelWidth,
-                            child: _panel(_outline(scene)),
-                          ),
-                        if (hasRoom && _showInspector)
-                          Positioned(
-                            right: Sp.md,
-                            top: panelTop,
-                            bottom: 60,
-                            width: panelWidth,
-                            child: _panel(
-                              CanvasProperties(
-                                controller,
-                                onClose: () =>
-                                    refresh(() => inspectorOpen = false),
+                          if (hasRoom && libraryOpen && writable)
+                            Positioned(
+                              left: _leftInset + 12,
+                              top: panelTop,
+                              bottom: 60,
+                              width: panelWidth,
+                              child: _panel(
+                                CanvasLibrary(
+                                  onInsert: (item) {
+                                    _insertLibrary(item, _usableArea.center);
+                                    if (area.width < 650) {
+                                      refresh(() => libraryOpen = false);
+                                    }
+                                  },
+                                  onClose: () =>
+                                      refresh(() => libraryOpen = false),
+                                ),
                               ),
                             ),
-                          ),
-                      ],
-                      if (finding)
-                        Positioned(
-                          left: _leftInset + Sp.sm,
-                          right: Sp.sm,
-                          top: zen ? 12 : panelTop,
-                          child: Align(
-                            alignment: Alignment.topCenter,
-                            child: _panel(
-                              CanvasFindBar(
-                                key: findBar,
-                                controller: controller,
-                                scene: scene,
-                                onReveal: (bounds) => _fit(around: bounds),
-                                onClose: _closeFind,
+                          if (hasRoom && outlineOpen)
+                            Positioned(
+                              left: _leftInset + 12,
+                              top: panelTop,
+                              bottom: 60,
+                              width: panelWidth,
+                              child: _panel(_outline(scene)),
+                            ),
+                          if (hasRoom && _showInspector)
+                            Positioned(
+                              right: Sp.md,
+                              top: panelTop,
+                              bottom: 60,
+                              width: panelWidth,
+                              child: _panel(
+                                ListenableBuilder(
+                                  listenable: assets,
+                                  builder: (context, _) => CanvasProperties(
+                                    controller,
+                                    onClose: _toggleInspector,
+                                    imageSize: (n) =>
+                                        switch (assets.images[n.image]) {
+                                          final image? => Size(
+                                            image.width.toDouble(),
+                                            image.height.toDouble(),
+                                          ),
+                                          null => null,
+                                        },
+                                  ),
+                                ),
                               ),
                             ),
-                          ),
-                        ),
-                    ];
-                    return ListenableBuilder(
-                      listenable: controller.viewportChanges,
-                      builder: (context, _) => Stack(
-                        clipBehavior: Clip.hardEdge,
-                        children: [
-                          paintedSurface ?? buildSurface(),
-                          if (!zen) ..._handles(),
-                          ?_inlineEditor(),
-                          ...controls,
-                          if (!zen) ...[
-                            ..._bottomControls(),
-                            if (minimap && !_showInspector && area.height > 245)
-                              Positioned(
-                                right: Sp.md,
-                                bottom: 60,
-                                width: math.min(184, area.width * .55),
-                                height: 110,
-                                child: _miniMap(),
-                              ),
-                            ?_selectionBar(),
-                            ?_flyoutPanel(),
-                          ],
                         ],
-                      ),
-                    );
-                  },
-                );
-              },
+                        if (finding)
+                          Positioned(
+                            left: _leftInset + Sp.sm,
+                            right: Sp.sm,
+                            top: zen ? 12 : panelTop,
+                            child: Align(
+                              alignment: Alignment.topCenter,
+                              child: _panel(
+                                CanvasFindBar(
+                                  key: findBar,
+                                  controller: controller,
+                                  scene: scene,
+                                  onReveal: (bounds) => _fit(around: bounds),
+                                  onClose: _closeFind,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ];
+                      return ListenableBuilder(
+                        listenable: controller.viewportChanges,
+                        builder: (context, _) => Stack(
+                          clipBehavior: Clip.hardEdge,
+                          children: [
+                            paintedSurface ?? buildSurface(),
+                            if (!zen) ..._handles(),
+                            ?_inlineEditor(),
+                            ...controls,
+                            if (!zen) ...[
+                              ..._bottomControls(),
+                              if (minimap &&
+                                  !_showInspector &&
+                                  area.height > 245)
+                                Positioned(
+                                  right: Sp.md,
+                                  bottom: 60,
+                                  width: math.min(184, area.width * .55),
+                                  height: 110,
+                                  child: _miniMap(),
+                                ),
+                              ?_selectionBar(),
+                              ?_flyoutPanel(),
+                            ],
+                          ],
+                        ),
+                      );
+                    },
+                  );
+                },
+              ),
             ),
           ),
         ],
@@ -826,7 +887,7 @@ class _CanvasEditorState extends State<CanvasEditor>
                     if ((zen || c.maxWidth >= 430) && !widget.readOnly)
                       AppIconButton(
                         key: const ValueKey('canvas-focus'),
-                        icon: zen ? LucideIcons.minimize : LucideIcons.maximize,
+                        icon: zen ? LucideIcons.shrink : LucideIcons.expand,
                         tooltip: context.tr(
                           zen ? 'Exit focus mode' : 'Focus mode',
                         ),
@@ -936,10 +997,7 @@ class _CanvasEditorState extends State<CanvasEditor>
               icon: LucideIcons.map,
               tooltip: context.tr('Minimap'),
               active: minimap,
-              onPressed: () => refresh(() {
-                minimap = !minimap;
-                if (minimap) inspectorOpen = false;
-              }),
+              onPressed: _toggleMinimap,
             ),
         ],
       ),

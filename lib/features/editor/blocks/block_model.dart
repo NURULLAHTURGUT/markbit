@@ -4,6 +4,7 @@ import '../../../domain/colored_text.dart';
 import '../../../domain/markdown_callout.dart';
 import '../../../domain/markdown_extras.dart';
 import '../../../domain/markdown_utils.dart';
+import '../../../domain/note_tasks.dart' show splitTaskComment;
 import '../table_commands.dart';
 
 part 'block_markdown.dart';
@@ -175,6 +176,7 @@ class Block {
     this.indent = 0,
     this.checked = false,
     this.language = '',
+    this.task = '',
     RichText? text,
     this.table,
     this.source,
@@ -191,6 +193,10 @@ class Block {
   final int indent;
   final bool checked;
   final String language;
+
+  /// The `<!-- task:… -->` comment of a to-do: its date, priority and repeat
+  /// rule. Kept apart from [text], so it is never shown or edited as text.
+  final String task;
   final RichText text;
   final TableData? table;
   final String? source;
@@ -206,6 +212,7 @@ class Block {
     int? indent,
     bool? checked,
     String? language,
+    String? task,
     RichText? text,
     TableData? table,
     String? source,
@@ -219,6 +226,7 @@ class Block {
     indent: indent ?? this.indent,
     checked: checked ?? this.checked,
     language: language ?? this.language,
+    task: task ?? this.task,
     text: text ?? this.text,
     table: table ?? this.table,
     source: source ?? this.source,

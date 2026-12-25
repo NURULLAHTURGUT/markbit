@@ -9,6 +9,7 @@ import '../core/l10n/app_strings.dart';
 import '../data/models/app_settings.dart';
 import '../data/models/library_models.dart';
 import '../data/models/note.dart';
+import '../domain/note_tasks.dart';
 import '../domain/search_query.dart';
 
 import 'providers.dart';
@@ -199,7 +200,69 @@ final aiPanelVisibleProvider =
     NotifierProvider<AiPanelVisibilityNotifier, bool>(
       AiPanelVisibilityNotifier.new,
     );
-final notesOverviewProvider = _toggle(true);
+
+/// True while the main area shows an overview (note cards, the canvas home
+/// or one of the [AppPage]s) rather than the open note.
+class NotesOverviewNotifier extends ToggleNotifier {
+  NotesOverviewNotifier() : super(true);
+
+  @override
+  void set(bool value) {
+    super.set(value);
+    if (!value) ref.read(appPageProvider.notifier)._clear();
+  }
+
+  @override
+  void toggle() => set(!state);
+}
+
+final notesOverviewProvider = NotifierProvider<NotesOverviewNotifier, bool>(
+  NotesOverviewNotifier.new,
+);
+
+/// Tools that fill the main area, next to the note lists.
+enum AppPage { today, tasks, calendar, graph, templates }
+
+/// The page in the main area; null while it shows notes. Opening a note or
+/// picking a note list leaves the page.
+class AppPageNotifier extends Notifier<AppPage?> {
+  @override
+  AppPage? build() => null;
+
+  void show(AppPage page) {
+    if (ref.read(openNoteProvider.exists)) {
+      ref.read(persistenceProvider).flushEditors();
+    }
+    // A new note made from a page belongs to no notebook, tag or status.
+    ref.read(navFilterProvider.notifier).select(const NavFilter.all());
+    ref.read(searchTextProvider.notifier).set('');
+    ref.read(focusModeProvider.notifier).set(false);
+    ref.read(notesOverviewProvider.notifier).set(true);
+    state = page;
+  }
+
+  void _clear() {
+    if (state != null) state = null;
+  }
+}
+
+final appPageProvider = NotifierProvider<AppPageNotifier, AppPage?>(
+  AppPageNotifier.new,
+);
+
+/// Shows what the user chose to start with (Settings → General).
+void showStartView(ProviderContainer container) {
+  switch (container.read(settingsProvider).startView) {
+    case StartView.today:
+      container.read(appPageProvider.notifier).show(AppPage.today);
+    case StartView.lastNote:
+      if (container.read(openNoteIdProvider) != null) {
+        container.read(notesOverviewProvider.notifier).set(false);
+      }
+    case StartView.allNotes:
+      break;
+  }
+}
 
 class AiPanelWidthNotifier extends Notifier<double> {
   @override
@@ -377,7 +440,7 @@ final noteUiProvider =
 
 // ------------------------------------------------------------------ nav filter
 
-enum NavKind { all, trash, notebook, status, tag, recent, starred, canvas }
+enum NavKind { all, trash, notebook, status, tag, starred, canvas }
 
 class NavFilter {
   const NavFilter(this.kind, {this.id, this.status});
@@ -386,7 +449,7 @@ class NavFilter {
   const NavFilter.notebook(String id) : this(NavKind.notebook, id: id);
   const NavFilter.tag(String id) : this(NavKind.tag, id: id);
   const NavFilter.status(NoteStatus s) : this(NavKind.status, status: s);
-  const NavFilter.recent() : this(NavKind.recent);
+
   const NavFilter.canvas() : this(NavKind.canvas);
   const NavFilter.starred() : this(NavKind.starred);
 
@@ -408,7 +471,10 @@ class NavFilter {
 class NavFilterNotifier extends Notifier<NavFilter> {
   @override
   NavFilter build() => const NavFilter.all();
-  void select(NavFilter f) => state = f;
+  void select(NavFilter f) {
+    state = f;
+    ref.read(appPageProvider.notifier)._clear();
+  }
 }
 
 final navFilterProvider = NotifierProvider<NavFilterNotifier, NavFilter>(
@@ -452,7 +518,7 @@ final navTitleProvider = Provider<String>((ref) {
     NavKind.status => nav.status!.label,
     NavKind.tag =>
       '#${ref.watch(libraryProvider.select((l) => tagPathOf(l, nav.id!))) ?? 'tag'}',
-    NavKind.recent => 'Recently opened',
+
     NavKind.starred => 'Starred',
     NavKind.canvas => 'Canvas',
   };
@@ -490,13 +556,6 @@ final visibleNotesProvider = Provider<List<Note>>((ref) {
   final sort = ref.watch(
     settingsProvider.select((s) => (s.sortField, s.sortAscending)),
   );
-  final recent = nav.kind == NavKind.recent
-      ? ref.watch(recentNotesProvider)
-      : const <String>[];
-  // Position in the recent list (first occurrence), looked up per note.
-  final recentRank = {
-    for (var i = recent.length - 1; i >= 0; i--) recent[i]: i,
-  };
 
   Set<String>? notebookScope;
   if (nav.kind == NavKind.notebook && nav.id != null) {
@@ -527,7 +586,7 @@ final visibleNotesProvider = Provider<List<Note>>((ref) {
           notebookScope!.contains(n.notebookId),
     NavKind.status => !n.trashed && n.status == nav.status,
     NavKind.tag => !n.trashed && n.tagIds.any(tagScope!.contains),
-    NavKind.recent => !n.trashed && recentRank.containsKey(n.id),
+
     NavKind.starred => !n.trashed && n.starred,
     NavKind.canvas => !n.trashed && n.kind == NoteKind.canvas,
   };
@@ -547,9 +606,6 @@ final visibleNotesProvider = Provider<List<Note>>((ref) {
   }
 
   int compare(Note x, Note y) {
-    if (nav.kind == NavKind.recent) {
-      return recentRank[x.id]!.compareTo(recentRank[y.id]!);
-    }
     if (nav.kind != NavKind.trash && x.pinned != y.pinned) {
       return x.pinned ? -1 : 1;
     }
@@ -582,7 +638,7 @@ final visibleNotesProvider = Provider<List<Note>>((ref) {
 
   return order.update(
     lib.notes,
-    (nav, sort, recent, lib.notebooks, lib.tags, query, trs('Untitled')),
+    (nav, sort, lib.notebooks, lib.tags, query, trs('Untitled')),
     (note) => score(note) >= 0,
     compare,
   );
@@ -731,6 +787,30 @@ final recentNotesProvider = NotifierProvider<RecentNotesNotifier, List<String>>(
 );
 
 // ---------------------------------------------------------------- counts
+
+/// The current day. The workspace renews it at midnight and when the app
+/// comes back to the front, so nothing keeps showing yesterday.
+final todayProvider = Provider<DateTime>((ref) {
+  final now = DateTime.now();
+  return DateTime(now.year, now.month, now.day);
+});
+
+/// Open tasks in all notes, and those due by the end of today.
+final taskCountsProvider = Provider<({int open, int due})>((ref) {
+  ref.watch(noteVaultProvider);
+  final notes = ref.watch(libraryProvider).notes.values;
+  final library = ref.read(libraryProvider.notifier);
+  final now = ref.watch(todayProvider);
+  var open = 0, due = 0;
+  for (final note in notes) {
+    for (final task in noteTasks(library.readable(note.id) ?? note)) {
+      if (task.done || task.text.isEmpty) continue;
+      open++;
+      if (dueByToday(task, now)) due++;
+    }
+  }
+  return (open: open, due: due);
+});
 
 class SidebarCounts {
   const SidebarCounts({

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart' show md5;
+import 'package:markbit/core/widgets/app_dialog.dart';
 import 'package:markbit/app/app.dart';
 import 'package:markbit/application/library_notifier.dart';
 import 'package:markbit/application/persistence_coordinator.dart';
@@ -453,16 +454,12 @@ void main() {
         container: c,
         child: MaterialApp(
           theme: AppTheme.build(Palettes.light),
-          home: Builder(
-            builder: (context) => TextButton(
-              onPressed: () => showCalendarView(context),
-              child: const Text('open'),
-            ),
+          home: Scaffold(
+            body: AppPageHost(onNavigation: () {}, child: const CalendarView()),
           ),
         ),
       ),
     );
-    await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.byType(CalendarView), findsOneWidget);

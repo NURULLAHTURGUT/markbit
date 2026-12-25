@@ -1,5 +1,7 @@
 # OAuth setup
 
+> **Coming soon:** one-click sign-in with Google and Microsoft is not available yet, and the released apps do not include a client for either. Until then, add Google Calendar with its **Secret iCal address** and Outlook with a **Published ICS link**, or follow the steps below to use your own client.
+
 Google Calendar, Microsoft calendars, and MCP connectors open sign-in in your browser. They use an authorization code with PKCE and return through a local loopback address. Calendar account tokens, CalDAV passwords, and MCP credentials go in the operating system's secure credential store.
 
 ## Google Calendar
@@ -7,7 +9,7 @@ Google Calendar, Microsoft calendars, and MCP connectors open sign-in in your br
 1. Create a Google Cloud project and enable the Google Calendar API. [Google Cloud console](https://console.cloud.google.com/)
 2. In Google Auth Platform, configure Branding, Audience, and Data Access. Use the External audience for personal Google Accounts and add your accounts as test users while the app is in Testing.
 3. Register a **Desktop app** OAuth client and save its client ID and desktop client secret. Markbit uses `http://127.0.0.1:<port>/oauth2/callback` on a dynamically assigned loopback port. [Google desktop OAuth guide](https://developers.google.com/identity/protocols/oauth2/native-app)
-4. In **Settings > Integrations > Google Calendar > Your account**, choose **Use your own OAuth client** and enter the credentials, or use the client configured in the build.
+4. In **Settings > Integrations > Google Calendar > Your account**, choose **Use your own OAuth client** and enter the credentials. This also works in the released apps. In your own build you can configure the client at build time instead.
 
 Sign-in requests `openid`, `email`, and `https://www.googleapis.com/auth/calendar.readonly`. Selecting a writable Google calendar as a task destination prompts for `https://www.googleapis.com/auth/calendar.events` if needed. Include that scope in Data Access if you plan to send tasks. Before distributing a build with a bundled client, check Google's verification requirements for the Calendar scopes. [Google verification guidance](https://support.google.com/cloud/answer/9110914)
 

@@ -26,19 +26,22 @@ import '../../domain/markdown_utils.dart';
 import '../dialogs/dialogs.dart';
 import '../dialogs/note_preview.dart';
 import '../dialogs/import_dialog.dart';
-import '../dialogs/task_dashboard.dart';
-import '../../application/persistence_coordinator.dart';
+
 import '../../core/widgets/app_search_field.dart';
 import 'bulk_note_actions.dart';
 import 'note_drag.dart';
+import 'note_link_row.dart';
 import 'search_filters.dart';
-import 'note_list_pane.dart' show NoteSortMenu;
+import 'note_list_pane.dart' show applyNoteSort, noteSortItems;
 import '../../core/widgets/status_visuals.dart';
 import '../../domain/note_tasks.dart';
 import '../dialogs/searchable_picker.dart';
 import '../../core/widgets/highlighted_text.dart';
+import '../../core/widgets/overflow_row.dart';
 import '../../domain/search_query.dart';
+import '../../core/widgets/kit/button.dart';
 import '../../core/widgets/kit/toggles.dart';
+import '../../core/widgets/kit/text_menu.dart';
 
 part 'status_board.dart';
 
@@ -94,6 +97,77 @@ class _NotesOverviewState extends ConsumerState<NotesOverview> {
     widget.onOpen?.call();
   }
 
+  void _openNote(String id) {
+    ref.read(openNoteProvider.notifier).open(id);
+    widget.onOpen?.call();
+  }
+
+  /// Everything about the list that is not needed all the time, by name.
+  Widget _listMenu({
+    required bool selecting,
+    List<_NotesLayout> layouts = const [],
+  }) {
+    final p = context.palette;
+    return SizedBox.square(
+      dimension: Density.controlSm,
+      child: PopupMenuButton<String>(
+        key: const ValueKey('overview-menu'),
+        borderRadius: BorderRadius.circular(Rad.md),
+        tooltip: context.tr('List options'),
+        position: PopupMenuPosition.under,
+        padding: EdgeInsets.zero,
+        icon: Icon(
+          LucideIcons.ellipsis,
+          size: Density.icon,
+          color: p.textMuted,
+        ),
+        onSelected: (value) {
+          if (applyNoteSort(ref, value)) return;
+          if (value == 'select') {
+            ref.read(noteSelectionProvider.notifier).toggleMode();
+          } else {
+            _changeView(_NotesLayout.values.byName(value));
+          }
+        },
+        itemBuilder: (context) => [
+          for (final layout in layouts)
+            AppMenuItem(
+              value: layout.name,
+              checked: layout == _layout,
+              child: Text(
+                context.tr(switch (layout) {
+                  _NotesLayout.grid => 'Grid view',
+                  _NotesLayout.list => 'List view',
+                  _NotesLayout.board => 'Board view',
+                }),
+              ),
+            ),
+          if (layouts.isNotEmpty) const PopupMenuDivider(),
+          PopupMenuItem(
+            enabled: false,
+            height: Density.controlSm,
+            child: Text(
+              context.tr('Sort'),
+              style: TextStyle(
+                color: p.textFaint,
+                fontSize: Fs.caption,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+          ...noteSortItems(context, ref.read(settingsProvider)),
+          const PopupMenuDivider(),
+          AppMenuItem(
+            value: 'select',
+            child: Text(
+              context.tr(selecting ? 'Cancel selection' : 'Select notes'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _emptyTrash() async {
     final count = ref
         .read(libraryProvider)
@@ -132,7 +206,8 @@ class _NotesOverviewState extends ConsumerState<NotesOverview> {
     final allowBoard = !trash && nav.kind != NavKind.status;
     final board = allowBoard && _layout == _NotesLayout.board;
     final selecting = ref.watch(noteSelectionProvider).enabled;
-    final trashCount = ref.watch(sidebarCountsProvider).trash;
+    final counts = ref.watch(sidebarCountsProvider);
+    final trashCount = counts.trash;
     final query = ref.watch(searchTextProvider);
     if (_search.text != query &&
         !ref.read(searchTextProvider.notifier).pending) {
@@ -152,6 +227,8 @@ class _NotesOverviewState extends ConsumerState<NotesOverview> {
         .toList();
     final title = context.tr(ref.watch(navTitleProvider));
     final filtering = query.trim().isNotEmpty || _status != null || _pinned;
+    // Nothing to search or filter in an empty list.
+    final empty = notes.isEmpty && !filtering && _search.text.isEmpty;
     return ColoredBox(
       color: backdropShowsBehind(ref, noteOpen: true)
           ? Colors.transparent
@@ -167,169 +244,158 @@ class _NotesOverviewState extends ConsumerState<NotesOverview> {
               ),
               padding: const EdgeInsets.symmetric(horizontal: Sp.md),
               child: LayoutBuilder(
-                builder: (context, headerConstraints) => Row(
-                  children: [
-                    AppIconButton(
-                      icon: LucideIcons.panelLeft,
-                      onPressed: widget.onNavigation,
-                      tooltip: context.tr('Toggle sidebar'),
-                    ),
-                    const SizedBox(width: Sp.xs),
-                    Expanded(
-                      child: Row(
-                        children: [
-                          Flexible(
-                            child: Text(
-                              title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: Fs.body,
-                                fontWeight: FontWeight.w600,
+                builder: (context, headerConstraints) {
+                  // The window's own buttons take part of the header.
+                  final room =
+                      headerConstraints.maxWidth - WindowFrame.captionWidth;
+                  final narrow = room < 440;
+                  // The list menu offers the layouts where even their icons
+                  // would push the title out.
+                  final tight = room < 300;
+                  return Row(
+                    children: [
+                      AppIconButton(
+                        icon: LucideIcons.panelLeft,
+                        onPressed: widget.onNavigation,
+                        tooltip: context.tr('Toggle sidebar'),
+                      ),
+                      const SizedBox(width: Sp.xs),
+                      Expanded(
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.baseline,
+                          textBaseline: TextBaseline.alphabetic,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: Fs.body,
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
                             ),
-                          ),
-                          const SizedBox(width: Sp.sm),
-                          Text(
-                            '${notes.length}',
-                            key: const ValueKey('overview-count'),
-                            style: TextStyle(
-                              color: p.textFaint,
-                              fontSize: Fs.small,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
+                            if (!narrow) ...[
+                              const SizedBox(width: Sp.sm),
+                              Text(
+                                '${notes.length}',
+                                key: const ValueKey('overview-count'),
+                                style: TextStyle(
+                                  color: p.textFaint,
+                                  fontSize: Fs.small,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: Sp.xs),
+                      if (!tight)
+                        SegmentedControl<_NotesLayout>(
+                          selected: !allowBoard && _layout == _NotesLayout.board
+                              ? _NotesLayout.grid
+                              : _layout,
+                          onChanged: _changeView,
+                          segments: [
+                            Segment(
+                              value: _NotesLayout.grid,
+                              icon: LucideIcons.layoutGrid,
+                              tooltip: context.tr('Grid view'),
                             ),
+                            Segment(
+                              value: _NotesLayout.list,
+                              icon: LucideIcons.rows3,
+                              tooltip: context.tr('List view'),
+                            ),
+                            if (allowBoard)
+                              Segment(
+                                value: _NotesLayout.board,
+                                icon: LucideIcons.columns3,
+                                tooltip: context.tr('Board view'),
+                              ),
+                          ],
+                        ),
+                      if (narrow)
+                        const SizedBox(width: Sp.xs)
+                      else
+                        SizedBox(
+                          height: Sp.lg,
+                          child: VerticalDivider(
+                            width: Sp.md,
+                            color: p.separator,
                           ),
+                        ),
+                      _listMenu(
+                        selecting: selecting,
+                        layouts: [
+                          if (tight)
+                            for (final layout in _NotesLayout.values)
+                              if (allowBoard || layout != _NotesLayout.board)
+                                layout,
                         ],
                       ),
-                    ),
-                    SegmentedControl<_NotesLayout>(
-                      selected: !allowBoard && _layout == _NotesLayout.board
-                          ? _NotesLayout.grid
-                          : _layout,
-                      onChanged: _changeView,
-                      segments: [
-                        Segment(
-                          value: _NotesLayout.grid,
-                          icon: LucideIcons.layoutGrid,
-                          tooltip: context.tr('Grid view'),
-                        ),
-                        Segment(
-                          value: _NotesLayout.list,
-                          icon: LucideIcons.rows3,
-                          tooltip: context.tr('List view'),
-                        ),
-                        if (allowBoard)
-                          Segment(
-                            value: _NotesLayout.board,
-                            icon: LucideIcons.columns3,
-                            tooltip: context.tr('Board view'),
-                          ),
-                      ],
-                    ),
-                    SizedBox(
-                      height: Sp.lg,
-                      child: VerticalDivider(width: Sp.md, color: p.separator),
-                    ),
-                    if (headerConstraints.maxWidth >= 580 &&
-                        nav.kind != NavKind.recent)
-                      NoteSortMenu(settings: ref.watch(settingsProvider)),
-                    if (!trash)
-                      PopupMenuButton<String>(
-                        borderRadius: BorderRadius.circular(Rad.md),
-                        tooltip: context.tr('Import files'),
-                        position: PopupMenuPosition.under,
-                        child: MouseRegion(
-                          cursor: SystemMouseCursors.click,
-                          child: SizedBox(
-                            width: Density.controlSm,
-                            height: Density.controlSm,
-                            child: Icon(
+                      SizedBox(width: narrow ? Sp.xs : Sp.sm),
+                      if (!trash) ...[
+                        if (room >= 600)
+                          OutlinedButton.icon(
+                            key: const ValueKey('overview-import'),
+                            onPressed: () => showImportSourcePicker(context),
+                            icon: const Icon(
                               LucideIcons.download,
                               size: Density.icon,
-                              color: p.textMuted,
                             ),
+                            label: Text(context.tr('Import')),
+                          )
+                        else
+                          AppIconButton(
+                            key: const ValueKey('overview-import'),
+                            icon: LucideIcons.download,
+                            tooltip: context.tr('Import notes'),
+                            onPressed: () => showImportSourcePicker(context),
+                          ),
+                        const SizedBox(width: Sp.sm),
+                      ],
+                      if (narrow)
+                        AppButton(
+                          variant: trash
+                              ? AppButtonVariant.danger
+                              : AppButtonVariant.primary,
+                          leadingIcon: trash
+                              ? LucideIcons.trash2
+                              : LucideIcons.squarePen,
+                          tooltip: context.tr(
+                            trash ? 'Empty trash' : 'New note',
+                          ),
+                          onPressed: trash
+                              ? (trashCount == 0 ? null : _emptyTrash)
+                              : _newNote,
+                        )
+                      else
+                        FilledButton.icon(
+                          onPressed: trash
+                              ? (trashCount == 0 ? null : _emptyTrash)
+                              : _newNote,
+                          style: trash
+                              ? FilledButton.styleFrom(
+                                  backgroundColor: p.danger,
+                                )
+                              : null,
+                          icon: Icon(
+                            trash ? LucideIcons.trash2 : LucideIcons.squarePen,
+                            size: 16,
+                          ),
+                          label: Text(
+                            context.tr(trash ? 'Empty trash' : 'New note'),
                           ),
                         ),
-                        onSelected: (value) => value == 'select'
-                            ? ref
-                                  .read(noteSelectionProvider.notifier)
-                                  .toggleMode()
-                            : value == 'other'
-                            ? showImportSourcePicker(context)
-                            : showImportDialog(
-                                context,
-                                folder: value == 'folder',
-                              ),
-                        itemBuilder: (_) => [
-                          AppMenuItem(
-                            value: 'files',
-                            child: Text(context.tr('Import files')),
-                          ),
-                          AppMenuItem(
-                            value: 'folder',
-                            child: Text(context.tr('Import from folder…')),
-                          ),
-                          AppMenuItem(
-                            value: 'other',
-                            child: Text(
-                              context.tr(
-                                'Import from Obsidian, Notion, Evernote, Joplin…',
-                              ),
-                            ),
-                          ),
-                          AppMenuItem(
-                            value: 'select',
-                            child: Text(
-                              context.tr(
-                                selecting ? 'Cancel selection' : 'Select notes',
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    if (!trash && headerConstraints.maxWidth >= 420)
-                      AppIconButton(
-                        tooltip: context.tr('Tasks'),
-                        icon: LucideIcons.listChecks,
-                        onPressed: () {
-                          ref.read(persistenceProvider).flushEditors();
-                          showTaskDashboard(context);
-                        },
-                      ),
-                    if (trash || headerConstraints.maxWidth >= 600)
-                      AppIconButton(
-                        tooltip: context.tr(
-                          selecting ? 'Cancel selection' : 'Select notes',
-                        ),
-                        icon: LucideIcons.circleCheck,
-                        active: selecting,
-                        onPressed: () => ref
-                            .read(noteSelectionProvider.notifier)
-                            .toggleMode(),
-                      ),
-                    const SizedBox(width: Sp.sm),
-                    FilledButton.icon(
-                      onPressed: trash
-                          ? (trashCount == 0 ? null : _emptyTrash)
-                          : _newNote,
-                      style: trash
-                          ? FilledButton.styleFrom(backgroundColor: p.danger)
-                          : null,
-                      icon: Icon(
-                        trash ? LucideIcons.trash2 : LucideIcons.squarePen,
-                        size: 16,
-                      ),
-                      label: headerConstraints.maxWidth < 450
-                          ? const SizedBox.shrink()
-                          : Text(
-                              context.tr(trash ? 'Empty trash' : 'New note'),
-                            ),
-                    ),
-                    const CaptionSpace(),
-                  ],
-                ),
+                      const CaptionSpace(),
+                    ],
+                  );
+                },
               ),
             ),
           ),
@@ -348,145 +414,167 @@ class _NotesOverviewState extends ConsumerState<NotesOverview> {
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Padding(
-                          padding: EdgeInsets.fromLTRB(
-                            gutter,
-                            Sp.lg,
-                            gutter,
-                            Sp.lg,
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Wrap(
-                                spacing: Sp.sm,
-                                runSpacing: Sp.sm,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                children: [
-                                  SizedBox(
-                                    width: available >= 680
-                                        ? (available - 432).clamp(224.0, 480.0)
-                                        : available.clamp(0.0, 480.0),
-                                    child: AppSearchField(
-                                      primary: true,
-                                      hint: context.tr('Search your notes'),
-                                      controller: _search,
-                                      focusNode: ref.watch(filterFocusProvider),
-                                      onChanged: ref
-                                          .read(searchTextProvider.notifier)
-                                          .debounce,
-                                      trailing: SearchFilters(
+                        if (!empty || board)
+                          Padding(
+                            padding: EdgeInsets.fromLTRB(
+                              gutter,
+                              Sp.lg,
+                              gutter,
+                              Sp.lg,
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Wrap(
+                                  spacing: Sp.sm,
+                                  runSpacing: Sp.sm,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    SizedBox(
+                                      width: available >= 680
+                                          ? (available - 432).clamp(
+                                              224.0,
+                                              480.0,
+                                            )
+                                          : available.clamp(0.0, 480.0),
+                                      child: AppSearchField(
+                                        primary: true,
+                                        hint: context.tr('Search your notes'),
                                         controller: _search,
-                                        focus: ref.watch(filterFocusProvider),
+                                        focusNode: ref.watch(
+                                          filterFocusProvider,
+                                        ),
                                         onChanged: ref
                                             .read(searchTextProvider.notifier)
-                                            .set,
+                                            .debounce,
+                                        trailing: SearchFilters(
+                                          controller: _search,
+                                          focus: ref.watch(filterFocusProvider),
+                                          onChanged: ref
+                                              .read(searchTextProvider.notifier)
+                                              .set,
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                  if (!trash)
-                                    SingleChildScrollView(
-                                      scrollDirection: Axis.horizontal,
-                                      child: Row(
-                                        spacing: Sp.sm,
-                                        children: [
-                                          if (!board)
-                                            SegmentedControl<NoteStatus?>(
-                                              selected: _status,
-                                              onChanged: (status) => setState(
-                                                () => _status = status,
-                                              ),
-                                              segments: [
-                                                for (final status in [
-                                                  null,
-                                                  ...NoteStatus.values.where(
-                                                    (s) => s != NoteStatus.none,
-                                                  ),
-                                                ])
-                                                  Segment(
-                                                    value: status,
-                                                    label: context.tr(
-                                                      status?.label ?? 'All',
-                                                    ),
-                                                  ),
-                                              ],
-                                            ),
-                                          Semantics(
-                                            toggled: _pinned,
-                                            child: TextButton.icon(
-                                              style: TextButton.styleFrom(
-                                                foregroundColor: _pinned
-                                                    ? p.text
-                                                    : p.textMuted,
-                                                backgroundColor: _pinned
-                                                    ? p.elevated
-                                                    : Colors.transparent,
-                                              ),
-                                              icon: const Icon(
-                                                LucideIcons.pin,
-                                                size: Density.iconSm,
-                                              ),
-                                              label: Text(context.tr('Pinned')),
-                                              onPressed: () => setState(
-                                                () => _pinned = !_pinned,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  if (filtering || nav.kind != NavKind.all)
-                                    ActionChip(
-                                      mouseCursor:
-                                          WidgetStateMouseCursor.clickable,
-                                      avatar: const Icon(
-                                        LucideIcons.bookmarkPlus,
-                                        size: 16,
-                                      ),
-                                      label: Text(context.tr('Save search')),
-                                      onPressed: () async {
-                                        final name = await promptText(
-                                          context,
-                                          title: context.tr('Save search'),
-                                          hint: context.tr('Collection name'),
-                                        );
-                                        if (name != null && mounted) {
-                                          ref
-                                              .read(
-                                                collectionsProvider.notifier,
-                                              )
-                                              .save(
-                                                SavedCollection(
-                                                  newId(),
-                                                  name,
-                                                  [
-                                                    query,
-                                                    if (_status != null ||
-                                                        nav.kind ==
-                                                            NavKind.status)
-                                                      'status:${(_status ?? nav.status)!.name}',
-                                                    if (_pinned) 'is:pinned',
-                                                  ].join(' ').trim(),
-                                                  scope: nav.kind.name,
-                                                  scopeId: nav.id,
-                                                  scopeStatus: nav.status?.name,
+                                    if (!trash)
+                                      SingleChildScrollView(
+                                        scrollDirection: Axis.horizontal,
+                                        child: Row(
+                                          spacing: Sp.sm,
+                                          children: [
+                                            if (!board)
+                                              SegmentedControl<NoteStatus?>(
+                                                selected: _status,
+                                                onChanged: (status) => setState(
+                                                  () => _status = status,
                                                 ),
-                                              );
-                                        }
-                                      },
-                                    ),
-                                  if (filtering)
-                                    ActionChip(
-                                      mouseCursor:
-                                          WidgetStateMouseCursor.clickable,
-                                      label: Text(context.tr('Clear filters')),
-                                      onPressed: _clearFilters,
-                                    ),
-                                ],
-                              ),
-                            ],
+                                                segments: [
+                                                  for (final status in [
+                                                    null,
+                                                    ...NoteStatus.values.where(
+                                                      (s) =>
+                                                          s != NoteStatus.none,
+                                                    ),
+                                                  ])
+                                                    Segment(
+                                                      value: status,
+                                                      label: context.tr(
+                                                        status?.label ?? 'All',
+                                                      ),
+                                                    ),
+                                                ],
+                                              ),
+                                            if (available < 560)
+                                              AppIconButton(
+                                                icon: LucideIcons.pin,
+                                                tooltip: context.tr('Pinned'),
+                                                active: _pinned,
+                                                onPressed: () => setState(
+                                                  () => _pinned = !_pinned,
+                                                ),
+                                              )
+                                            else
+                                              Semantics(
+                                                toggled: _pinned,
+                                                child: TextButton.icon(
+                                                  style: TextButton.styleFrom(
+                                                    foregroundColor: _pinned
+                                                        ? p.text
+                                                        : p.textMuted,
+                                                    backgroundColor: _pinned
+                                                        ? p.elevated
+                                                        : Colors.transparent,
+                                                  ),
+                                                  icon: const Icon(
+                                                    LucideIcons.pin,
+                                                    size: Density.iconSm,
+                                                  ),
+                                                  label: Text(
+                                                    context.tr('Pinned'),
+                                                  ),
+                                                  onPressed: () => setState(
+                                                    () => _pinned = !_pinned,
+                                                  ),
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                    if (filtering)
+                                      ActionChip(
+                                        mouseCursor:
+                                            WidgetStateMouseCursor.clickable,
+                                        avatar: const Icon(
+                                          LucideIcons.bookmarkPlus,
+                                          size: 16,
+                                        ),
+                                        label: Text(context.tr('Save search')),
+                                        onPressed: () async {
+                                          final name = await promptText(
+                                            context,
+                                            title: context.tr('Save search'),
+                                            hint: context.tr('Collection name'),
+                                          );
+                                          if (name != null && mounted) {
+                                            ref
+                                                .read(
+                                                  collectionsProvider.notifier,
+                                                )
+                                                .save(
+                                                  SavedCollection(
+                                                    newId(),
+                                                    name,
+                                                    [
+                                                      query,
+                                                      if (_status != null ||
+                                                          nav.kind ==
+                                                              NavKind.status)
+                                                        'status:${(_status ?? nav.status)!.name}',
+                                                      if (_pinned) 'is:pinned',
+                                                    ].join(' ').trim(),
+                                                    scope: nav.kind.name,
+                                                    scopeId: nav.id,
+                                                    scopeStatus:
+                                                        nav.status?.name,
+                                                  ),
+                                                );
+                                          }
+                                        },
+                                      ),
+                                    if (filtering)
+                                      ActionChip(
+                                        mouseCursor:
+                                            WidgetStateMouseCursor.clickable,
+                                        label: Text(
+                                          context.tr('Clear filters'),
+                                        ),
+                                        onPressed: _clearFilters,
+                                      ),
+                                  ],
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
                         Expanded(
                           child: board && (notes.isNotEmpty || !filtering)
                               ? _StatusBoard(
@@ -497,7 +585,11 @@ class _NotesOverviewState extends ConsumerState<NotesOverview> {
                                   onOpen: widget.onOpen,
                                 )
                               : notes.isEmpty
-                              ? _buildEmpty(nav.kind, filtering)
+                              ? _buildEmpty(
+                                  nav.kind,
+                                  filtering,
+                                  firstNote: counts.all == 0,
+                                )
                               : _buildNotes(notes, available, gutter),
                         ),
                       ],
@@ -516,8 +608,17 @@ class _NotesOverviewState extends ConsumerState<NotesOverview> {
     );
   }
 
-  Widget _buildEmpty(NavKind kind, bool filtering) {
+  Widget _buildEmpty(NavKind kind, bool filtering, {required bool firstNote}) {
     final p = context.palette;
+    final suggest =
+        !filtering && kind != NavKind.trash && kind != NavKind.starred;
+    final library = ref.read(libraryProvider);
+    final recent = !suggest
+        ? const <Note>[]
+        : [
+            for (final id in ref.watch(recentNotesProvider))
+              if (library.notes[id] case final note? when !note.trashed) note,
+          ].take(4).toList();
     final (title, description) = switch (kind) {
       _ when filtering => (
         'No notes match your filter',
@@ -539,16 +640,7 @@ class _NotesOverviewState extends ConsumerState<NotesOverview> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              width: 72,
-              height: 72,
-              decoration: Squircle.decoration(Rad.lg, color: p.fill),
-              child: Icon(
-                LucideIcons.notebookText,
-                color: p.textFaint,
-                size: 48,
-              ),
-            ),
+            Icon(LucideIcons.notebookText, color: p.textFaint, size: 32),
             const SizedBox(height: Sp.md),
             Text(
               context.tr(title),
@@ -565,20 +657,13 @@ class _NotesOverviewState extends ConsumerState<NotesOverview> {
               textAlign: TextAlign.center,
               style: TextStyle(color: p.textMuted, fontSize: Fs.small),
             ),
-            if (filtering ||
-                kind != NavKind.trash && kind != NavKind.starred) ...[
+            if (filtering || suggest) ...[
               const SizedBox(height: Sp.lg),
               Wrap(
                 alignment: WrapAlignment.center,
                 spacing: Sp.sm,
                 runSpacing: Sp.sm,
                 children: [
-                  if (!filtering)
-                    OutlinedButton.icon(
-                      onPressed: () => showImportDialog(context),
-                      icon: const Icon(LucideIcons.download),
-                      label: Text(context.tr('Import files')),
-                    ),
                   FilledButton.icon(
                     onPressed: filtering ? _clearFilters : _newNote,
                     icon: Icon(
@@ -586,11 +671,66 @@ class _NotesOverviewState extends ConsumerState<NotesOverview> {
                     ),
                     label: Text(
                       context.tr(
-                        filtering ? 'Clear filters' : 'Create your first note',
+                        filtering
+                            ? 'Clear filters'
+                            : firstNote
+                            ? 'Create your first note'
+                            : 'New note',
                       ),
                     ),
                   ),
+                  if (suggest) ...[
+                    OutlinedButton.icon(
+                      onPressed: () => _openNote(
+                        ref.read(libraryProvider.notifier).dailyNote().id,
+                      ),
+                      icon: const Icon(LucideIcons.calendarDays),
+                      label: Text(context.tr('Daily note')),
+                    ),
+                    if (library.templates.isNotEmpty)
+                      OutlinedButton.icon(
+                        onPressed: () => ref
+                            .read(appPageProvider.notifier)
+                            .show(AppPage.templates),
+                        icon: const Icon(LucideIcons.layoutTemplate),
+                        label: Text(context.tr('From a template')),
+                      ),
+                    OutlinedButton.icon(
+                      onPressed: () => showImportSourcePicker(context),
+                      icon: const Icon(LucideIcons.download),
+                      label: Text(context.tr('Import notes')),
+                    ),
+                  ],
                 ],
+              ),
+            ],
+            if (recent.isNotEmpty) ...[
+              const SizedBox(height: Sp.xl),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        Sp.md,
+                        0,
+                        Sp.md,
+                        Sp.xs,
+                      ),
+                      child: Text(
+                        context.tr('Recently opened'),
+                        style: TextStyle(
+                          color: p.textFaint,
+                          fontSize: Fs.caption,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                    for (final note in recent)
+                      NoteLinkRow(note: note, onTap: () => _openNote(note.id)),
+                  ],
+                ),
               ),
             ],
           ],
@@ -700,7 +840,7 @@ class _OverviewTableColumns extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    return DefaultTextStyle(
+    return DefaultTextStyle.merge(
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: TextStyle(color: p.textMuted, fontSize: Fs.caption),
@@ -883,7 +1023,7 @@ class _NoteCardState extends ConsumerState<_NoteCard> {
               Flexible(
                 child: Text(
                   context.tr(label),
-                  style: danger ? TextStyle(color: p.danger) : null,
+                  style: danger ? TextStyle(color: p.dangerText) : null,
                 ),
               ),
             ],
@@ -996,15 +1136,6 @@ class _NoteCardState extends ConsumerState<_NoteCard> {
                     style: metaStyle,
                   ),
                 ),
-                if (!widget.board && note.status != NoteStatus.none)
-                  Tooltip(
-                    message: context.tr(note.status.label),
-                    child: Icon(visual.icon, size: 15, color: visual.color),
-                  ),
-                if (note.starred) ...[
-                  const SizedBox(width: 6),
-                  Icon(LucideIcons.star, size: 14, color: p.warning),
-                ],
                 if (!selection.enabled &&
                     !note.trashed &&
                     !note.isLocked &&
@@ -1022,6 +1153,11 @@ class _NoteCardState extends ConsumerState<_NoteCard> {
                     ),
                   ),
                 fadingMenu,
+                // Last, so no gap shows next to it while the menu is hidden.
+                if (note.starred) ...[
+                  const SizedBox(width: Sp.xs),
+                  Icon(LucideIcons.star, size: 14, color: p.warning),
+                ],
               ],
             ),
           ),
@@ -1078,41 +1214,33 @@ class _NoteCardState extends ConsumerState<_NoteCard> {
               ),
             ),
           const SizedBox(height: Sp.xs),
-          Padding(
-            padding: EdgeInsets.only(right: hasCover ? 0 : 6),
-            child: Row(
+          LayoutBuilder(
+            builder: (context, box) => Row(
               children: [
-                if (tags.isNotEmpty)
-                  Expanded(
-                    child: Row(
-                      children: [
-                        for (final tag in tags.take(2))
-                          Flexible(
-                            child: Padding(
-                              padding: const EdgeInsets.only(right: 6),
-                              child: TagChip(
-                                label: tag.name,
-                                color: Color(tag.colorValue),
-                                icon: tag.icon,
-                              ),
-                            ),
-                          ),
-                        if (tags.length > 2)
-                          Text('+${tags.length - 2}', style: metaStyle),
-                      ],
-                    ),
+                Expanded(
+                  child: OverflowRow(
+                    style: metaStyle,
+                    children: [
+                      if (!widget.board && note.status != NoteStatus.none)
+                        StatusChip(note.status),
+                      for (final tag in tags)
+                        TagChip(
+                          label: tag.name,
+                          color: Color(tag.colorValue),
+                          icon: tag.icon,
+                        ),
+                    ],
                   ),
-                if (tags.isNotEmpty) const SizedBox(width: Sp.sm),
-                Flexible(
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: Text(
-                      countdown ?? timeAgo(note.updatedAt),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: metaStyle.copyWith(
-                        color: countdown != null ? p.danger : p.textMuted,
-                      ),
+                ),
+                const SizedBox(width: Sp.sm),
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: box.maxWidth * .6),
+                  child: Text(
+                    countdown ?? timeAgo(note.updatedAt),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: metaStyle.copyWith(
+                      color: countdown != null ? p.danger : p.textMuted,
                     ),
                   ),
                 ),
@@ -1166,11 +1294,21 @@ class _NoteCardState extends ConsumerState<_NoteCard> {
                         ],
                       ),
                       notebook: Text(notebookName),
-                      status: Text(
-                        note.status == NoteStatus.none
-                            ? ''
-                            : context.tr(note.status.label),
-                      ),
+                      status: note.status == NoteStatus.none
+                          ? const SizedBox.shrink()
+                          : Row(
+                              spacing: Sp.xs + 2,
+                              children: [
+                                Icon(
+                                  visual.icon,
+                                  size: 13,
+                                  color: visual.color,
+                                ),
+                                Flexible(
+                                  child: Text(context.tr(note.status.label)),
+                                ),
+                              ],
+                            ),
                       updated: Text(countdown ?? timeAgo(note.updatedAt)),
                       menu: fadingMenu,
                     ),

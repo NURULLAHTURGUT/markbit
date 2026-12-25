@@ -19,6 +19,7 @@ import '../../../data/mcp/mcp_client.dart';
 import '../../../data/mcp/mcp_connectors.dart';
 import 'mcp_brand.dart';
 import 'mcp_strings.dart';
+import '../../../core/widgets/kit/text_menu.dart';
 
 class McpDetail extends ConsumerStatefulWidget {
   const McpDetail({super.key, this.server});
@@ -282,6 +283,7 @@ class _McpDetailState extends ConsumerState<McpDetail> {
               ),
             if (!connection.server.isPublic)
               TextFormField(
+                contextMenuBuilder: fieldMenu,
                 key: ValueKey(connection.tools),
                 initialValue: connection.label,
                 onChanged: (value) => _label = value,
@@ -314,6 +316,7 @@ class _McpDetailState extends ConsumerState<McpDetail> {
               ),
             if (custom && server == null)
               TextField(
+                contextMenuBuilder: fieldMenu,
                 key: const ValueKey('mcp-url'),
                 controller: _url,
                 enabled: !_busy,
@@ -345,6 +348,7 @@ class _McpDetailState extends ConsumerState<McpDetail> {
               ),
             if (custom || _showToken)
               TextField(
+                contextMenuBuilder: fieldMenu,
                 key: const ValueKey('mcp-token'),
                 controller: _token,
                 enabled: !_busy,
@@ -396,6 +400,7 @@ class _McpDetailState extends ConsumerState<McpDetail> {
               connection != null &&
               connection.tools.length > 7)
             TextField(
+              contextMenuBuilder: fieldMenu,
               decoration: InputDecoration(
                 prefixIcon: const Icon(LucideIcons.search, size: 16),
                 hintText: context.tr('Search'),

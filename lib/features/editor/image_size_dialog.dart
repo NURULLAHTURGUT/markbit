@@ -12,6 +12,7 @@ import '../../core/widgets/app_icon_button.dart';
 import '../../data/note_images.dart';
 import '../../core/widgets/kit/modal.dart';
 import '../../core/widgets/kit/toggles.dart';
+import '../../core/widgets/kit/text_menu.dart';
 
 Future<ImageOptions?> showImageSizeDialog(
   BuildContext context, {
@@ -251,7 +252,7 @@ class _ImageSizeDialogState extends State<_ImageSizeDialog> {
     );
     final remove = TextButton.icon(
       style: TextButton.styleFrom(
-        foregroundColor: p.danger,
+        foregroundColor: p.dangerText,
         enabledMouseCursor: SystemMouseCursors.click,
         minimumSize: const Size(0, 36),
         padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -285,19 +286,7 @@ class _ImageSizeDialogState extends State<_ImageSizeDialog> {
               padding: const EdgeInsets.fromLTRB(24, 18, 16, 16),
               child: Row(
                 children: [
-                  Container(
-                    width: 34,
-                    height: 34,
-                    decoration: BoxDecoration(
-                      color: p.accent.withValues(alpha: .10),
-                      borderRadius: BorderRadius.circular(Rad.md),
-                    ),
-                    child: Icon(
-                      LucideIcons.settings,
-                      size: 18,
-                      color: p.accent,
-                    ),
-                  ),
+                  Icon(LucideIcons.settings, size: 18, color: p.iconSecondary),
                   const SizedBox(width: Sp.md),
                   Expanded(
                     child: Text(
@@ -344,6 +333,7 @@ class _ImageSizeDialogState extends State<_ImageSizeDialog> {
                         SizedBox(
                           width: 120,
                           child: TextField(
+                            contextMenuBuilder: fieldMenu,
                             key: const ValueKey('image-width'),
                             controller: _width,
                             keyboardType: TextInputType.number,
@@ -360,6 +350,7 @@ class _ImageSizeDialogState extends State<_ImageSizeDialog> {
                         SizedBox(
                           width: 120,
                           child: TextField(
+                            contextMenuBuilder: fieldMenu,
                             key: const ValueKey('image-height'),
                             controller: _height,
                             keyboardType: TextInputType.number,
@@ -426,6 +417,7 @@ class _ImageSizeDialogState extends State<_ImageSizeDialog> {
                     ),
                     const SizedBox(height: Sp.sm),
                     TextField(
+                      contextMenuBuilder: fieldMenu,
                       key: const ValueKey('image-caption'),
                       controller: caption,
                       maxLength: 160,

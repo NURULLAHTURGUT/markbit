@@ -16,6 +16,7 @@ import 'canvas_controller.dart';
 import 'canvas_library.dart';
 import 'canvas_model.dart';
 import 'canvas_painters.dart';
+import '../../core/widgets/kit/text_menu.dart';
 
 const canvasToneLabels = [
   'None',
@@ -39,16 +40,29 @@ const canvasAlignLabels = [
 ];
 
 class CanvasProperties extends StatelessWidget {
-  const CanvasProperties(this.controller, {super.key, required this.onClose});
+  const CanvasProperties(
+    this.controller, {
+    super.key,
+    required this.onClose,
+    this.imageSize,
+  });
   final CanvasController controller;
   final VoidCallback onClose;
+
+  /// The size of the picture an image node shows, once it is decoded.
+  final Size? Function(CanvasNode node)? imageSize;
 
   @override
   Widget build(BuildContext context) {
     final node = controller.selectedNode;
     final edge = controller.selectedEdge;
+    final nodes = controller.selectedNodes;
     final p = context.palette;
-    final title = edge != null ? 'Connector' : node?.kind.label ?? 'Selection';
+    final title = edge != null
+        ? context.tr('Connector')
+        : node != null
+        ? context.tr(node.kind.label)
+        : context.tr('{n} items selected', {'n': nodes.length});
     return Column(
       children: [
         Padding(
@@ -57,7 +71,7 @@ class CanvasProperties extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  context.tr(title),
+                  title,
                   style: const TextStyle(
                     fontSize: Fs.small,
                     fontWeight: FontWeight.w600,
@@ -82,11 +96,12 @@ class CanvasProperties extends StatelessWidget {
                 : edge != null
                 ? _edge(context, edge)
                 : [
-                    _title(context, 'Align and distribute'),
+                    _title(context, 'Align and distribute', first: true),
                     Wrap(
                       children: [
                         for (final (index, mode) in CanvasAlign.values.indexed)
                           AppIconButton(
+                            boxSize: 28,
                             icon: const [
                               LucideIcons.alignHorizontalJustifyStart,
                               LucideIcons.alignHorizontalJustifyCenter,
@@ -98,10 +113,19 @@ class CanvasProperties extends StatelessWidget {
                               LucideIcons.alignVerticalSpaceBetween,
                             ][index],
                             tooltip: context.tr(canvasAlignLabels[index]),
-                            onPressed: () => controller.align(mode),
+                            onPressed: index < 6 || nodes.length > 2
+                                ? () => controller.align(mode)
+                                : null,
                           ),
                       ],
                     ),
+                    if (nodes.every((n) => n.locked))
+                      ..._locked(context)
+                    else
+                      ..._look(context, [
+                        for (final n in nodes)
+                          if (!n.locked) n,
+                      ]),
                   ],
           ),
         ),
@@ -109,38 +133,30 @@ class CanvasProperties extends StatelessWidget {
     );
   }
 
+  List<Widget> _locked(BuildContext context) => [
+    Text(context.tr('Locked'), style: const TextStyle(fontSize: Fs.caption)),
+    TextButton(onPressed: controller.lock, child: Text(context.tr('Unlock'))),
+  ];
+
   List<Widget> _node(BuildContext context, CanvasNode n) {
     void update(CanvasNode Function(CanvasNode) mutate) {
       final latest = controller.document.byId[n.id];
       if (latest != null) controller.updateNode(mutate(latest));
     }
 
-    void style(CanvasStyle Function(CanvasStyle) mutate) =>
-        update((n) => n.copyWith(style: mutate(n.style)));
     void columns(List<CanvasColumn> Function(List<CanvasColumn>) mutate) =>
         update((n) => n.copyWith(columns: mutate(n.columns)).fitTable());
-    final simple =
-        n.kind == CanvasKind.text ||
-        n.kind == CanvasKind.pen ||
-        n.kind == CanvasKind.line;
-    if (n.locked) {
-      return [
-        Text(
-          context.tr('Locked'),
-          style: const TextStyle(fontSize: Fs.caption),
-        ),
-        TextButton(
-          onPressed: controller.lock,
-          child: Text(context.tr('Unlock')),
-        ),
-      ];
-    }
+    if (n.locked) return _locked(context);
     return [
-      if (n.kind != CanvasKind.noteCard &&
-          (!simple || n.kind == CanvasKind.text))
+      if (n.kind != CanvasKind.noteCard && !n.kind.isLine)
         CanvasField(
-          label: n.kind == CanvasKind.table ? 'Table name' : 'Title',
+          label: n.kind == CanvasKind.table
+              ? 'Table name'
+              : n.kind.isLabelled
+              ? 'Text'
+              : 'Title',
           value: n.title,
+          lines: n.kind.isLabelled ? 6 : 1,
           onCommit: (value) => update((n) {
             final next = n.copyWith(title: value);
             return n.kind == CanvasKind.table ? next.fitTable() : next;
@@ -319,81 +335,179 @@ class CanvasProperties extends StatelessWidget {
           label: Text(context.tr('Add column')),
         ),
       ],
-      if (!simple) ...[
-        _title(context, n.kind == CanvasKind.table ? 'Header colour' : 'Fill'),
-        _tones(
+      ..._look(context, [n]),
+      if (n.kind == CanvasKind.image)
+        if (imageSize?.call(n) case final size? when !size.isEmpty)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              icon: const Icon(LucideIcons.proportions, size: Density.icon),
+              label: Text(context.tr('Original proportions')),
+              onPressed:
+                  (n.rect.size.aspectRatio / size.aspectRatio - 1).abs() < .01
+                  ? null
+                  : () => update((n) {
+                      // The frame closes in on the picture inside it.
+                      final fitted = applyBoxFit(
+                        BoxFit.contain,
+                        size,
+                        n.rect.size,
+                      ).destination;
+                      return n.copyWith(
+                        rect: Alignment.center.inscribe(fitted, n.rect),
+                      );
+                    }),
+            ),
+          ),
+    ];
+  }
+
+  /// How [nodes] look: every setting that changes at least one of them. It
+  /// shows the value they share, or none when they differ.
+  List<Widget> _look(BuildContext context, List<CanvasNode> nodes) {
+    List<CanvasNode> where(bool Function(CanvasNode) test) =>
+        nodes.where(test).toList();
+    T? shared<T>(List<CanvasNode> nodes, T Function(CanvasNode) read) {
+      final values = {for (final n in nodes) read(n)};
+      return values.length == 1 ? values.single : null;
+    }
+
+    void style(
+      List<CanvasNode> nodes,
+      CanvasStyle Function(CanvasStyle) change,
+    ) => controller.restyle({for (final n in nodes) n.id}, change);
+
+    // Widths and sizes from presets and older boards lie between the steps.
+    double nearest(double value, List<double> steps) =>
+        steps.reduce((a, b) => (value - b).abs() < (value - a).abs() ? b : a);
+
+    final filled = where((n) => !n.kind.isLine && n.kind != CanvasKind.image);
+    final tinted = where(
+      (n) =>
+          filled.contains(n) && n.style.fill.index > CanvasTone.neutral.index,
+    );
+    final stroked = where((n) => n.style.stroke != CanvasTone.none);
+    final cornered = where((n) => n.kind.hasCorners && n.hasBox);
+    final labelled = where((n) => n.kind.isLabelled);
+    final titled = where((n) => n.kind.isLabelled || n.kind.isCard);
+    final inked = where(
+      (n) => titled.contains(n) || n.kind == CanvasKind.section,
+    );
+    const widths = [1.0, 2.0, 3.0], sizes = [11.0, 13.0, 16.0, 20.0, 24.0];
+    final opacity = nodes.first.style.opacity;
+    return [
+      if (filled.isNotEmpty) ...[
+        _title(
           context,
-          n.style.fill,
-          (tone) => style((s) => s.copyWith(fill: tone)),
+          filled.every((n) => n.kind == CanvasKind.table)
+              ? 'Header colour'
+              : 'Fill',
+          first: nodes.length == 1,
         ),
+        CanvasTones(
+          key: const ValueKey('canvas-fill'),
+          selected: shared(filled, (n) => n.style.fill),
+          onPick: (tone) => style(filled, (s) => s.copyWith(fill: tone)),
+        ),
+      ],
+      if (tinted.isNotEmpty)
         _dropdown(
           context,
           'Fill style',
-          n.style.solid,
+          shared(tinted, (n) => n.style.solid),
           const [false, true],
           (value) => context.tr(value ? 'Solid' : 'Tinted'),
-          (v) => style((s) => s.copyWith(solid: v)),
+          (v) => style(tinted, (s) => s.copyWith(solid: v)),
+        ),
+      _title(context, 'Stroke colour', first: filled.isEmpty),
+      CanvasTones(
+        key: const ValueKey('canvas-stroke'),
+        selected: shared(nodes, (n) => n.style.stroke),
+        // Without a colour a line would be gone; its neutral one is that of
+        // text.
+        none: nodes.any((n) => !n.kind.isLine),
+        ink: nodes.every((n) => n.kind.isLine),
+        onPick: (tone) => style(
+          tone == CanvasTone.none ? where((n) => !n.kind.isLine) : nodes,
+          (s) => s.copyWith(stroke: tone),
+        ),
+      ),
+      if (stroked.isNotEmpty) ...[
+        _dropdown(
+          context,
+          'Stroke style',
+          shared(stroked, (n) => n.style.pattern),
+          CanvasStroke.values,
+          (v) => context.tr(const ['Solid', 'Dashed', 'Dotted'][v.index]),
+          (v) => style(stroked, (s) => s.copyWith(pattern: v)),
+        ),
+        _dropdown(
+          context,
+          'Stroke width',
+          shared(stroked, (n) => nearest(n.style.width, widths)),
+          widths,
+          (v) => context.tr(const ['Thin', 'Regular', 'Bold'][v.toInt() - 1]),
+          (v) => style(stroked, (s) => s.copyWith(width: v)),
         ),
       ],
-      _title(context, 'Stroke colour'),
-      _tones(
-        context,
-        n.style.stroke,
-        (tone) => style((s) => s.copyWith(stroke: tone)),
-      ),
-      _dropdown(
-        context,
-        'Stroke style',
-        n.style.pattern,
-        CanvasStroke.values,
-        (v) => context.tr(const ['Solid', 'Dashed', 'Dotted'][v.index]),
-        (v) => style((s) => s.copyWith(pattern: v)),
-      ),
-      _dropdown(
-        context,
-        'Stroke width',
-        n.style.width,
-        const [1.0, 2.0, 3.0],
-        (v) => context.tr(const ['Thin', 'Regular', 'Bold'][v.toInt() - 1]),
-        (v) => style((s) => s.copyWith(width: v)),
-      ),
-      if (!simple)
+      if (cornered.isNotEmpty)
         _dropdown(
           context,
           'Corners',
-          n.style.rounded,
+          shared(cornered, (n) => n.style.rounded),
           const [false, true],
           (v) => context.tr(v ? 'Rounded' : 'Sharp'),
-          (v) => style((s) => s.copyWith(rounded: v)),
+          (v) => style(cornered, (s) => s.copyWith(rounded: v)),
         ),
-      _dropdown(
-        context,
-        'Text size',
-        n.style.textSize,
-        const [11.0, 13.0, 16.0, 20.0],
-        (v) => const {11: 'S', 13: 'M', 16: 'L', 20: 'XL'}[v.toInt()]!,
-        (v) => style((s) => s.copyWith(textSize: v)),
-      ),
-      _dropdown(
-        context,
-        'Text align',
-        n.style.align,
-        const [TextAlign.left, TextAlign.center, TextAlign.right],
-        (v) => context.tr(switch (v) {
-          TextAlign.left => 'Left',
-          TextAlign.right => 'Right',
-          _ => 'Center',
-        }),
-        (v) => style((s) => s.copyWith(align: v)),
-      ),
+      if (inked.isNotEmpty) ...[
+        _title(context, 'Text colour'),
+        CanvasTones(
+          key: const ValueKey('canvas-ink'),
+          selected: shared(inked, (n) => n.style.ink),
+          none: false,
+          ink: true,
+          onPick: (tone) => style(inked, (s) => s.copyWith(ink: tone)),
+        ),
+      ],
+      if (titled.isNotEmpty)
+        _dropdown(
+          context,
+          'Text size',
+          shared(titled, (n) => nearest(n.style.textSize, sizes)),
+          sizes,
+          (v) => const ['S', 'M', 'L', 'XL', '2XL'][sizes.indexOf(v)],
+          (v) => style(titled, (s) => s.copyWith(textSize: v)),
+        ),
+      if (labelled.isNotEmpty) ...[
+        _dropdown(
+          context,
+          'Text weight',
+          shared(labelled, (n) => n.bold),
+          const [false, true],
+          (v) => context.tr(v ? 'Bold' : 'Regular'),
+          (v) => style(labelled, (s) => s.copyWith(bold: v)),
+        ),
+        _dropdown(
+          context,
+          'Text align',
+          shared(labelled, (n) => n.style.align),
+          const [TextAlign.left, TextAlign.center, TextAlign.right],
+          (v) => context.tr(switch (v) {
+            TextAlign.left => 'Left',
+            TextAlign.right => 'Right',
+            _ => 'Center',
+          }),
+          (v) => style(labelled, (s) => s.copyWith(align: v)),
+        ),
+      ],
       _title(context, 'Opacity'),
       Slider(
-        value: n.style.opacity.clamp(.05, 1),
+        value: opacity.clamp(.05, 1),
         min: .05,
         max: 1,
-        label: '${(n.style.opacity * 100).round()}%',
+        label: '${(opacity * 100).round()}%',
         onChangeStart: (_) => controller.beginGesture(),
-        onChanged: (v) => style((s) => s.copyWith(opacity: v)),
+        onChanged: (v) => style(nodes, (s) => s.copyWith(opacity: v)),
         onChangeEnd: (_) => controller.endGesture(),
       ),
     ];
@@ -437,28 +551,35 @@ class CanvasProperties extends StatelessWidget {
         (v) => context.tr(v.label),
         (v) => edit((e) => e.copyWith(end: v)),
       ),
-      SwitchListTile(
-        contentPadding: EdgeInsets.zero,
-        title: Text(context.tr('Dashed')),
-        value: edge.dashed,
-        onChanged: (v) => edit((e) => e.copyWith(dashed: v)),
+      _dropdown(
+        context,
+        'Stroke style',
+        edge.dashed,
+        const [false, true],
+        (v) => context.tr(v ? 'Dashed' : 'Solid'),
+        (v) => edit((e) => e.copyWith(dashed: v)),
       ),
       _title(context, 'Colour'),
-      _tones(context, edge.tone, (tone) => edit((e) => e.copyWith(tone: tone))),
+      CanvasTones(
+        selected: edge.tone,
+        none: false,
+        onPick: (tone) => edit((e) => e.copyWith(tone: tone)),
+      ),
     ];
   }
 
-  Widget _title(BuildContext context, String name) => Padding(
-    padding: const EdgeInsets.only(top: Sp.md, bottom: Sp.xs),
-    child: Text(
-      context.tr(name),
-      style: TextStyle(
-        fontSize: Fs.caption,
-        color: context.palette.textMuted,
-        fontWeight: FontWeight.w600,
-      ),
-    ),
-  );
+  Widget _title(BuildContext context, String name, {bool first = false}) =>
+      Padding(
+        padding: EdgeInsets.only(top: first ? 0 : Sp.md, bottom: Sp.xs),
+        child: Text(
+          context.tr(name),
+          style: TextStyle(
+            fontSize: Fs.caption,
+            color: context.palette.textMuted,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      );
 
   Widget _flag(
     BuildContext context,
@@ -505,62 +626,18 @@ class CanvasProperties extends StatelessWidget {
     );
   }
 
-  Widget _tones(
-    BuildContext context,
-    CanvasTone selected,
-    ValueChanged<CanvasTone> change,
-  ) {
-    final p = context.palette;
-    return Wrap(
-      spacing: Sp.xs,
-      runSpacing: Sp.xs,
-      children: [
-        for (final (i, tone) in CanvasTone.values.indexed)
-          Tooltip(
-            message: context.tr(canvasToneLabels[i]),
-            child: Semantics(
-              button: true,
-              selected: selected == tone,
-              label: context.tr(canvasToneLabels[i]),
-              child: InkWell(
-                onTap: () => change(tone),
-                borderRadius: BorderRadius.circular(Rad.pill),
-                child: Container(
-                  width: 22,
-                  height: 22,
-                  decoration: BoxDecoration(
-                    color: tone == CanvasTone.neutral
-                        ? p.bgSecondary
-                        : canvasTone(p, tone),
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: selected == tone ? p.accent : p.border,
-                      width: selected == tone ? 2 : 1,
-                    ),
-                  ),
-                  child: tone == CanvasTone.none
-                      ? Icon(LucideIcons.slash, size: 12, color: p.textFaint)
-                      : null,
-                ),
-              ),
-            ),
-          ),
-      ],
-    );
-  }
-
-  /// A labelled choice: a segmented control for up to four options, a
-  /// compact menu field beyond that.
-  Widget _dropdown<T>(
+  /// A labelled choice: a segmented control for up to five options, a
+  /// compact menu field beyond that. Without a [value] none is marked.
+  Widget _dropdown<T extends Object>(
     BuildContext context,
     String label,
-    T value,
+    T? value,
     List<T> values,
     String Function(T) name,
     ValueChanged<T> change,
   ) {
     final p = context.palette;
-    final current = values.contains(value) ? value : values.first;
+    final current = values.contains(value) ? value : null;
     final caption = Text(
       context.tr(label),
       style: TextStyle(
@@ -570,7 +647,7 @@ class CanvasProperties extends StatelessWidget {
       ),
     );
     final Widget control;
-    if (values.length <= 4) {
+    if (values.length <= 5) {
       control = Container(
         height: 28,
         padding: const EdgeInsets.all(2),
@@ -584,7 +661,8 @@ class CanvasProperties extends StatelessWidget {
             for (final option in values)
               Expanded(
                 child: AppPressable(
-                  onTap: option == current ? null : () => change(option),
+                  onTap: () => change(option),
+                  selected: option == current,
                   pressScale: 1,
                   builder: (context, st) {
                     final on = option == current;
@@ -639,7 +717,7 @@ class CanvasProperties extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  name(current),
+                  current == null ? '' : name(current),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(color: p.text, fontSize: Fs.caption),
@@ -658,6 +736,88 @@ class CanvasProperties extends StatelessWidget {
         spacing: Sp.xs,
         children: [caption, control],
       ),
+    );
+  }
+}
+
+/// The colours of a canvas in one row, with a ring around the current one.
+class CanvasTones extends StatelessWidget {
+  const CanvasTones({
+    super.key,
+    required this.selected,
+    required this.onPick,
+    this.none = true,
+    this.ink = false,
+  });
+
+  /// Room for every colour next to each other.
+  static const width = _size * 8 + Sp.xs * 7;
+  static const _size = 24.0;
+
+  /// Null when the items differ.
+  final CanvasTone? selected;
+  final ValueChanged<CanvasTone> onPick;
+
+  /// Offers to leave the colour out.
+  final bool none;
+
+  /// Colours for text and pens: the neutral one is the theme's text colour.
+  final bool ink;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return Wrap(
+      spacing: Sp.xs,
+      runSpacing: Sp.xs,
+      children: [
+        for (final tone in CanvasTone.values)
+          if (none || tone != CanvasTone.none)
+            Tooltip(
+              message: context.tr(canvasToneLabels[tone.index]),
+              child: AppPressable(
+                key: ValueKey('canvas-tone-${tone.name}'),
+                onTap: () => onPick(tone),
+                semanticLabel: context.tr(canvasToneLabels[tone.index]),
+                selected: selected == tone,
+                builder: (context, st) => AnimatedContainer(
+                  duration: Motion.fast,
+                  width: _size,
+                  height: _size,
+                  padding: const EdgeInsets.all(1.5),
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      width: 1.5,
+                      color: selected == tone
+                          ? p.text
+                          : st.hovered || st.focused
+                          ? p.textFaint
+                          : p.text.withValues(alpha: 0),
+                    ),
+                  ),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: tone != CanvasTone.neutral
+                          ? canvasTone(p, tone)
+                          : ink
+                          ? p.text
+                          : p.bgSecondary,
+                      shape: BoxShape.circle,
+                      border: tone.index > CanvasTone.neutral.index || ink
+                          ? null
+                          : Border.all(
+                              color: Color.lerp(p.border, p.textFaint, .5)!,
+                            ),
+                    ),
+                    child: tone == CanvasTone.none
+                        ? Icon(LucideIcons.slash, size: 11, color: p.textMuted)
+                        : const SizedBox.expand(),
+                  ),
+                ),
+              ),
+            ),
+      ],
     );
   }
 }
@@ -719,6 +879,7 @@ class _CanvasFieldState extends State<CanvasField> {
   Widget build(BuildContext context) {
     final p = context.palette;
     final field = TextField(
+      contextMenuBuilder: fieldMenu,
       controller: controller,
       focusNode: focus,
       maxLines: widget.lines,
@@ -865,6 +1026,7 @@ Future<String?> _pickIcon(BuildContext context) => showAppDialog<String>(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               TextField(
+                contextMenuBuilder: fieldMenu,
                 autofocus: true,
                 onChanged: (v) =>
                     setState(() => query = v.toLowerCase().trim()),

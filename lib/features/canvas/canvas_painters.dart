@@ -14,6 +14,7 @@ import '../../core/theme/tokens.dart';
 import 'canvas_geometry.dart';
 import 'canvas_library.dart';
 import 'canvas_model.dart';
+import 'canvas_text.dart';
 
 Color canvasTone(AppPalette p, CanvasTone tone) => switch (tone) {
   CanvasTone.none => const Color(0x00000000),
@@ -29,8 +30,9 @@ Color canvasTone(AppPalette p, CanvasTone tone) => switch (tone) {
 Color canvasFill(AppPalette p, CanvasNode n) {
   if (n.style.fill == CanvasTone.none) return const Color(0x00000000);
   if (n.style.fill == CanvasTone.neutral) {
-    return n.kind.isCard && p.isDark
-        ? Color.lerp(p.bgSecondary, p.surface, .60)!
+    // The dark grounds are too close to each other to tell a box apart.
+    return p.isDark
+        ? Color.lerp(p.bgSecondary, p.textFaint, .12)!
         : p.bgSecondary;
   }
   final color = canvasTone(p, n.style.fill);
@@ -58,10 +60,54 @@ Color canvasBorder(AppPalette p, CanvasNode n) {
       p.border,
     );
   }
-  return n.style.pattern == CanvasStroke.solid
-      ? p.border
-      : Color.lerp(p.border, p.textFaint, .56)!;
+  // The interface's hairline colour is too faint for the outline of a shape.
+  final strength = n.style.pattern != CanvasStroke.solid
+      ? .62
+      : n.kind == CanvasKind.section
+      ? .38
+      : p.isDark
+      ? .5
+      : .42;
+  return Color.lerp(p.border, p.textFaint, strength)!;
 }
+
+/// Lines and pen strokes are drawn heavier than outlines of the same width.
+double canvasStrokeWidth(CanvasNode n) =>
+    n.kind.isLine ? 1 + n.style.width * 1.2 : n.style.width;
+
+/// The colour of a node's title.
+Color canvasInk(AppPalette p, CanvasNode n) =>
+    n.style.ink.index <= CanvasTone.neutral.index
+    ? p.text
+    : canvasTone(p, n.style.ink);
+
+/// Where the painter draws the label of [edge].
+Rect canvasLabelRect(CanvasEdge edge, Offset center, String? fontFamily) {
+  final text = TextPainter(
+    text: TextSpan(
+      text: edge.label,
+      style: TextStyle(
+        fontSize: Fs.caption,
+        fontWeight: FontWeight.w500,
+        height: 1.25,
+        fontFamily: fontFamily,
+      ),
+    ),
+    textDirection: TextDirection.ltr,
+    maxLines: 1,
+    ellipsis: '…',
+  )..layout(maxWidth: _labelWidth);
+  final size = text.size + _labelPadding;
+  text.dispose();
+  return Rect.fromCenter(
+    center: center,
+    width: size.width,
+    height: size.height,
+  );
+}
+
+const _labelWidth = 170.0;
+const _labelPadding = Offset(13, 6);
 
 class CanvasAssets extends ChangeNotifier {
   CanvasAssets({this.maxImageWidth = 1600});
@@ -138,7 +184,7 @@ class CanvasAssets extends ChangeNotifier {
                 notifyListeners();
               }
             } on Exception {
-              // The fallback retains the card's icon tile.
+              // The card shows its fallback icon.
             }
           }),
         );
@@ -552,7 +598,7 @@ class CanvasScenePainter extends CustomPainter {
     final r = n.rect;
     final path = canvasNodePath(n);
     final active = selection.contains(n.id) || target == n.id;
-    final line = n.kind == CanvasKind.line || n.kind == CanvasKind.pen;
+    final line = n.kind.isLine;
     final stroke = Paint()
       ..color = active
           ? palette.accent
@@ -562,11 +608,7 @@ class CanvasScenePainter extends CustomPainter {
           ? palette.textFaint
           : canvasBorder(palette, n)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = active
-          ? 1.6
-          : line
-          ? math.max(2.2, n.style.width)
-          : n.style.width
+      ..strokeWidth = active && !line ? 1.6 : canvasStrokeWidth(n)
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
     if (n.style.opacity < 1) {
@@ -575,7 +617,7 @@ class CanvasScenePainter extends CustomPainter {
         Paint()..color = Colors.white.withValues(alpha: n.style.opacity),
       );
     }
-    if (n.kind != CanvasKind.text && !line) {
+    if (!line && n.hasBox) {
       if ((n.kind.isCard ||
               n.kind == CanvasKind.sticky ||
               n.kind == CanvasKind.table) &&
@@ -633,7 +675,7 @@ class CanvasScenePainter extends CustomPainter {
         _text(
           n.title,
           r.width - prefix.width,
-          palette.text,
+          canvasInk(palette, n),
           size: Fs.body,
           weight: FontWeight.w600,
         ).paint(
@@ -668,16 +710,14 @@ class CanvasScenePainter extends CustomPainter {
         c.restore();
       }
     } else if (!line && hideLabel != n.id) {
-      final inset = n.kind == CanvasKind.diamond ? r.width * .22 : Sp.sm;
+      final inset = n.textInset;
       final text = _text(
         n.title,
         r.width - inset * 2,
-        palette.text,
-        size: n.kind == CanvasKind.sticky
-            ? n.style.textSize + 2
-            : n.style.textSize,
-        lines: math.max(1, (r.height / (n.style.textSize * 1.4)).floor()),
-        weight: n.kind == CanvasKind.text ? FontWeight.w400 : FontWeight.w600,
+        canvasInk(palette, n),
+        size: n.textSize,
+        lines: n.textLines,
+        weight: n.textWeight,
         align: n.style.align,
       );
       final x = switch (n.style.align) {
@@ -685,7 +725,12 @@ class CanvasScenePainter extends CustomPainter {
         TextAlign.right || TextAlign.end => r.right - inset - text.width,
         _ => r.center.dx - text.width / 2,
       };
-      text.paint(c, Offset(x, r.center.dy - text.height / 2));
+      // A box saved before it grew with its text still starts at the top.
+      final y = math.max(
+        n.kind == CanvasKind.text ? r.top + Sp.md / 2 : double.negativeInfinity,
+        r.center.dy - text.height / 2,
+      );
+      text.paint(c, Offset(x, y));
     }
     if (n.locked) {
       _icon(
@@ -704,26 +749,21 @@ class CanvasScenePainter extends CustomPainter {
     c.save();
     c.clipRect(r.deflate(2));
     final origin = r.topLeft + const Offset(12, 12);
-    var titleX = origin.dx;
+    final titleX = r.left + n.cardTitleX;
     if (n.icon.isNotEmpty) {
       final fg = n.style.fill == CanvasTone.neutral
           ? palette.accent
           : canvasTone(palette, n.style.fill);
-      c.drawRRect(
-        RRect.fromRectAndRadius(
-          origin & const Size.square(27),
-          const Radius.circular(Rad.sm),
-        ),
-        Paint()..color = fg.withValues(alpha: .13),
-      );
+      final box =
+          (r.topLeft + CanvasNode.cardIcon.topLeft) & CanvasNode.cardIcon.size;
       final brand = canvasBrand(n.icon);
       final picture = assets?.brands[brand?.asset];
       if (picture == null) {
         _icon(
           c,
           canvasIcons[n.icon] ?? LucideIcons.box,
-          origin + const Offset(6, 6),
-          15,
+          box.topLeft,
+          box.width,
           fg,
         );
       } else {
@@ -731,12 +771,9 @@ class CanvasScenePainter extends CustomPainter {
         final target = applyBoxFit(
           BoxFit.contain,
           picture.size,
-          const Size.square(15),
+          box.size,
         ).destination;
-        final rect = Alignment.center.inscribe(
-          target,
-          (origin + const Offset(6, 6)) & const Size.square(15),
-        );
+        final rect = Alignment.center.inscribe(target, box);
         c.translate(rect.left, rect.top);
         c.scale(
           target.width / picture.size.width,
@@ -758,13 +795,12 @@ class CanvasScenePainter extends CustomPainter {
         }
         c.restore();
       }
-      titleX += 35;
     }
     if (hideLabel != n.id) {
       _text(
         n.title,
         r.right - titleX - 10,
-        palette.text,
+        canvasInk(palette, n),
         size: n.style.textSize,
         weight: FontWeight.w600,
       ).paint(c, Offset(titleX, origin.dy + 5));
@@ -936,15 +972,15 @@ class CanvasScenePainter extends CustomPainter {
     if (edge.label.isEmpty || hideLabel == edge.id) return;
     final text = _text(
       edge.label,
-      170,
+      _labelWidth,
       fg,
       size: Fs.caption,
       weight: FontWeight.w500,
     );
     final rect = Rect.fromCenter(
       center: g.midpoint,
-      width: text.width + 13,
-      height: text.height + 6,
+      width: text.width + _labelPadding.dx,
+      height: text.height + _labelPadding.dy,
     );
     final pill = RRect.fromRectAndRadius(rect, const Radius.circular(Rad.sm));
     c.drawRRect(pill, Paint()..color = palette.surface);
@@ -954,7 +990,7 @@ class CanvasScenePainter extends CustomPainter {
         ..color = palette.border
         ..style = PaintingStyle.stroke,
     );
-    text.paint(c, rect.topLeft + const Offset(6.5, 3));
+    text.paint(c, rect.topLeft + _labelPadding / 2);
   }
 
   void _drawMarker(
@@ -1042,6 +1078,75 @@ class CanvasScenePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(CanvasScenePainter oldDelegate) => true;
+}
+
+/// The real outline of a shape, drawn small for menus and lists.
+class CanvasShapeGlyph extends StatelessWidget {
+  const CanvasShapeGlyph(
+    this.kind, {
+    super.key,
+    required this.color,
+    this.width = 40,
+  });
+  final CanvasKind kind;
+  final Color color;
+  final double width;
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+    size: Size(width, width * .75),
+    painter: _ShapeGlyphPainter(kind, color),
+  );
+}
+
+class _ShapeGlyphPainter extends CustomPainter {
+  _ShapeGlyphPainter(this.kind, this.color);
+  final CanvasKind kind;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final scale = size.width / 40;
+    canvas.scale(scale);
+    // Flatter and with smaller corners than a box of this size would have, so
+    // that a rounded box and a pill look different.
+    final r = const Rect.fromLTWH(0, 0, 40, 30).deflate(1.5);
+    final node = CanvasNode(
+      kind: kind,
+      rect: kind == CanvasKind.pill
+          ? Rect.fromLTRB(r.left, r.top + 5, r.right, r.bottom - 5)
+          : r,
+      style: const CanvasStyle(rounded: false),
+    );
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = scale < .7 ? 1.4 / scale : 1.4
+      ..strokeJoin = StrokeJoin.round;
+    if (kind == CanvasKind.rounded) {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(r, const Radius.circular(Rad.sm)),
+        paint,
+      );
+    } else {
+      canvas.drawPath(canvasNodePath(node), paint);
+    }
+    if (kind == CanvasKind.cylinder) {
+      canvas.drawOval(
+        Rect.fromLTWH(r.left, r.top, r.width, math.min(r.height / 4, 8)),
+        paint,
+      );
+    }
+    if (kind == CanvasKind.subprocess) {
+      for (final x in [r.left + 5, r.right - 5]) {
+        canvas.drawLine(Offset(x, r.top), Offset(x, r.bottom), paint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_ShapeGlyphPainter old) =>
+      old.kind != kind || old.color != color;
 }
 
 class CanvasThumbnail extends StatefulWidget {

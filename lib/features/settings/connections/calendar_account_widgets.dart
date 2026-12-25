@@ -252,7 +252,7 @@ class _ReadOnlyAccountState extends State<_ReadOnlyAccount> {
           if (unavailable)
             _ConnectionNotice(
               context.tr(
-                'Outlook account sign-in is available in official builds. You can still add a published ICS link.',
+                'Microsoft sign-in is coming soon. Until then, add a published ICS link.',
               ),
             ),
         ] else
@@ -273,6 +273,7 @@ class _ReadOnlyAccountState extends State<_ReadOnlyAccount> {
                   )
                 else
                   TextFormField(
+                    contextMenuBuilder: fieldMenu,
                     controller: _server,
                     enabled: !sync.busy,
                     keyboardType: TextInputType.url,
@@ -287,6 +288,7 @@ class _ReadOnlyAccountState extends State<_ReadOnlyAccount> {
                     },
                   ),
                 TextFormField(
+                  contextMenuBuilder: fieldMenu,
                   controller: _username,
                   enabled: !sync.busy,
                   decoration: InputDecoration(
@@ -300,6 +302,7 @@ class _ReadOnlyAccountState extends State<_ReadOnlyAccount> {
                       : null,
                 ),
                 TextFormField(
+                  contextMenuBuilder: fieldMenu,
                   controller: _password,
                   enabled: !sync.busy,
                   obscureText: true,
@@ -364,7 +367,7 @@ class _ReadOnlyAccountState extends State<_ReadOnlyAccount> {
           ? _AccountSignIn(
               brand: widget.brand,
               label: unavailable
-                  ? 'Available in official builds'
+                  ? 'Coming soon'
                   : 'Connect your Microsoft account',
               onPressed: sync.busy || unavailable ? null : _connect,
             )

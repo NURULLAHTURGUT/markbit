@@ -13,6 +13,7 @@ import '../../core/l10n/app_strings.dart';
 import '../../core/theme/app_palette.dart';
 import '../../core/theme/markbit_icons.dart';
 import '../../core/theme/tokens.dart';
+import '../../core/util/platform_info.dart';
 import '../../core/widgets/kit/button.dart';
 import '../../core/widgets/kit/pressable.dart';
 import '../../core/widgets/kit/theme_reveal.dart';
@@ -624,7 +625,9 @@ class _Copy extends StatelessWidget {
         _Rise(
           delay: .16,
           child: Text(
-            context.tr(step.text),
+            context
+                .tr(step.text)
+                .replaceAll('Ctrl+K', '${PlatformInfo.modKey}+K'),
             maxLines: dense ? 3 : 4,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(

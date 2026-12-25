@@ -195,7 +195,7 @@ class _ShareDialog extends ConsumerWidget {
                 context.tr(
                   'Exports contain the unlocked content as plain text.',
                 ),
-                style: TextStyle(color: p.warning, fontSize: Fs.small),
+                style: TextStyle(color: p.warningText, fontSize: Fs.small),
               ),
             ),
         ],

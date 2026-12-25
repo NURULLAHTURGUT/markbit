@@ -7,8 +7,6 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../application/persistence_coordinator.dart';
 import '../../application/collections.dart';
-import '../dialogs/task_dashboard.dart';
-import '../dialogs/calendar_view.dart';
 import '../../core/l10n/app_strings.dart';
 
 // ignore: deprecated_member_use
@@ -38,8 +36,6 @@ import '../../data/models/library_models.dart';
 import '../../data/models/note.dart';
 import '../dialogs/dialogs.dart';
 import '../settings/settings_dialog.dart';
-import '../templates/templates_dialog.dart';
-import '../graph/graph_view.dart';
 import '../notelist/note_drag.dart';
 import '../dialogs/searchable_picker.dart';
 import '../../core/widgets/motion.dart';
@@ -48,6 +44,7 @@ import '../../core/widgets/kit/modal.dart';
 import '../../core/widgets/kit/button.dart';
 import '../../core/widgets/kit/notification_center.dart';
 import '../../core/widgets/kit/pressable.dart';
+import '../../core/widgets/kit/text_menu.dart';
 
 /// Left navigation: notebooks, status, tags, trash.
 class Sidebar extends ConsumerStatefulWidget {
@@ -94,14 +91,6 @@ class _SidebarState extends ConsumerState<Sidebar> {
       ref.read(persistenceProvider).flushEditors();
     }
     ref.read(navFilterProvider.notifier).select(f);
-    final cards =
-        f.kind == NavKind.all ||
-        f.kind == NavKind.starred ||
-        f.kind == NavKind.trash ||
-        f.kind == NavKind.notebook ||
-        f.kind == NavKind.status ||
-        f.kind == NavKind.tag ||
-        f.kind == NavKind.canvas;
     final listVisible =
         MediaQuery.sizeOf(context).width >= Breakpoints.compact &&
         ref.read(noteListVisibleProvider) &&
@@ -109,12 +98,50 @@ class _SidebarState extends ConsumerState<Sidebar> {
         !ref.read(notesOverviewProvider);
     ref
         .read(notesOverviewProvider.notifier)
-        .set(cards && (!listVisible || f.kind == NavKind.canvas));
-    if (cards) {
-      ref.read(searchTextProvider.notifier).set('');
-      ref.read(focusModeProvider.notifier).set(false);
-    }
+        .set(!listVisible || f.kind == NavKind.canvas);
+    ref.read(searchTextProvider.notifier).set('');
+    ref.read(focusModeProvider.notifier).set(false);
     widget.onNavigate?.call();
+  }
+
+  void _showPage(AppPage page) {
+    ref.read(appPageProvider.notifier).show(page);
+    widget.onNavigate?.call();
+  }
+
+  /// The filter whose row is marked. Next to an open note without a note
+  /// list, that is the notebook the note is in.
+  NavFilter _marked(Library lib) {
+    const nothing = NavFilter(NavKind.notebook);
+    final nav = ref.watch(navFilterProvider);
+    if (ref.watch(appPageProvider) != null) return nothing;
+    final noteId = ref.watch(openNoteIdProvider);
+    final listShown =
+        ref.watch(notesOverviewProvider) ||
+        ref.watch(noteListVisibleProvider) ||
+        MediaQuery.sizeOf(context).width < Breakpoints.compact;
+    if (listShown || noteId == null) return nav;
+    final (kind, notebookId, trashed) = ref.watch(
+      libraryProvider.select((l) {
+        final note = l.notes[noteId];
+        return (note?.kind, note?.notebookId, note?.trashed ?? false);
+      }),
+    );
+    if (trashed) return const NavFilter.trash();
+    if (kind == NoteKind.canvas) return const NavFilter.canvas();
+    // A folded notebook stands in for the ones inside it.
+    var marked = lib.notebook(notebookId) ?? lib.inbox;
+    final seen = <String>{};
+    for (
+      Notebook? parent = marked;
+      parent != null && seen.add(parent.id);
+      parent = lib.notebook(parent.parentId)
+    ) {
+      if (parent.id != notebookId && _collapsedNotebooks.contains(parent.id)) {
+        marked = parent;
+      }
+    }
+    return NavFilter.notebook(marked.id);
   }
 
   Future<void> _showMenu(
@@ -475,6 +502,7 @@ class _SidebarState extends ConsumerState<Sidebar> {
                     : LucideIcons.folder),
           iconColor: AppPalette.notebookColor(nb.id),
           count: counts.notebooks[nb.id] ?? 0,
+          alwaysShowCount: true,
           selected: nav.kind == NavKind.notebook && nav.id == nb.id,
           expanded: kids.isEmpty ? null : !collapsed,
           onToggle: () => setState(() {
@@ -507,7 +535,10 @@ class _SidebarState extends ConsumerState<Sidebar> {
     ref.watch(libraryProvider.select((l) => (l.notebooks, l.tags)));
     final lib = ref.read(libraryProvider);
     final counts = ref.watch(sidebarCountsProvider);
-    final nav = ref.watch(navFilterProvider);
+    final tasks = ref.watch(taskCountsProvider);
+    final page = ref.watch(appPageProvider);
+    final nav = _marked(lib);
+    const taskCount = '{title}, {n} tasks';
 
     bool open(String s) => !_collapsedSections.contains(s);
     void toggle(String s) => setState(() {
@@ -637,6 +668,15 @@ class _SidebarState extends ConsumerState<Sidebar> {
                   },
                 ),
                 SidebarRow(
+                  label: context.tr('Today'),
+                  icon: LucideIcons.sun,
+                  count: tasks.due,
+                  countLabel: taskCount,
+                  alwaysShowCount: true,
+                  selected: page == AppPage.today,
+                  onTap: () => _showPage(AppPage.today),
+                ),
+                SidebarRow(
                   label: context.tr('All Notes'),
                   alwaysShowCount: true,
                   icon: LucideIcons.fileText,
@@ -644,12 +684,7 @@ class _SidebarState extends ConsumerState<Sidebar> {
                   selected: nav.kind == NavKind.all,
                   onTap: () => _select(const NavFilter.all()),
                 ),
-                SidebarRow(
-                  label: context.tr('Recently opened'),
-                  icon: LucideIcons.history,
-                  selected: nav.kind == NavKind.recent,
-                  onTap: () => _select(const NavFilter.recent()),
-                ),
+
                 SidebarRow(
                   label: context.tr('Starred'),
                   icon: LucideIcons.star,
@@ -670,46 +705,38 @@ class _SidebarState extends ConsumerState<Sidebar> {
                       );
                     },
                   ),
-                SidebarRow(
-                  label: context.tr('Note Templates'),
-                  icon: LucideIcons.layoutTemplate,
-                  onTap: () {
-                    widget.onNavigate?.call();
-                    showTemplatesDialog(context);
-                  },
-                ),
-                _SectionHeader(title: context.tr('Views')),
+                _SectionHeader(title: context.tr('Pages')),
                 SidebarRow(
                   label: context.tr('Tasks'),
                   icon: LucideIcons.listChecks,
-                  onTap: () {
-                    ref.read(persistenceProvider).flushEditors();
-                    showTaskDashboard(context);
-                  },
+                  count: tasks.open,
+                  countLabel: taskCount,
+                  selected: page == AppPage.tasks,
+                  onTap: () => _showPage(AppPage.tasks),
                 ),
                 SidebarRow(
                   label: context.tr('Calendar'),
                   icon: LucideIcons.calendar,
-                  onTap: () {
-                    widget.onNavigate?.call();
-                    showCalendarView(context);
-                  },
-                ),
-                SidebarRow(
-                  label: context.tr('Link graph'),
-                  icon: LucideIcons.waypoints,
-                  onTap: () {
-                    widget.onNavigate?.call();
-                    showGraphView(context);
-                  },
+                  selected: page == AppPage.calendar,
+                  onTap: () => _showPage(AppPage.calendar),
                 ),
                 SidebarRow(
                   label: context.tr('Canvas'),
                   icon: LucideIcons.shapes,
-                  selected:
-                      nav.kind == NavKind.canvas &&
-                      ref.watch(notesOverviewProvider),
+                  selected: nav.kind == NavKind.canvas,
                   onTap: () => _select(const NavFilter.canvas()),
+                ),
+                SidebarRow(
+                  label: context.tr('Link graph'),
+                  icon: LucideIcons.waypoints,
+                  selected: page == AppPage.graph,
+                  onTap: () => _showPage(AppPage.graph),
+                ),
+                SidebarRow(
+                  label: context.tr('Note Templates'),
+                  icon: LucideIcons.layoutTemplate,
+                  selected: page == AppPage.templates,
+                  onTap: () => _showPage(AppPage.templates),
                 ),
                 if (ref.watch(collectionsProvider).isNotEmpty)
                   _SectionHeader(title: context.tr('Collections')),
@@ -1140,6 +1167,7 @@ class _FilterFieldState extends State<_FilterField> {
                       widget.onDismiss,
                 },
                 child: TextField(
+                  contextMenuBuilder: fieldMenu,
                   controller: _controller,
                   focusNode: _focus,
                   autofocus: true,
@@ -1274,11 +1302,10 @@ class TagNode {
   }
 }
 
-/// Search field look-alike at the top of the sidebar; opens the command
-/// palette, which searches notes and commands.
-
-/// Icon-only footer: settings, trash (with its note count), a coffee cup
-/// that opens the sponsor page and, on the right, the update check. Each icon names itself on hover.
+/// Settings, trash (with its note count), a coffee cup that opens the
+/// sponsor page and, on the right, the update check. Settings and trash are
+/// named in full when the sidebar is wide enough for the app's language;
+/// every icon names itself on hover.
 class _SidebarFooter extends ConsumerStatefulWidget {
   const _SidebarFooter({
     required this.trashCount,
@@ -1478,74 +1505,98 @@ class _SidebarFooterState extends ConsumerState<_SidebarFooter>
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: Sp.sm),
+    child: LayoutBuilder(
+      builder: (context, constraints) {
+        final labels = [context.tr('Settings'), context.tr('Trash')];
+        var width = 4 * _FooterIcon.width + 4 * 2;
+        for (final label in labels) {
+          final text = TextPainter(
+            text: TextSpan(text: label, style: _FooterIcon.labelStyle(context)),
+            textDirection: Directionality.of(context),
+            textScaler: MediaQuery.textScalerOf(context),
+            maxLines: 1,
+          )..layout();
+          width += text.width + Sp.sm;
+          text.dispose();
+        }
+        return _row(context, labelled: width <= constraints.maxWidth);
+      },
+    ),
+  );
+
+  Widget _row(BuildContext context, {required bool labelled}) {
     final p = context.palette;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: Sp.sm),
-      child: Row(
-        spacing: 2,
-        children: [
-          _FooterIcon(
-            key: const ValueKey('sidebar-settings'),
-            tooltip: context.tr('Settings'),
-            onTap: () => showSettingsDialog(context),
-            child: Icon(
-              LucideIcons.settings,
-              size: _footerIcon,
-              color: p.iconSecondary,
-            ),
+    return Row(
+      spacing: 2,
+      children: [
+        _FooterIcon(
+          key: const ValueKey('sidebar-settings'),
+          tooltip: context.tr('Settings'),
+          label: labelled ? context.tr('Settings') : null,
+          onTap: () => showSettingsDialog(context),
+          child: Icon(
+            LucideIcons.settings,
+            size: _footerIcon,
+            color: p.iconSecondary,
           ),
-          _FooterIcon(
-            key: const ValueKey('sidebar-trash'),
-            tooltip: context.tr('Trash'),
-            selected: widget.trashSelected,
-            onTap: widget.onTrash,
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Icon(LucideIcons.trash2, size: _footerIcon, color: p.danger),
-                if (widget.trashCount > 0)
-                  Positioned(
-                    right: -7,
-                    top: -6,
-                    child: Container(
-                      constraints: const BoxConstraints(minWidth: 14),
-                      height: 14,
-                      padding: const EdgeInsets.symmetric(horizontal: 3),
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: p.danger,
-                        borderRadius: BorderRadius.circular(Rad.pill),
-                        border: Border.all(color: p.sidebarBg, width: 1.5),
-                      ),
-                      child: Text(
-                        widget.trashCount > 99 ? '99+' : '${widget.trashCount}',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 8.5,
-                          height: 1,
-                          fontWeight: FontWeight.w700,
-                        ),
+        ),
+        _FooterIcon(
+          key: const ValueKey('sidebar-trash'),
+          tooltip: context.tr('Trash'),
+          label: labelled ? context.tr('Trash') : null,
+          selected: widget.trashSelected,
+          onTap: widget.onTrash,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Icon(
+                LucideIcons.trash2,
+                size: _footerIcon,
+                color: p.iconSecondary,
+              ),
+              if (widget.trashCount > 0)
+                Positioned(
+                  right: -7,
+                  top: -6,
+                  child: Container(
+                    constraints: const BoxConstraints(minWidth: 14),
+                    height: 14,
+                    padding: const EdgeInsets.symmetric(horizontal: 3),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: p.textMuted,
+                      borderRadius: BorderRadius.circular(Rad.pill),
+                      border: Border.all(color: p.sidebarBg, width: 1.5),
+                    ),
+                    child: Text(
+                      widget.trashCount > 99 ? '99+' : '${widget.trashCount}',
+                      style: TextStyle(
+                        color: p.sidebarBg,
+                        fontSize: 8.5,
+                        height: 1,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
                   ),
-              ],
-            ),
+                ),
+            ],
           ),
-          _FooterIcon(
-            key: const ValueKey('sidebar-coffee'),
-            tooltip: context.tr('Support Markbit'),
-            onTap: () => openExternalLink(sponsorPage),
-            child: Icon(
-              LucideIcons.coffee,
-              size: _footerIcon,
-              color: p.iconSecondary,
-            ),
+        ),
+        _FooterIcon(
+          key: const ValueKey('sidebar-coffee'),
+          tooltip: context.tr('Support Markbit'),
+          onTap: () => openExternalLink(sponsorPage),
+          child: Icon(
+            LucideIcons.coffee,
+            size: _footerIcon,
+            color: p.iconSecondary,
           ),
-          const Spacer(),
-          _updateButton(context),
-        ],
-      ),
+        ),
+        const Spacer(),
+        _updateButton(context),
+      ],
     );
   }
 }
@@ -1558,14 +1609,25 @@ class _FooterIcon extends StatelessWidget {
     super.key,
     required this.tooltip,
     required this.child,
+    this.label,
     this.onTap,
     this.selected = false,
   });
 
   final String tooltip;
   final Widget child;
+
+  /// Written next to the icon when there is room.
+  final String? label;
   final VoidCallback? onTap;
   final bool selected;
+
+  static const double width = 32;
+
+  static TextStyle labelStyle(BuildContext context) =>
+      DefaultTextStyle.of(context).style.merge(
+        TextStyle(color: context.palette.textMuted, fontSize: Fs.caption),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -1578,9 +1640,9 @@ class _FooterIcon extends StatelessWidget {
         semanticLabel: tooltip,
         builder: (context, st) => AnimatedContainer(
           duration: Motion.fast,
-          width: 34,
+          constraints: const BoxConstraints(minWidth: width),
           height: 32,
-          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 7),
           decoration: BoxDecoration(
             color: selected
                 ? p.fill
@@ -1589,7 +1651,17 @@ class _FooterIcon extends StatelessWidget {
                 : Colors.transparent,
             borderRadius: BorderRadius.circular(Rad.btn),
           ),
-          child: child,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              child,
+              if (label case final label?) ...[
+                const SizedBox(width: Sp.sm),
+                Text(label, maxLines: 1, style: labelStyle(context)),
+              ],
+            ],
+          ),
         ),
       ),
     );

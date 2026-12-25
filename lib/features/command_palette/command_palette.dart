@@ -36,12 +36,11 @@ import '../editor/note_lock.dart';
 import '../graph/graph_view.dart';
 import '../shell/layout_picker.dart';
 import '../shell/note_window.dart';
-import '../dialogs/calendar_view.dart';
-import '../dialogs/task_dashboard.dart';
 import '../../application/shortcuts.dart';
 import '../../core/widgets/kit/modal.dart';
 import '../../core/widgets/kit/pressable.dart';
 import '../../core/widgets/kit/theme_reveal.dart';
+import '../../core/widgets/kit/text_menu.dart';
 
 class _Entry {
   const _Entry({
@@ -55,8 +54,13 @@ class _Entry {
     this.bookmark,
     this.openBeside,
     this.noteId,
+    this.section,
   });
   final String title;
+
+  /// Heading of the entry's group, already translated; null for the groups
+  /// every search has.
+  final String? section;
   final String? noteId;
   final String? hint;
 
@@ -70,11 +74,13 @@ class _Entry {
   final bool note;
   final String? bookmark;
   final VoidCallback? openBeside;
-  String get group => bookmark != null
-      ? 'Bookmarks'
-      : note
-      ? 'Notes'
-      : 'Commands';
+  String get group =>
+      section ??
+      (bookmark != null
+          ? 'Bookmarks'
+          : note
+          ? 'Notes'
+          : 'Commands');
 }
 
 /// Controls which entries the palette opens with.
@@ -137,30 +143,65 @@ class _PaletteState extends ConsumerState<_Palette> {
         ? CommandPaletteMode.commands
         : _mode;
     return Container(
-      margin: const EdgeInsets.only(left: Sp.xs),
-      padding: const EdgeInsets.all(2),
+      height: 40,
+      alignment: AlignmentDirectional.centerStart,
       decoration: BoxDecoration(
-        color: p.fill,
-        borderRadius: BorderRadius.circular(Rad.md),
+        border: Border(bottom: BorderSide(color: p.separator)),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final (mode, icon, label) in const [
-            (CommandPaletteMode.all, LucideIcons.layers, 'All'),
-            (CommandPaletteMode.notes, LucideIcons.files, 'Notes'),
-            (CommandPaletteMode.bookmarks, LucideIcons.bookmark, 'Bookmarks'),
-            (CommandPaletteMode.commands, LucideIcons.terminal, 'Commands'),
-          ])
-            AppIconButton(
-              key: ValueKey('scope-${mode.name}'),
-              icon: icon,
-              tooltip: context.tr(label),
-              size: 15,
-              active: mode == selected,
-              onPressed: () => _changeScope(mode),
-            ),
-        ],
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: Sp.md),
+        child: Row(
+          spacing: Sp.xs,
+          children: [
+            for (final (mode, icon, label) in const [
+              (CommandPaletteMode.all, LucideIcons.layers, 'All'),
+              (CommandPaletteMode.notes, LucideIcons.files, 'Notes'),
+              (CommandPaletteMode.bookmarks, LucideIcons.bookmark, 'Bookmarks'),
+              (CommandPaletteMode.commands, LucideIcons.terminal, 'Commands'),
+            ])
+              AppPressable(
+                key: ValueKey('scope-${mode.name}'),
+                selected: mode == selected,
+                onTap: () => _changeScope(mode),
+                builder: (context, state) {
+                  final active = mode == selected;
+                  final color = active || state.hover ? p.text : p.textMuted;
+                  return AppFocusRing(
+                    visible: state.focused,
+                    radius: Rad.md,
+                    color: p.focusRing,
+                    child: Container(
+                      height: Density.controlSm,
+                      padding: const EdgeInsets.symmetric(horizontal: Sp.sm),
+                      decoration: BoxDecoration(
+                        color: active
+                            ? p.fill
+                            : state.hover
+                            ? p.hover
+                            : null,
+                        borderRadius: BorderRadius.circular(Rad.md),
+                      ),
+                      child: Row(
+                        spacing: Sp.xs + 2,
+                        children: [
+                          Icon(icon, size: Density.iconSm, color: color),
+                          Text(
+                            context.tr(label),
+                            style: TextStyle(
+                              color: color,
+                              fontSize: Fs.small,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -193,33 +234,21 @@ class _PaletteState extends ConsumerState<_Palette> {
     final container = ProviderScope.containerOf(context);
     final keys = ref.read(shortcutsProvider);
     void close() => Navigator.of(context).pop();
+    void showPage(AppPage page) {
+      close();
+      container.read(appPageProvider.notifier).show(page);
+    }
+
+    void showNotes(NavFilter filter) {
+      close();
+      container.read(persistenceProvider).flushEditors();
+      container.read(navFilterProvider.notifier).select(filter);
+      container.read(searchTextProvider.notifier).set('');
+      container.read(focusModeProvider.notifier).set(false);
+      container.read(notesOverviewProvider.notifier).set(true);
+    }
 
     return [
-      _Entry(
-        title: context.tr('Import files'),
-        icon: LucideIcons.upload,
-        action: () {
-          close();
-          showImportDialog(ctx);
-        },
-      ),
-      _Entry(
-        title: context.tr('Import from Obsidian, Notion, Evernote, Joplin…'),
-        icon: LucideIcons.arrowDownToLine,
-        action: () {
-          final navigator = Navigator.of(context);
-          close();
-          showImportSourcePicker(navigator.context);
-        },
-      ),
-      _Entry(
-        title: context.tr('Import from folder…'),
-        icon: LucideIcons.folderOpen,
-        action: () {
-          close();
-          showImportDialog(ctx, folder: true);
-        },
-      ),
       _Entry(
         title: context.tr('New note'),
         hint: keys[AppShortcut.newNote]!.label,
@@ -227,14 +256,6 @@ class _PaletteState extends ConsumerState<_Palette> {
         action: () {
           close();
           createNoteInContext(container);
-        },
-      ),
-      _Entry(
-        title: context.tr('New canvas'),
-        icon: LucideIcons.shapes,
-        action: () {
-          close();
-          createNoteInContext(container, kind: NoteKind.canvas);
         },
       ),
       _Entry(
@@ -247,50 +268,61 @@ class _PaletteState extends ConsumerState<_Palette> {
         },
       ),
       _Entry(
-        title: context.tr('Open canvas home'),
+        title: context.tr('New canvas'),
         icon: LucideIcons.shapes,
         action: () {
           close();
-          container.read(persistenceProvider).flushEditors();
-          container
-              .read(navFilterProvider.notifier)
-              .select(const NavFilter.canvas());
-          container.read(searchTextProvider.notifier).set('');
-          container.read(focusModeProvider.notifier).set(false);
-          container.read(notesOverviewProvider.notifier).set(true);
+          createNoteInContext(container, kind: NoteKind.canvas);
         },
       ),
       _Entry(
-        title: context.tr('New code note (Python)'),
-        icon: LucideIcons.squareTerminal,
-        action: () {
-          close();
-          createNoteInContext(
-            container,
-            kind: NoteKind.code,
-            language: 'python',
-          );
-        },
+        title: context.tr('Today'),
+        icon: LucideIcons.sun,
+        action: () => showPage(AppPage.today),
       ),
       _Entry(
-        title: context.tr('New code note (JavaScript)'),
-        icon: LucideIcons.fileCode,
-        action: () {
-          close();
-          createNoteInContext(
-            container,
-            kind: NoteKind.code,
-            language: 'javascript',
-          );
-        },
+        title: context.tr('Tasks'),
+        icon: LucideIcons.listChecks,
+        action: () => showPage(AppPage.tasks),
+      ),
+      _Entry(
+        title: context.tr('Calendar'),
+        icon: LucideIcons.calendar,
+        action: () => showPage(AppPage.calendar),
+      ),
+      _Entry(
+        title: context.tr('Open canvas home'),
+        icon: LucideIcons.shapes,
+        action: () => showNotes(const NavFilter.canvas()),
+      ),
+      _Entry(
+        title: context.tr('Link graph'),
+        icon: LucideIcons.waypoints,
+        action: () => showPage(AppPage.graph),
       ),
       _Entry(
         title: context.tr('Note templates\u2026'),
         icon: LucideIcons.layoutTemplate,
+        action: () => showPage(AppPage.templates),
+      ),
+
+      _Entry(
+        title: context.tr('Starred'),
+        icon: LucideIcons.star,
+        action: () => showNotes(const NavFilter.starred()),
+      ),
+      _Entry(
+        title: context.tr('Open trash'),
+        icon: LucideIcons.trash2,
+        action: () => showNotes(const NavFilter.trash()),
+      ),
+      _Entry(
+        title: context.tr('Settings'),
+        hint: keys[AppShortcut.settings]!.label,
+        icon: LucideIcons.settings,
         action: () {
-          final host = Navigator.of(context).context;
           close();
-          showTemplatesDialog(host);
+          showSettingsDialog(ctx);
         },
       ),
       if (ref.read(templateTargetProvider) != null)
@@ -300,7 +332,7 @@ class _PaletteState extends ConsumerState<_Palette> {
           action: () {
             final host = Navigator.of(context).context;
             close();
-            showTemplatesDialog(host, insertOnly: true);
+            showTemplatePicker(host);
           },
         ),
       if (!PlatformInfo.isMobile && ref.read(openNoteIdProvider) != null)
@@ -335,20 +367,6 @@ class _PaletteState extends ConsumerState<_Palette> {
               ],
             );
             if (picked != null && host.mounted) open.openSideBySide(picked);
-          },
-        ),
-      for (final layout in WorkspaceLayout.values)
-        _Entry(
-          title: context.tr('Layout: {name}', {
-            'name': context.tr(layout.label),
-          }),
-          hint: layout == WorkspaceLayout.noteOnly
-              ? keys[AppShortcut.focusMode]!.label
-              : null,
-          icon: layoutIcon(layout),
-          action: () {
-            close();
-            container.read(layoutActionsProvider).apply(layout);
           },
         ),
       _Entry(
@@ -389,68 +407,20 @@ class _PaletteState extends ConsumerState<_Palette> {
             container.read(viewModeProvider.notifier).set(m);
           },
         ),
-      for (final pal in Palettes.all)
+      for (final layout in WorkspaceLayout.values)
         _Entry(
-          title: context.tr('Theme: {name}', {'name': context.tr(pal.name)}),
-          icon: LucideIcons.palette,
+          title: context.tr('Layout: {name}', {
+            'name': context.tr(layout.label),
+          }),
+          hint: layout == WorkspaceLayout.noteOnly
+              ? keys[AppShortcut.focusMode]!.label
+              : null,
+          icon: layoutIcon(layout),
           action: () {
             close();
-            revealTheme(
-              () => container
-                  .read(settingsProvider.notifier)
-                  .update((s) => s.copyWith(themeId: pal.id)),
-            );
+            container.read(layoutActionsProvider).apply(layout);
           },
         ),
-      _Entry(
-        title: context.tr('Recently opened'),
-        icon: LucideIcons.history,
-        action: () {
-          close();
-          container
-              .read(navFilterProvider.notifier)
-              .select(const NavFilter.recent());
-          container.read(notesOverviewProvider.notifier).set(false);
-        },
-      ),
-      _Entry(
-        title: context.tr('Starred'),
-        icon: LucideIcons.star,
-        action: () {
-          close();
-          container
-              .read(navFilterProvider.notifier)
-              .select(const NavFilter.starred());
-          container.read(notesOverviewProvider.notifier).set(false);
-        },
-      ),
-      _Entry(
-        title: context.tr('Tasks'),
-        icon: LucideIcons.listChecks,
-        action: () {
-          final navigator = Navigator.of(context);
-          close();
-          showTaskDashboard(navigator.context);
-        },
-      ),
-      _Entry(
-        title: context.tr('Calendar'),
-        icon: LucideIcons.calendar,
-        action: () {
-          final navigator = Navigator.of(context);
-          close();
-          showCalendarView(navigator.context);
-        },
-      ),
-      _Entry(
-        title: context.tr('Link graph'),
-        icon: LucideIcons.waypoints,
-        action: () {
-          final navigator = Navigator.of(context);
-          close();
-          showGraphView(navigator.context);
-        },
-      ),
       _Entry(
         title: context.tr('Next tab'),
         hint: keys[AppShortcut.nextTab]!.label,
@@ -472,13 +442,62 @@ class _PaletteState extends ConsumerState<_Palette> {
         },
       ),
       _Entry(
-        title: context.tr('Open trash'),
-        icon: LucideIcons.trash2,
+        title: context.tr('Reopen closed tab'),
+        hint: keys[AppShortcut.reopenTab]!.label,
+        icon: LucideIcons.rotateCcw,
         action: () {
           close();
-          container
-              .read(navFilterProvider.notifier)
-              .select(const NavFilter.trash());
+          container.read(persistenceProvider).flushEditors();
+          container.read(openNoteProvider.notifier).reopenClosedTab();
+        },
+      ),
+      _Entry(
+        title: context.tr('New code note (Python)'),
+        icon: LucideIcons.squareTerminal,
+        action: () {
+          close();
+          createNoteInContext(
+            container,
+            kind: NoteKind.code,
+            language: 'python',
+          );
+        },
+      ),
+      _Entry(
+        title: context.tr('New code note (JavaScript)'),
+        icon: LucideIcons.fileCode,
+        action: () {
+          close();
+          createNoteInContext(
+            container,
+            kind: NoteKind.code,
+            language: 'javascript',
+          );
+        },
+      ),
+      _Entry(
+        title: context.tr('Import files'),
+        icon: LucideIcons.upload,
+        action: () {
+          close();
+          showImportDialog(ctx);
+        },
+      ),
+      _Entry(
+        title: context.tr('Import from folder…'),
+        icon: LucideIcons.folderOpen,
+        action: () {
+          close();
+          showImportDialog(ctx, folder: true);
+        },
+      ),
+      _Entry(
+        title: context.tr('Import from Obsidian, Notion, Evernote, Joplin…'),
+        icon: LucideIcons.arrowDownToLine,
+        action: () {
+          final navigator = Navigator.of(context);
+          close();
+          showImportSourcePicker(navigator.context);
         },
       ),
       if (container.read(noteVaultProvider).isNotEmpty)
@@ -490,26 +509,34 @@ class _PaletteState extends ConsumerState<_Palette> {
             container.read(noteVaultProvider.notifier).lockAll();
           },
         ),
-      _Entry(
-        title: context.tr('Reopen closed tab'),
-        hint: keys[AppShortcut.reopenTab]!.label,
-        icon: LucideIcons.rotateCcw,
-        action: () {
-          close();
-          container.read(persistenceProvider).flushEditors();
-          container.read(openNoteProvider.notifier).reopenClosedTab();
-        },
-      ),
-      _Entry(
-        title: context.tr('Settings'),
-        hint: keys[AppShortcut.settings]!.label,
-        icon: LucideIcons.settings,
-        action: () {
-          close();
-          showSettingsDialog(ctx);
-        },
-      ),
+      for (final pal in Palettes.all)
+        _Entry(
+          title: context.tr('Theme: {name}', {'name': context.tr(pal.name)}),
+          icon: LucideIcons.palette,
+          action: () {
+            close();
+            revealTheme(
+              () => container
+                  .read(settingsProvider.notifier)
+                  .update((s) => s.copyWith(themeId: pal.id)),
+            );
+          },
+        ),
     ];
+  }
+
+  /// Entries whose title matches [q]; those that contain it as typed first.
+  static List<_Entry> _matching(List<_Entry> entries, String q) {
+    if (q.isEmpty) return entries;
+    final exact = <_Entry>[], loose = <_Entry>[];
+    for (final entry in entries) {
+      if (entry.title.toLowerCase().contains(q.toLowerCase())) {
+        exact.add(entry);
+      } else if (_fuzzy(entry.title, q)) {
+        loose.add(entry);
+      }
+    }
+    return [...exact, ...loose];
   }
 
   /// Commands for the open note (move, tag, status, export, history...).
@@ -520,16 +547,17 @@ class _PaletteState extends ConsumerState<_Palette> {
     final container = ProviderScope.containerOf(context);
     final navigator = Navigator.of(context);
     final library = container.read(libraryProvider.notifier);
-    final title = note.displayTitle;
+    // The group's heading names the note once for all of its commands.
+    final section = '${context.tr('Current note')}: ${note.displayTitle}';
     // Dialogs open from the navigator's context: the palette's own context
     // is gone once it closes.
     BuildContext host() => navigator.context;
     void close() => navigator.pop();
-    String forNote(String label) => '$label \u2014 $title';
 
     return [
       _Entry(
-        title: forNote(context.tr('Move to notebook\u2026')),
+        section: section,
+        title: context.tr('Move to notebook\u2026'),
         icon: LucideIcons.folderInput,
         action: () async {
           close();
@@ -551,7 +579,8 @@ class _PaletteState extends ConsumerState<_Palette> {
         },
       ),
       _Entry(
-        title: forNote(context.tr('Add or remove tag\u2026')),
+        section: section,
+        title: context.tr('Add or remove tag\u2026'),
         icon: LucideIcons.tag,
         action: () async {
           close();
@@ -574,7 +603,8 @@ class _PaletteState extends ConsumerState<_Palette> {
         },
       ),
       _Entry(
-        title: forNote(context.tr('Change status\u2026')),
+        section: section,
+        title: context.tr('Change status\u2026'),
         icon: LucideIcons.flag,
         action: () async {
           close();
@@ -596,8 +626,9 @@ class _PaletteState extends ConsumerState<_Palette> {
         },
       ),
       _Entry(
-        title: forNote(
-          context.tr(note.starred ? 'Remove from starred' : 'Add to starred'),
+        section: section,
+        title: context.tr(
+          note.starred ? 'Remove from starred' : 'Add to starred',
         ),
         icon: note.starred ? LucideIcons.starOff : LucideIcons.star,
         action: () {
@@ -606,7 +637,8 @@ class _PaletteState extends ConsumerState<_Palette> {
         },
       ),
       _Entry(
-        title: forNote(context.tr(note.pinned ? 'Unpin' : 'Pin to top')),
+        section: section,
+        title: context.tr(note.pinned ? 'Unpin' : 'Pin to top'),
         icon: note.pinned ? LucideIcons.pinOff : LucideIcons.pin,
         action: () {
           close();
@@ -614,7 +646,8 @@ class _PaletteState extends ConsumerState<_Palette> {
         },
       ),
       _Entry(
-        title: forNote(context.tr('Export PDF')),
+        section: section,
+        title: context.tr('Export PDF'),
         icon: LucideIcons.fileDown,
         action: () {
           close();
@@ -624,7 +657,8 @@ class _PaletteState extends ConsumerState<_Palette> {
         },
       ),
       _Entry(
-        title: forNote(context.tr('Print')),
+        section: section,
+        title: context.tr('Print'),
         icon: LucideIcons.printer,
         action: () {
           close();
@@ -637,7 +671,8 @@ class _PaletteState extends ConsumerState<_Palette> {
       ),
       if (!note.isLocked)
         _Entry(
-          title: forNote(context.tr('Version history')),
+          section: section,
+          title: context.tr('Version history'),
           icon: LucideIcons.history,
           action: () {
             close();
@@ -646,7 +681,8 @@ class _PaletteState extends ConsumerState<_Palette> {
           },
         ),
       _Entry(
-        title: forNote(context.tr('Duplicate')),
+        section: section,
+        title: context.tr('Duplicate'),
         icon: LucideIcons.copy,
         action: () {
           close();
@@ -659,7 +695,8 @@ class _PaletteState extends ConsumerState<_Palette> {
       ),
       if (!note.isLocked)
         _Entry(
-          title: forNote(context.tr('Lock with password\u2026')),
+          section: section,
+          title: context.tr('Lock with password\u2026'),
           icon: LucideIcons.lock,
           action: () {
             close();
@@ -669,7 +706,8 @@ class _PaletteState extends ConsumerState<_Palette> {
         )
       else if (container.read(noteVaultProvider).containsKey(note.id))
         _Entry(
-          title: forNote(context.tr('Lock now')),
+          section: section,
+          title: context.tr('Lock now'),
           icon: LucideIcons.lock,
           action: () {
             close();
@@ -678,7 +716,8 @@ class _PaletteState extends ConsumerState<_Palette> {
         ),
       if (canOpenNoteWindows && ref.read(noteWindowProvider) == null)
         _Entry(
-          title: forNote(context.tr('Open in new window')),
+          section: section,
+          title: context.tr('Open in new window'),
           icon: LucideIcons.externalLink,
           action: () {
             close();
@@ -686,7 +725,8 @@ class _PaletteState extends ConsumerState<_Palette> {
           },
         ),
       _Entry(
-        title: forNote(context.tr('Show in link graph')),
+        section: section,
+        title: context.tr('Show in link graph'),
         icon: LucideIcons.waypoints,
         action: () {
           close();
@@ -694,7 +734,8 @@ class _PaletteState extends ConsumerState<_Palette> {
         },
       ),
       _Entry(
-        title: forNote(context.tr('Close tab')),
+        section: section,
+        title: context.tr('Close tab'),
         hint: ref.read(shortcutsProvider)[AppShortcut.closeTab]!.label,
         icon: LucideIcons.appWindow,
         action: () {
@@ -704,7 +745,8 @@ class _PaletteState extends ConsumerState<_Palette> {
         },
       ),
       _Entry(
-        title: forNote(context.tr('Move to trash')),
+        section: section,
+        title: context.tr('Move to trash'),
         icon: LucideIcons.trash2,
         action: () {
           close();
@@ -738,9 +780,9 @@ class _PaletteState extends ConsumerState<_Palette> {
     }
     if (commandsOnly) {
       return [
-        ..._noteCommands(),
-        ..._commands(ctx),
-      ].where((c) => _fuzzy(c.title, q)).toList();
+        ..._matching(_commands(ctx), q),
+        ..._matching(_noteCommands(), q),
+      ];
     }
 
     final lib = ref.watch(libraryProvider);
@@ -757,9 +799,9 @@ class _PaletteState extends ConsumerState<_Palette> {
     }
     if (_mode == CommandPaletteMode.notes) return _noteRows;
     final commands = [
-      ..._noteCommands(),
-      ..._commands(ctx),
-    ].where((c) => _fuzzy(c.title, q)).toList();
+      ..._matching(_commands(ctx), q),
+      ..._matching(_noteCommands(), q),
+    ];
     return [..._noteRows, ..._bookmarks(q).take(4), ...commands];
   }
 
@@ -983,6 +1025,7 @@ class _PaletteState extends ConsumerState<_Palette> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: TextField(
+                        contextMenuBuilder: fieldMenu,
                         controller: _controller,
                         focusNode: _focus,
                         autofocus: true,
@@ -1012,7 +1055,6 @@ class _PaletteState extends ConsumerState<_Palette> {
                         ),
                       ),
                     ),
-                    if (media.width >= 620) _scopes(context),
                     if (_mode != CommandPaletteMode.bookmarks &&
                         _mode != CommandPaletteMode.commands &&
                         !query.startsWith('>'))
@@ -1043,6 +1085,7 @@ class _PaletteState extends ConsumerState<_Palette> {
                 ),
               ),
             ),
+            _scopes(context),
             Flexible(
               child: AnimatedSize(
                 duration: Motion.normal,
@@ -1080,7 +1123,13 @@ class _PaletteState extends ConsumerState<_Palette> {
                                     child: Align(
                                       alignment: Alignment.centerLeft,
                                       child: Text(
-                                        context.tr(results[i].group),
+                                        results[i].section ??
+                                            context.tr(results[i].group),
+                                        key: ValueKey(
+                                          'palette-group-${results[i].group}',
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
                                         style: TextStyle(
                                           color: p.textFaint,
                                           fontSize: Fs.caption,
@@ -1099,6 +1148,8 @@ class _PaletteState extends ConsumerState<_Palette> {
             ),
             Container(
               height: 40,
+              width: double.infinity,
+              alignment: Alignment.centerLeft,
               padding: const EdgeInsets.symmetric(horizontal: Sp.md),
               decoration: BoxDecoration(
                 color: p.fill.withValues(alpha: p.isDark ? .23 : .38),
@@ -1106,47 +1157,36 @@ class _PaletteState extends ConsumerState<_Palette> {
               ),
               child: DefaultTextStyle.merge(
                 style: TextStyle(color: p.textFaint, fontSize: Fs.caption),
-                child: Row(
-                  spacing: Sp.md,
-                  children: [
-                    if (media.width >= 450)
-                      Flexible(
-                        flex: 4,
-                        child: _FooterHint(
+                child: SingleChildScrollView(
+                  // Each hint keeps its own width; a very narrow window cuts
+                  // off the last ones.
+                  scrollDirection: Axis.horizontal,
+                  physics: const NeverScrollableScrollPhysics(),
+                  child: Row(
+                    spacing: Sp.lg,
+                    children: [
+                      if (media.width >= 450)
+                        _FooterHint(
                           keys: const ['↑', '↓'],
                           label: context.tr('Navigate'),
                         ),
-                      ),
-                    Flexible(
-                      flex: 3,
-                      child: _FooterHint(
+                      _FooterHint(
                         keys: const ['↵'],
                         label: context.tr('Select'),
                       ),
-                    ),
-                    if (media.width >= 620 &&
-                        results.isNotEmpty &&
-                        results[_index].openBeside != null)
-                      Expanded(
-                        flex: 6,
-                        child: _FooterHint(
+                      if (media.width >= 620 &&
+                          results.isNotEmpty &&
+                          results[_index].openBeside != null)
+                        _FooterHint(
                           keys: const ['⇧', '↵'],
                           label: context.tr('Open side by side'),
                         ),
-                      )
-                    else
-                      const Spacer(),
-                    Flexible(
-                      flex: 3,
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: _FooterHint(
-                          keys: const ['esc'],
-                          label: context.tr('Close'),
-                        ),
+                      _FooterHint(
+                        keys: const ['esc'],
+                        label: context.tr('Close'),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -1182,22 +1222,12 @@ class _PaletteState extends ConsumerState<_Palette> {
             child: Row(
               spacing: Sp.sm,
               children: [
-                Container(
-                  width: 26,
-                  height: 26,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: e.note || e.bookmark != null
-                        ? p.accent.withValues(alpha: .09)
-                        : p.fill,
-                    borderRadius: BorderRadius.circular(Rad.sm),
-                  ),
+                SizedBox.square(
+                  dimension: 24,
                   child: Icon(
                     e.icon,
-                    size: 15,
-                    color: e.note || e.bookmark != null
-                        ? p.accentText
-                        : p.textMuted,
+                    size: Density.icon,
+                    color: _index == i ? p.accentText : p.iconSecondary,
                   ),
                 ),
                 Expanded(

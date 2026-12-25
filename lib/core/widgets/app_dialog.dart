@@ -6,7 +6,84 @@ import '../l10n/app_strings.dart';
 import '../theme/app_palette.dart';
 import '../theme/tokens.dart';
 import 'app_icon_button.dart';
+import 'kit/button.dart';
 import 'kit/spinner.dart';
+import 'kit/tooltip.dart';
+import 'window_frame.dart';
+import 'kit/text_menu.dart';
+
+/// Marks a tool view (tasks, calendar, link graph…) that fills the main
+/// area of the window. An [AppDialog] below it draws itself as a page: a
+/// toolbar in place of the dialog header, and no close or expand button.
+///
+/// Pages lay out by their own size, not the window's: a sidebar next to
+/// them would otherwise make them pick a layout that does not fit.
+class AppPageHost extends StatelessWidget {
+  const AppPageHost({
+    super.key,
+    required this.onNavigation,
+    required this.child,
+  });
+
+  /// Shows or hides the sidebar.
+  final VoidCallback onNavigation;
+  final Widget child;
+
+  static bool of(BuildContext context) => _scope(context) != null;
+
+  /// The surface behind the content of a dialog or page.
+  static Color background(BuildContext context) =>
+      of(context) ? context.palette.editorBg : context.palette.surface;
+
+  static _PageScope? _scope(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<_PageScope>();
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) => MediaQuery(
+      data: MediaQuery.of(context).copyWith(size: constraints.biggest),
+      child: _PageScope(onNavigation: onNavigation, child: child),
+    ),
+  );
+}
+
+class _PageScope extends InheritedWidget {
+  const _PageScope({required this.onNavigation, required super.child});
+  final VoidCallback onNavigation;
+
+  @override
+  bool updateShouldNotify(_PageScope oldWidget) => false;
+}
+
+/// The main action in the header of a page: only its icon where the title
+/// needs the room.
+class PageAction extends StatelessWidget {
+  const PageAction({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.onPressed,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) =>
+      MediaQuery.sizeOf(context).width - WindowFrame.captionWidth < 440
+      ? AppButton(leadingIcon: icon, tooltip: label, onPressed: onPressed)
+      : FilledButton.icon(
+          onPressed: onPressed,
+          icon: Icon(icon, size: Density.icon),
+          label: Text(label),
+        );
+}
+
+/// Closes the dialog that shows a tool view; a page stays where it is.
+void closeToolView(BuildContext context) {
+  if (!AppPageHost.of(context)) Navigator.pop(context);
+}
 
 /// Shared modal frame with inline header, padded body and optional footer.
 ///
@@ -21,6 +98,7 @@ class AppDialog extends StatelessWidget {
     this.icon,
     this.iconColor,
     this.subtitle,
+    this.caption,
     this.actions = const [],
     this.footerLeading,
     this.headerActions = const [],
@@ -31,11 +109,21 @@ class AppDialog extends StatelessWidget {
     this.bodyPadding = const EdgeInsets.all(Sp.xlg),
     this.showClose = true,
     this.onClose,
+    this.pageWidth,
   });
 
   final String title;
+
+  /// Widest the content gets when shown as a page (see [AppPageHost]);
+  /// null fills the window.
+  final double? pageWidth;
   final VoidCallback? onBack;
+
+  /// Explains what this is. A page keeps it behind an "i" next to the title.
   final String? subtitle;
+
+  /// A short fact shown next to the title of a page, such as a date.
+  final String? caption;
   final IconData? icon;
   final Color? iconColor;
   final Widget? content;
@@ -76,8 +164,125 @@ class AppDialog extends StatelessWidget {
     );
   }
 
+  Widget _page(BuildContext context, VoidCallback onNavigation) {
+    final p = context.palette;
+    final flexibleActions = headerActions.any((action) => action is Flexible);
+    final titleText = Text(
+      title,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        color: p.text,
+        fontSize: Fs.body,
+        fontWeight: FontWeight.w600,
+      ),
+    );
+    Widget body = Padding(padding: bodyPadding, child: content);
+    if (scrollable) body = SingleChildScrollView(child: body);
+    if (pageWidth case final width?) {
+      body = Center(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: width),
+          child: SizedBox.expand(child: body),
+        ),
+      );
+    }
+    return Material(
+      color: p.editorBg,
+      child: SafeArea(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            WindowDragArea(
+              child: Container(
+                height: Density.toolbar,
+                decoration: BoxDecoration(
+                  border: Border(bottom: BorderSide(color: p.separator)),
+                ),
+                padding: const EdgeInsets.symmetric(horizontal: Sp.md),
+                child: LayoutBuilder(
+                  builder: (context, constraints) => Row(
+                    children: [
+                      AppIconButton(
+                        icon: LucideIcons.panelLeft,
+                        onPressed: onNavigation,
+                        tooltip: context.tr('Toggle sidebar'),
+                      ),
+                      const SizedBox(width: Sp.xs),
+                      if (flexibleActions)
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: constraints.maxWidth * .3,
+                          ),
+                          child: titleText,
+                        )
+                      else
+                        // Plain text, so this part still moves the window.
+                        Expanded(
+                          child: Row(
+                            children: [
+                              Flexible(
+                                child:
+                                    caption == null ||
+                                        constraints.maxWidth < 560
+                                    ? titleText
+                                    // One line of text, so both parts share
+                                    // the baseline.
+                                    : Text.rich(
+                                        TextSpan(
+                                          text: title,
+                                          style: titleText.style,
+                                          children: [
+                                            TextSpan(
+                                              text: '  $caption',
+                                              style: TextStyle(
+                                                color: p.textMuted,
+                                                fontSize: Fs.small,
+                                                fontWeight: FontWeight.w400,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                              ),
+                              if (subtitle case final text?) InfoTip(text),
+                            ],
+                          ),
+                        ),
+                      for (final action in headerActions) ...[
+                        const SizedBox(width: Sp.sm),
+                        action,
+                      ],
+                      const CaptionSpace(),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            if (content != null)
+              Expanded(
+                child: DefaultTextStyle.merge(
+                  style: TextStyle(
+                    color: p.textMuted,
+                    fontSize: Fs.body,
+                    height: Fs.lineHeight(Fs.body),
+                  ),
+                  child: body,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (AppPageHost._scope(context) case final page?) {
+      return _page(context, page.onNavigation);
+    }
     final p = context.palette;
     final media = MediaQuery.of(context);
     final available =
@@ -129,21 +334,7 @@ class AppDialog extends StatelessWidget {
                         ))) ...[
                   // A plain info glyph would repeat the "i" button on the right.
                   if (constraints.maxWidth > 375 || headerActions.isEmpty) ...[
-                    Container(
-                      width: 30,
-                      height: 30,
-                      decoration: BoxDecoration(
-                        color: (iconColor ?? p.accent).withValues(
-                          alpha: p.isDark ? .16 : .09,
-                        ),
-                        borderRadius: BorderRadius.circular(Rad.md),
-                      ),
-                      child: Icon(
-                        icon,
-                        size: 16,
-                        color: iconColor ?? p.accentText,
-                      ),
-                    ),
+                    Icon(icon, size: 18, color: iconColor ?? p.iconSecondary),
                     const SizedBox(width: Sp.md),
                   ],
                 ],
@@ -388,6 +579,7 @@ class _HeaderState extends State<_Header> {
                     ),
                     child: SingleChildScrollView(
                       child: SelectableText(
+                        contextMenuBuilder: fieldMenu,
                         widget.subtitle!,
                         style: TextStyle(
                           color: p.textMuted,
@@ -688,10 +880,16 @@ class DialogEmptyState extends StatelessWidget {
     required this.message,
     this.icon = LucideIcons.inbox,
     this.loading = false,
+    this.actionLabel,
+    this.onAction,
   });
   final String message;
   final IconData icon;
   final bool loading;
+
+  /// A way out of the empty state; no button without a label.
+  final String? actionLabel;
+  final VoidCallback? onAction;
 
   @override
   Widget build(BuildContext context) {
@@ -705,15 +903,7 @@ class DialogEmptyState extends StatelessWidget {
             if (loading)
               const AppSpinner(size: 24)
             else
-              Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(
-                  color: p.fill,
-                  borderRadius: BorderRadius.circular(Rad.lg),
-                ),
-                child: Icon(icon, size: 23, color: p.textMuted),
-              ),
+              Icon(icon, size: 28, color: p.textFaint),
             const SizedBox(height: Sp.md),
             Text(
               message,
@@ -724,6 +914,10 @@ class DialogEmptyState extends StatelessWidget {
                 height: 1.5,
               ),
             ),
+            if (actionLabel case final label?) ...[
+              const SizedBox(height: Sp.lg),
+              OutlinedButton(onPressed: onAction, child: Text(label)),
+            ],
           ],
         ),
       ),

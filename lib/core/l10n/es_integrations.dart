@@ -229,8 +229,8 @@ const esIntegrations = <String, String>{
   'Import notebooks and tags from a Joplin .jex export.':
       'Importa cuadernos y etiquetas desde una exportación .jex de Joplin.',
   'Bring Google Calendar into Markbit': 'Conecta Google Calendar con Markbit',
-  'This build has no Google client yet.':
-      'Esta compilación aún no incluye un cliente de Google.',
+  'Google sign-in is coming soon. Until then, add your calendar with its secret iCal address.':
+      'El inicio de sesión con Google llegará próximamente. Mientras tanto, añade tu calendario con su dirección secreta de iCal.',
   'Connect your Google Calendar account':
       'Conecta tu cuenta de Google Calendar',
   'Connect with your OAuth client': 'Conecta con tu cliente de OAuth',
@@ -262,8 +262,8 @@ const esIntegrations = <String, String>{
   'Keep a copy of synced events for offline viewing.':
       'Conserva una copia de los eventos sincronizados para consultarlos sin conexión.',
   'No calendars were found.': 'No se encontraron calendarios.',
-  'Outlook account sign-in is available in official builds. You can still add a published ICS link.':
-      'El inicio de sesión de Outlook está disponible en las compilaciones oficiales. Puedes añadir un enlace ICS publicado.',
+  'Microsoft sign-in is coming soon. Until then, add a published ICS link.':
+      'El inicio de sesión con Microsoft llegará próximamente. Mientras tanto, añade un enlace ICS publicado.',
   'Open Apple Account': 'Abrir cuenta de Apple',
   'CalDAV server URL': 'URL del servidor CalDAV',
   'Enter a valid HTTPS CalDAV URL.':
@@ -273,7 +273,8 @@ const esIntegrations = <String, String>{
   'Enter a valid account username.': 'Introduce un nombre de usuario válido.',
   'App-specific password': 'Contraseña específica para apps',
   'Enter a password.': 'Introduce una contraseña.',
-  'Available in official builds': 'Disponible en compilaciones oficiales',
+  'Coming soon': 'Próximamente',
+  'Sign-in coming soon': 'Inicio de sesión próximamente',
   'Connect your Microsoft account': 'Conecta tu cuenta de Microsoft',
   'Connect account': 'Conectar cuenta',
   'Adding your account…': 'Añadiendo tu cuenta…',

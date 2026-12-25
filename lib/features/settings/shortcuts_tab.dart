@@ -114,13 +114,6 @@ class ShortcutsTab extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.only(bottom: Sp.md),
-          child: Text(
-            context.tr('Click an action and press the new key combination.'),
-            style: TextStyle(color: p.textMuted, fontSize: Fs.caption),
-          ),
-        ),
         SettingsGroup(
           context.tr('General'),
           actions: [
@@ -324,14 +317,14 @@ class _CaptureDialogState extends State<_CaptureDialog> {
                   'Reserved for “{action}”. Choose a different shortcut.',
                   {'action': context.tr(reserved.label)},
                 ),
-                style: TextStyle(color: p.warning, fontSize: Fs.small),
+                style: TextStyle(color: p.warningText, fontSize: Fs.small),
               )
             else if (combo != null && !usable)
               Text(
                 context.tr(
                   'Add Ctrl, Alt or Cmd so the key can still be typed.',
                 ),
-                style: TextStyle(color: p.danger, fontSize: Fs.small),
+                style: TextStyle(color: p.dangerText, fontSize: Fs.small),
               )
             else
               for (final conflict in conflicts)
@@ -339,7 +332,7 @@ class _CaptureDialogState extends State<_CaptureDialog> {
                   context.tr('Already used by “{action}”.', {
                     'action': context.tr(conflict.label),
                   }),
-                  style: TextStyle(color: p.warning, fontSize: Fs.small),
+                  style: TextStyle(color: p.warningText, fontSize: Fs.small),
                 ),
           ],
         ),

@@ -144,7 +144,7 @@ class _NotificationCardState extends State<_NotificationCard>
   Widget build(BuildContext context) {
     final p = context.palette;
     final n = widget.notice;
-    final (bg, fg, icon) = noticeStyle(p, n.kind);
+    final (color, icon) = noticeStyle(p, n.kind);
     // A slightly raised surface so the toast separates from dark editors.
     final surface = p.isDark
         ? Color.alphaBlend(Colors.white.withValues(alpha: .05), p.bgPrimary)
@@ -154,7 +154,7 @@ class _NotificationCardState extends State<_NotificationCard>
       child: Container(
         key: const ValueKey('app-notification'),
         clipBehavior: Clip.antiAlias,
-        padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+        padding: const EdgeInsets.fromLTRB(14, 8, 10, 8),
         decoration: ShapeDecoration(
           color: surface,
           shadows: [
@@ -177,17 +177,8 @@ class _NotificationCardState extends State<_NotificationCard>
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              width: 28,
-              height: 28,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: bg,
-                borderRadius: BorderRadius.circular(Rad.btn),
-              ),
-              child: Icon(icon, size: 16, color: fg),
-            ),
-            const SizedBox(width: 10),
+            Icon(icon, size: 18, color: color),
+            const SizedBox(width: Sp.md),
             Flexible(
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 4),
@@ -239,16 +230,24 @@ class _NotificationCardState extends State<_NotificationCard>
       curve: Curves.easeOutCubic,
       reverseCurve: Curves.easeInCubic,
     );
+    // Bottom right, clear of the status bar: out of the way of the toolbars,
+    // the title and the text being written.
     return Positioned(
-      top: 0,
       left: 0,
       right: 0,
+      bottom: MediaQuery.viewInsetsOf(context).bottom,
       child: SafeArea(
-        bottom: false,
+        top: false,
         child: Align(
-          alignment: Alignment.topCenter,
+          alignment: Alignment.bottomRight,
+          heightFactor: 1,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+            padding: const EdgeInsets.fromLTRB(
+              Sp.lg,
+              0,
+              Sp.lg,
+              Density.controlSm + Sp.lg,
+            ),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 440),
               child: AnimatedBuilder(
@@ -256,7 +255,7 @@ class _NotificationCardState extends State<_NotificationCard>
                 builder: (context, child) {
                   final t = curved.value;
                   final closing = _animation.status == AnimationStatus.reverse;
-                  final dy = -(1 - t) * (closing ? 10 : 18);
+                  final dy = (1 - t) * (closing ? 10 : 18);
                   final scale = 1 - (1 - t) * (closing ? .03 : .05);
                   return Opacity(
                     opacity: t.clamp(0, 1),

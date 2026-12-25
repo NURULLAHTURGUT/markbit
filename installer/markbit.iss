@@ -2,11 +2,11 @@
 ;
 ; Build the app first, then compile this script from the repository root:
 ;   flutter build windows --release
-;   iscc /DAppVersion=2.2.1 installer\markbit.iss
+;   iscc /DAppVersion=2.3.0 installer\markbit.iss
 ; The installer is written to installer\Output\.
 
 #ifndef AppVersion
-  #define AppVersion "2.2.1"
+  #define AppVersion "2.3.0"
 #endif
 
 #define AppName "Markbit"

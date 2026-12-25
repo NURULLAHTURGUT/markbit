@@ -5,6 +5,7 @@ import '../application/library_notifier.dart';
 import '../core/util/ids.dart';
 import '../domain/languages.dart';
 import 'models/note.dart';
+import 'note_images.dart';
 
 class ImportCandidate {
   ImportCandidate({
@@ -21,12 +22,26 @@ class ImportCandidate {
   final List<String> folders;
   final bool duplicate;
   final List<String> warnings;
+
+  ImportCandidate copyWith({List<String>? folders, bool? duplicate}) =>
+      ImportCandidate(
+        path: path,
+        note: note,
+        tags: tags,
+        folders: folders ?? this.folders,
+        duplicate: duplicate ?? this.duplicate,
+        warnings: warnings,
+      );
 }
 
 class ImportPlan {
-  const ImportPlan(this.files, this.skipped);
+  const ImportPlan(this.files, this.skipped, {this.unreadable = const []});
   final List<ImportCandidate> files;
   final List<String> skipped;
+
+  /// The part of [skipped] with a supported type: too large, not UTF-8 text
+  /// or not accessible.
+  final List<String> unreadable;
 }
 
 /// Rewrites a Markdown body during import (e.g. Obsidian `![[embeds]]`) and
@@ -117,6 +132,13 @@ String _csvCell(String value) => value
 
 /// Scans without changing the library. Images are embedded for portable notes.
 abstract final class NoteImportService {
+  /// Equal for notes with the same kind, title and text. Pictures count by
+  /// their data: an import has them in the text, a saved note beside it.
+  static String fingerprint(Note note) {
+    final text = NoteImages.expand(note).replaceAll('\r\n', '\n').trimRight();
+    return '${note.kind.name}\u0000${note.title}\u0000$text';
+  }
+
   static Future<ImportPlan> prepare(
     List<String> paths,
     Library library, {
@@ -127,9 +149,11 @@ abstract final class NoteImportService {
   }) async {
     final files = <ImportCandidate>[];
     final skipped = <String>[];
+    final unreadable = <String>[];
     final seen = {
       for (final n in library.notes.values)
-        '${n.kind.name}\u0000${n.title}\u0000${n.body}',
+        // The text of a locked note is not known.
+        if (!n.isLocked) fingerprint(n),
     };
     for (final path in paths) {
       final ext = p.extension(path).replaceFirst('.', '').toLowerCase();
@@ -147,6 +171,7 @@ abstract final class NoteImportService {
         final file = File(path);
         if (await file.length() > 32 * 1024 * 1024) {
           skipped.add(path);
+          unreadable.add(path);
           continue;
         }
         final content = (await file.readAsString()).replaceFirst(
@@ -227,9 +252,16 @@ abstract final class NoteImportService {
             root: root ?? p.dirname(path),
           );
         }
-        final kind = markdown || table ? NoteKind.markdown : NoteKind.code;
-        final fingerprint = '${kind.name}\u0000$title\u0000$body';
-        final duplicate = !seen.add(fingerprint);
+        final note = Note(
+          id: newId(),
+          title: title,
+          body: body,
+          kind: markdown || table ? NoteKind.markdown : NoteKind.code,
+          language: language?.id,
+          status: status,
+          createdAt: created,
+          updatedAt: updated,
+        );
         final folders = root == null
             ? <String>[]
             : p
@@ -239,27 +271,51 @@ abstract final class NoteImportService {
         files.add(
           ImportCandidate(
             path: path,
-            note: Note(
-              id: newId(),
-              title: title,
-              body: body,
-              kind: kind,
-              language: language?.id,
-              status: status,
-              createdAt: created,
-              updatedAt: updated,
-            ),
+            note: note,
             tags: tags,
             folders: folders,
-            duplicate: duplicate,
+            duplicate: !seen.add(fingerprint(note)),
             warnings: warnings,
           ),
         );
       } catch (_) {
         skipped.add(path);
+        unreadable.add(path);
       }
     }
-    return ImportPlan(files, skipped);
+    return ImportPlan(files, skipped, unreadable: unreadable);
+  }
+
+  /// Files and folders together; the notes of a folder go to a notebook with
+  /// its name.
+  static Future<ImportPlan> mixed(List<String> paths, Library library) async {
+    final loose = <String>[];
+    final plans = <ImportPlan>[];
+    for (final path in paths) {
+      if (!await FileSystemEntity.isDirectory(path)) {
+        loose.add(path);
+        continue;
+      }
+      final plan = await folder(path, library);
+      plans.add(
+        ImportPlan([
+          for (final file in plan.files)
+            file.copyWith(folders: [p.basename(path), ...file.folders]),
+        ], plan.skipped),
+      );
+    }
+    if (loose.isNotEmpty) plans.insert(0, await prepare(loose, library));
+    final seen = <String>{};
+    return ImportPlan(
+      [
+        for (final plan in plans)
+          for (final file in plan.files)
+            file.copyWith(
+              duplicate: !seen.add(fingerprint(file.note)) || file.duplicate,
+            ),
+      ],
+      [for (final plan in plans) ...plan.skipped],
+    );
   }
 
   static Future<ImportPlan> folder(
@@ -300,13 +356,8 @@ abstract final class NoteImportService {
     if (cleanName == null) return plan;
     return ImportPlan([
       for (final f in plan.files)
-        ImportCandidate(
-          path: f.path,
-          note: f.note,
-          tags: f.tags,
+        f.copyWith(
           folders: [for (final folder in f.folders) cleanName(folder)],
-          duplicate: f.duplicate,
-          warnings: f.warnings,
         ),
     ], plan.skipped);
   }

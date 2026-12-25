@@ -12,6 +12,7 @@ import '../../core/widgets/color_picker_panel.dart';
 import '../../core/widgets/segmented_control.dart';
 import '../../core/widgets/tag_glyph.dart';
 import '../../data/models/library_models.dart';
+import '../../core/widgets/kit/text_menu.dart';
 
 /// What the tag dialog returns: the name, colour and mark (see
 /// [TagIconSpec]; null = the colour dot).
@@ -160,6 +161,7 @@ class _TagEditDialogState extends State<TagEditDialog> {
                 const SizedBox(width: Sp.md),
                 Expanded(
                   child: TextField(
+                    contextMenuBuilder: fieldMenu,
                     controller: _name,
                     autofocus: true,
                     onChanged: (_) => setState(() {}),
@@ -229,6 +231,7 @@ class _TagEditDialogState extends State<TagEditDialog> {
                 ),
                 const SizedBox(height: Sp.sm),
                 TextField(
+                  contextMenuBuilder: fieldMenu,
                   controller: _emojiField,
                   decoration: InputDecoration(
                     hintText: context.tr('Or paste any emoji'),
@@ -242,6 +245,7 @@ class _TagEditDialogState extends State<TagEditDialog> {
               _Mark.monogram => [
                 const SizedBox(height: Sp.lg),
                 TextField(
+                  contextMenuBuilder: fieldMenu,
                   controller: _monogram,
                   maxLength: 2,
                   textCapitalization: TextCapitalization.characters,

@@ -14,6 +14,7 @@ import 'canvas_geometry.dart';
 import 'canvas_library.dart';
 import 'canvas_model.dart';
 import 'canvas_painters.dart';
+import 'canvas_text.dart';
 import '../../core/util/file_dialogs.dart';
 
 Rect _bounds(CanvasDocument doc) {
@@ -107,6 +108,7 @@ Future<String> canvasSvg(
   AppPalette p,
   CanvasAssets assets, {
   bool background = false,
+  String? fontFamily,
 }) async {
   await assets.load(doc);
   final bounds = _bounds(doc);
@@ -212,8 +214,8 @@ Future<String> canvasSvg(
 
   Future<void> drawNode(CanvasNode n) async {
     final r = n.rect;
-    final shape = n.kind != CanvasKind.text;
-    final strokeOnly = n.kind == CanvasKind.pen || n.kind == CanvasKind.line;
+    final shape = n.hasBox;
+    final strokeOnly = n.kind.isLine;
     final fill = strokeOnly ? Colors.transparent : canvasFill(p, n);
     final stroke = strokeOnly && n.style.stroke == CanvasTone.neutral
         ? p.text
@@ -230,7 +232,7 @@ Future<String> canvasSvg(
       out.write(
         '<path d="$path" fill="${color(fill)}" fill-opacity="${fill.a}" '
         'stroke="${color(stroke)}" stroke-opacity="${stroke.a}" '
-        'stroke-width="${strokeOnly ? math.max(2.2, n.style.width) : n.style.width}" '
+        'stroke-width="${canvasStrokeWidth(n)}" '
         'stroke-linejoin="round" stroke-linecap="round" '
         '${dash.isEmpty ? '' : 'stroke-dasharray="$dash" '}/>',
       );
@@ -240,7 +242,7 @@ Future<String> canvasSvg(
       text(
         n.title,
         r.topLeft + Offset(n.prefix.isEmpty ? 0 : n.prefix.length * 8 + 8, -8),
-        p.text,
+        canvasInk(p, n),
         14,
         bold: true,
       );
@@ -253,17 +255,17 @@ Future<String> canvasSvg(
             ? p.accent
             : canvasTone(p, n.style.fill);
         if (n.icon.isNotEmpty) {
-          rect(
-            Rect.fromLTWH(r.left + 12, r.top + 12, 27, 27),
-            accent.withValues(alpha: .15),
-            radius: 6,
+          await glyph(
+            n.icon,
+            r.topLeft + CanvasNode.cardIcon.topLeft,
+            accent,
+            CanvasNode.cardIcon.width,
           );
-          await glyph(n.icon, r.topLeft + const Offset(18, 18), accent, 15);
         }
         text(
           n.title,
-          r.topLeft + Offset(n.icon.isEmpty ? 12 : 47, 27),
-          p.text,
+          r.topLeft + Offset(n.cardTitleX, 27),
+          canvasInk(p, n),
           n.style.textSize,
           bold: true,
         );
@@ -324,26 +326,27 @@ Future<String> canvasSvg(
         }
       } else {
         final x = n.style.align == TextAlign.left
-            ? r.left + 10
+            ? r.left + n.textInset
             : n.style.align == TextAlign.right
-            ? r.right - 10
+            ? r.right - n.textInset
             : r.center.dx;
         final anchor = n.style.align == TextAlign.left
             ? 'start'
             : n.style.align == TextAlign.right
             ? 'end'
             : 'middle';
-        final lines = n.title.split('\n');
+        final lines = n.wrappedText(fontFamily);
         for (final (i, value) in lines.indexed) {
           text(
             value,
             Offset(
               x,
               r.center.dy +
-                  n.style.textSize * (.35 + 1.2 * (i - (lines.length - 1) / 2)),
+                  n.textSize * (.35 + 1.25 * (i - (lines.length - 1) / 2)),
             ),
-            p.text,
-            n.style.textSize,
+            canvasInk(p, n),
+            n.textSize,
+            bold: n.bold,
             anchor: anchor,
           );
         }

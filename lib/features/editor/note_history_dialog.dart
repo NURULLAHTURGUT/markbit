@@ -16,6 +16,7 @@ import '../../application/ui_providers.dart';
 import '../../domain/text_diff.dart';
 import '../../core/widgets/kit/modal.dart';
 import '../../core/util/friendly_error.dart';
+import '../../core/widgets/kit/text_menu.dart';
 
 /// What the right-hand pane shows for the selected version.
 enum _Compare { content, current, previous }
@@ -234,6 +235,7 @@ class _HistoryState extends ConsumerState<_History> {
           ),
           const SizedBox(height: Sp.md),
           SelectableText(
+            contextMenuBuilder: fieldMenu,
             selected.note.readableBody,
             style: AppTheme.mono(size: 12.5, color: p.text),
           ),
@@ -284,7 +286,7 @@ class _HistoryState extends ConsumerState<_History> {
               _error!,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: p.danger, fontSize: Fs.small),
+              style: TextStyle(color: p.dangerText, fontSize: Fs.small),
             )
           : TextButton.icon(
               onPressed: _busy ? null : _checkpoint,
@@ -461,11 +463,17 @@ class _DiffViewState extends State<_DiffView> {
             children: [
               Text(
                 '+${_diff.added}',
-                style: TextStyle(color: p.success, fontWeight: FontWeight.w700),
+                style: TextStyle(
+                  color: p.successText,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
               Text(
                 '\u2212${_diff.removed}',
-                style: TextStyle(color: p.danger, fontWeight: FontWeight.w700),
+                style: TextStyle(
+                  color: p.dangerText,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
               Text(
                 context.tr('lines'),
@@ -485,6 +493,7 @@ class _DiffViewState extends State<_DiffView> {
         Divider(height: 1, color: p.border),
         Expanded(
           child: SelectionArea(
+            contextMenuBuilder: selectionMenu,
             child: ListView.builder(
               padding: const EdgeInsets.symmetric(vertical: Sp.sm),
               itemCount: rows.length,

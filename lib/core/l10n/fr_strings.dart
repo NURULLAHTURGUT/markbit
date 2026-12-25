@@ -1386,8 +1386,8 @@ const Map<String, String> frStrings = {
   'Import notebooks and tags from a Joplin .jex export.':
       'Importez carnets et tags depuis un export Joplin .jex.',
   'Bring Google Calendar into Markbit': 'Intégrer Google Agenda à Markbit',
-  'This build has no Google client yet.':
-      'Cette version n’a pas encore de client Google.',
+  'Google sign-in is coming soon. Until then, add your calendar with its secret iCal address.':
+      'La connexion avec Google arrive bientôt. D’ici là, ajoutez votre agenda avec son adresse iCal secrète.',
   'Connect your Google Calendar account':
       'Connecter votre compte Google Agenda',
   'Connect with your OAuth client': 'Se connecter avec votre client OAuth',
@@ -1419,8 +1419,8 @@ const Map<String, String> frStrings = {
   'Keep a copy of synced events for offline viewing.':
       'Gardez une copie des événements synchronisés pour les consulter hors ligne.',
   'No calendars were found.': 'Aucun agenda trouvé.',
-  'Outlook account sign-in is available in official builds. You can still add a published ICS link.':
-      'La connexion au compte Outlook est disponible dans les versions officielles. Vous pouvez toujours ajouter un lien ICS publié.',
+  'Microsoft sign-in is coming soon. Until then, add a published ICS link.':
+      'La connexion avec Microsoft arrive bientôt. D’ici là, ajoutez un lien ICS publié.',
   'Open Apple Account': 'Ouvrir le compte Apple',
   'CalDAV server URL': 'URL du serveur CalDAV',
   'Enter a valid HTTPS CalDAV URL.': 'Saisissez une URL CalDAV HTTPS valide.',
@@ -1429,7 +1429,8 @@ const Map<String, String> frStrings = {
   'Enter a valid account username.': 'Saisissez un nom d’utilisateur valide.',
   'App-specific password': 'Mot de passe pour app',
   'Enter a password.': 'Saisissez un mot de passe.',
-  'Available in official builds': 'Disponible dans les versions officielles',
+  'Coming soon': 'Bientôt disponible',
+  'Sign-in coming soon': 'Connexion bientôt disponible',
   'Connect your Microsoft account': 'Connecter votre compte Microsoft',
   'Connect account': 'Connecter le compte',
   'Adding your account…': 'Ajout de votre compte…',
@@ -1815,7 +1816,6 @@ const Map<String, String> frStrings = {
   'Whole canvas': 'Tout le canevas',
   'The canvas is too large to export at 2×.':
       'Le canevas est trop grand pour être exporté à 2×.',
-  'Choose an image under 4 MB.': 'Choisissez une image de moins de 4 Mo.',
   'Could not open the image.': 'Impossible d’ouvrir l’image.',
   'Import SQL…': 'Importer du SQL…',
   'Export SQL': 'Exporter en SQL',

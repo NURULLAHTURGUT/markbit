@@ -4,6 +4,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:markbit/core/widgets/app_dialog.dart';
 import 'package:markbit/application/heading_bookmarks.dart';
 import 'package:markbit/application/providers.dart';
 import 'package:markbit/application/ui_providers.dart';
@@ -480,11 +481,15 @@ void main() {
     await t.pumpAndSettle();
     await t.ensureVisible(find.text('Canvas'));
     await _tap(t, find.text('Canvas'));
+    // Without the canvas nothing links to the note, so nothing is drawn.
+    expect(find.byTooltip('Zoom in'), findsNothing);
+    await _tap(t, find.text('Show unlinked notes'));
     await _tap(t, find.byTooltip('Zoom in'));
     await _tap(t, find.byTooltip('Zoom to fit'));
     await t.enterText(find.byType(TextField).last, 'plan');
     await t.pumpAndSettle();
     expect(find.text('0'), findsOneWidget);
+    await t.ensureVisible(find.text('Canvas'));
     await _tap(t, find.text('Canvas'));
     expect(find.text('1 / 1'), findsOneWidget);
     await t.testTextInput.receiveAction(TextInputAction.done);
@@ -837,7 +842,7 @@ void main() {
       final c = await _mount(
         t,
         [_note('n', 'Existing paragraph')],
-        const Center(child: TaskDashboard()),
+        AppPageHost(onNavigation: () {}, child: const TaskDashboard()),
         current: 'n',
       );
       await _tap(t, _key('task-new'));

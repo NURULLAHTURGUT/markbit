@@ -23,6 +23,7 @@ import '../../core/util/platform_info.dart';
 import '../../core/util/time_ago.dart';
 import '../../core/widgets/app_icon_button.dart';
 import '../../core/widgets/status_visuals.dart';
+import '../../core/widgets/overflow_row.dart';
 import '../../core/widgets/tag_chip.dart';
 import '../../data/models/app_settings.dart';
 import '../../data/models/note.dart';
@@ -155,12 +156,11 @@ class _NoteListPaneState extends ConsumerState<NoteListPane> {
     final query = ref.watch(searchTextProvider);
     final settings = ref.watch(settingsProvider);
     // Date groups (Pinned, Today, Yesterday, …) while the list runs newest
-    // first by date and is not a search or the recent list.
+    // first by date and is not a search.
     final grouped =
         settings.sortField != SortField.title &&
         !settings.sortAscending &&
         query.trim().isEmpty &&
-        nav.kind != NavKind.recent &&
         nav.kind != NavKind.trash;
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
@@ -296,14 +296,8 @@ class _NoteListPaneState extends ConsumerState<NoteListPane> {
                               ref
                                   .read(noteSelectionProvider.notifier)
                                   .toggleMode();
-                            } else if (id == '__other__') {
+                            } else if (id == '__import__') {
                               showImportSourcePicker(context);
-                            } else if (id == '__import__' ||
-                                id == '__folder__') {
-                              showImportDialog(
-                                context,
-                                folder: id == '__folder__',
-                              );
                             } else {
                               _newNote(kind: NoteKind.code, language: id);
                             }
@@ -327,21 +321,7 @@ class _NoteListPaneState extends ConsumerState<NoteListPane> {
                             if (nav.kind != NavKind.trash)
                               AppMenuItem(
                                 value: '__import__',
-                                child: Text(context.tr('Import files')),
-                              ),
-                            if (nav.kind != NavKind.trash)
-                              AppMenuItem(
-                                value: '__folder__',
-                                child: Text(context.tr('Import from folder…')),
-                              ),
-                            if (nav.kind != NavKind.trash)
-                              AppMenuItem(
-                                value: '__other__',
-                                child: Text(
-                                  context.tr(
-                                    'Import from Obsidian, Notion, Evernote, Joplin…',
-                                  ),
-                                ),
+                                child: Text(context.tr('Import notes')),
                               ),
                             const PopupMenuDivider(),
                             AppMenuItem(
@@ -427,7 +407,7 @@ class _NoteListPaneState extends ConsumerState<NoteListPane> {
               child: Align(
                 alignment: Alignment.centerRight,
                 child: TextButton.icon(
-                  style: TextButton.styleFrom(foregroundColor: p.danger),
+                  style: TextButton.styleFrom(foregroundColor: p.dangerText),
                   onPressed: () async {
                     final ok = await confirmAction(
                       context,
@@ -496,6 +476,45 @@ class _NoteListPaneState extends ConsumerState<NoteListPane> {
   }
 }
 
+/// Menu rows that pick how notes are sorted, see [applyNoteSort].
+List<PopupMenuEntry<String>> noteSortItems(
+  BuildContext context,
+  AppSettings settings,
+) => [
+  for (final (value, label, checked) in [
+    ('updated', 'Last updated', settings.sortField == SortField.updated),
+    ('created', 'Date created', settings.sortField == SortField.created),
+    ('title', 'Title', settings.sortField == SortField.title),
+    (null, '', false),
+    ('desc', 'Descending', !settings.sortAscending),
+    ('asc', 'Ascending', settings.sortAscending),
+  ])
+    if (value == null)
+      const PopupMenuDivider()
+    else
+      AppMenuItem(
+        value: value,
+        checked: checked,
+        child: Text(context.tr(label)),
+      ),
+];
+
+/// Applies a value of [noteSortItems]; false when it is not one of them.
+bool applyNoteSort(WidgetRef ref, String value) {
+  final settings = ref.read(settingsProvider.notifier);
+  switch (value) {
+    case 'updated' || 'created' || 'title':
+      settings.update(
+        (s) => s.copyWith(sortField: SortField.values.byName(value)),
+      );
+    case 'asc' || 'desc':
+      settings.update((s) => s.copyWith(sortAscending: value == 'asc'));
+    default:
+      return false;
+  }
+  return true;
+}
+
 class NoteSortMenu extends ConsumerWidget {
   const NoteSortMenu({super.key, required this.settings});
   final AppSettings settings;
@@ -503,24 +522,6 @@ class NoteSortMenu extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final p = context.palette;
-    final n = ref.read(settingsProvider.notifier);
-
-    PopupMenuItem<String> item(String v, String label, bool checked) =>
-        AppMenuItem(
-          value: v,
-          child: Row(
-            children: [
-              SizedBox(
-                width: 22,
-                child: checked
-                    ? Icon(LucideIcons.check, size: 18, color: p.accent)
-                    : null,
-              ),
-              Text(label),
-            ],
-          ),
-        );
-
     return PopupMenuButton<String>(
       borderRadius: BorderRadius.circular(Rad.md),
       tooltip: context.tr('Sort'),
@@ -535,40 +536,8 @@ class NoteSortMenu extends ConsumerWidget {
         size: Density.icon,
         color: p.textMuted,
       ),
-      onSelected: (v) {
-        switch (v) {
-          case 'updated':
-            n.update((s) => s.copyWith(sortField: SortField.updated));
-          case 'created':
-            n.update((s) => s.copyWith(sortField: SortField.created));
-          case 'title':
-            n.update((s) => s.copyWith(sortField: SortField.title));
-          case 'asc':
-            n.update((s) => s.copyWith(sortAscending: true));
-          case 'desc':
-            n.update((s) => s.copyWith(sortAscending: false));
-        }
-      },
-      itemBuilder: (_) => [
-        item(
-          'updated',
-          context.tr('Last updated'),
-          settings.sortField == SortField.updated,
-        ),
-        item(
-          'created',
-          context.tr('Date created'),
-          settings.sortField == SortField.created,
-        ),
-        item(
-          'title',
-          context.tr('Title'),
-          settings.sortField == SortField.title,
-        ),
-        const PopupMenuDivider(),
-        item('desc', context.tr('Descending'), !settings.sortAscending),
-        item('asc', context.tr('Ascending'), settings.sortAscending),
-      ],
+      onSelected: (value) => applyNoteSort(ref, value),
+      itemBuilder: (_) => noteSortItems(context, settings),
     );
   }
 }
@@ -958,35 +927,36 @@ class _NoteTileState extends ConsumerState<NoteTile> {
                               child: Row(
                                 spacing: Sp.xs,
                                 children: [
-                                  Flexible(
-                                    flex: 3,
+                                  ConstrainedBox(
+                                    constraints: const BoxConstraints(
+                                      maxWidth: 130,
+                                    ),
                                     child: Text(
                                       countdown ?? timeAgo(n.updatedAt),
                                       style: countdown == null
                                           ? null
-                                          : TextStyle(color: p.danger),
+                                          : TextStyle(color: p.dangerText),
                                     ),
                                   ),
                                   if (!progress.isEmpty) ...[
                                     const Text('·'),
-                                    Flexible(
-                                      flex: 2,
-                                      child: _Progress(progress: progress),
-                                    ),
+                                    _Progress(progress: progress),
                                   ],
                                   if (tags.isNotEmpty) ...[
                                     const Text('·'),
-                                    for (final t in tags.take(2))
-                                      Flexible(
-                                        flex: 2,
-                                        child: TagChip(
-                                          label: t.name,
-                                          color: Color(t.colorValue),
-                                          icon: t.icon,
-                                        ),
+                                    Expanded(
+                                      child: OverflowRow(
+                                        style: TextStyle(color: p.textMuted),
+                                        children: [
+                                          for (final t in tags)
+                                            TagChip(
+                                              label: t.name,
+                                              color: Color(t.colorValue),
+                                              icon: t.icon,
+                                            ),
+                                        ],
                                       ),
-                                    if (tags.length > 2)
-                                      Text('+${tags.length - 2}'),
+                                    ),
                                   ],
                                 ],
                               ),

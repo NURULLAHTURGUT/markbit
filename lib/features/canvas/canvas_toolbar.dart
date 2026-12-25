@@ -11,6 +11,16 @@ const _alignIcons = [
   LucideIcons.alignVerticalSpaceBetween,
 ];
 
+/// [keys] the way this computer's keyboard names them.
+@visibleForTesting
+String canvasKeys(String keys, {bool? mac}) {
+  if (!(mac ?? Platform.isMacOS)) return keys;
+  if (keys == 'Del') return '⌫';
+  return keys
+      .replaceAll(RegExp(r'\b(Ctrl|Strg)\b'), '⌘')
+      .replaceAll(RegExp(r'\bAlt\b'), '⌥');
+}
+
 /// A row in a canvas menu: icon, label, optional shortcut and check mark.
 class _MenuItem {
   const _MenuItem(
@@ -82,7 +92,7 @@ extension _CanvasToolbar on _CanvasEditorState {
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: Fs.small,
-                    color: item.enabled ? color : p.textFaint,
+                    color: item.enabled ? color : p.textDisabled,
                   ),
                 ),
               ),
@@ -95,7 +105,7 @@ extension _CanvasToolbar on _CanvasEditorState {
                 Padding(
                   padding: const EdgeInsets.only(left: Sp.md),
                   child: Text(
-                    key,
+                    canvasKeys(key),
                     style: TextStyle(color: p.textFaint, fontSize: Fs.caption),
                   ),
                 ),
@@ -144,7 +154,7 @@ extension _CanvasToolbar on _CanvasEditorState {
     if (!widget.readOnly)
       _MenuItem(
         zen ? 'Exit focus mode' : 'Focus mode',
-        zen ? LucideIcons.minimize : LucideIcons.maximize,
+        zen ? LucideIcons.shrink : LucideIcons.expand,
         shortcut: 'Shift+F',
       ),
     if (!zen) ...[
@@ -157,7 +167,7 @@ extension _CanvasToolbar on _CanvasEditorState {
     null,
     _MenuItem(
       'Snap to grid',
-      LucideIcons.grid3x3,
+      LucideIcons.magnet,
       checked: doc.snapToGrid,
       enabled: writable,
     ),
@@ -323,18 +333,27 @@ extension _CanvasToolbar on _CanvasEditorState {
       ),
     );
     final body = grid
-        ? Wrap(
-            spacing: Sp.xs,
-            runSpacing: Sp.xs,
-            children: [
-              for (final preset in presets)
-                _FlyoutTile(
-                  key: ValueKey('canvas-preset-${preset.id}'),
-                  preset: preset,
-                  selected: preset.id == current,
-                  onTap: () => _pickPreset(preset),
-                ),
-            ],
+        ? LayoutBuilder(
+            builder: (context, box) {
+              // Wide enough for the names; most fit in one line.
+              final columns = box.maxWidth < 330 ? 2 : 3;
+              final width =
+                  (box.maxWidth - Sp.xs * (columns - 1)) / columns - .01;
+              return Wrap(
+                spacing: Sp.xs,
+                runSpacing: Sp.xs,
+                children: [
+                  for (final preset in presets)
+                    _FlyoutTile(
+                      key: ValueKey('canvas-preset-${preset.id}'),
+                      preset: preset,
+                      width: width,
+                      selected: preset.id == current,
+                      onTap: () => _pickPreset(preset),
+                    ),
+                ],
+              );
+            },
           )
         : Column(
             mainAxisSize: MainAxisSize.min,
@@ -363,19 +382,12 @@ extension _CanvasToolbar on _CanvasEditorState {
         alignment: _vertical ? Alignment.centerLeft : Alignment.topCenter,
         child: TapRegion(
           onTapOutside: (_) => refresh(() => flyout = null),
-          child: Container(
+          child: SizedBox(
             key: const ValueKey('canvas-flyout'),
             width: width,
-            padding: const EdgeInsets.all(Sp.sm),
-            decoration: BoxDecoration(
-              color: p.elevated,
-              borderRadius: BorderRadius.circular(Rad.lg),
-              border: Border.all(color: p.border),
-              boxShadow: p.shadowDropdown,
-            ),
-            child: Material(
-              type: MaterialType.transparency,
-              child: SingleChildScrollView(
+            child: _panel(
+              SingleChildScrollView(
+                padding: const EdgeInsets.all(Sp.sm),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -417,20 +429,12 @@ class _FlyoutRow extends StatelessWidget {
         child: Row(
           spacing: Sp.sm + 2,
           children: [
-            Container(
-              width: 30,
-              height: 30,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: selected
-                    ? p.accent.withValues(alpha: p.isDark ? .18 : .1)
-                    : p.hover,
-                borderRadius: BorderRadius.circular(Rad.md),
-              ),
+            SizedBox.square(
+              dimension: Density.controlSm,
               child: Icon(
                 preset.icon,
-                size: 16,
-                color: selected ? p.accent : p.textMuted,
+                size: 18,
+                color: selected ? p.accentText : p.iconSecondary,
               ),
             ),
             Expanded(
@@ -469,10 +473,12 @@ class _FlyoutTile extends StatelessWidget {
   const _FlyoutTile({
     super.key,
     required this.preset,
+    required this.width,
     required this.selected,
     required this.onTap,
   });
   final _Preset preset;
+  final double width;
   final bool selected;
   final VoidCallback onTap;
 
@@ -487,8 +493,8 @@ class _FlyoutTile extends StatelessWidget {
         pressScale: 1,
         builder: (context, st) => AnimatedContainer(
           duration: Motion.fast,
-          width: 88,
-          height: 74,
+          width: width,
+          constraints: const BoxConstraints(minHeight: 74),
           padding: const EdgeInsets.fromLTRB(Sp.xs, Sp.sm, Sp.xs, Sp.xs),
           decoration: BoxDecoration(
             color: selected
@@ -502,6 +508,7 @@ class _FlyoutTile extends StatelessWidget {
             ),
           ),
           child: Column(
+            mainAxisSize: MainAxisSize.min,
             spacing: Sp.xs + 2,
             children: [
               SizedBox(
@@ -518,16 +525,14 @@ class _FlyoutTile extends StatelessWidget {
                           boxShadow: p.shadowXs,
                         ),
                       )
-                    : CustomPaint(
-                        painter: _ShapePreview(
-                          preset.kind ?? CanvasKind.rectangle,
-                          selected ? p.accent : p.textMuted,
-                        ),
+                    : CanvasShapeGlyph(
+                        preset.kind ?? CanvasKind.rectangle,
+                        color: selected ? p.accent : p.textMuted,
                       ),
               ),
               Text(
                 context.tr(preset.label),
-                maxLines: 1,
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
                 style: TextStyle(
@@ -542,47 +547,6 @@ class _FlyoutTile extends StatelessWidget {
       ),
     );
   }
-}
-
-/// The real outline of a shape kind, drawn small for the flyout.
-class _ShapePreview extends CustomPainter {
-  _ShapePreview(this.kind, this.color);
-  final CanvasKind kind;
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final r = (Offset.zero & size).deflate(1.5);
-    final node = CanvasNode(kind: kind, rect: r);
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.4
-      ..strokeJoin = StrokeJoin.round;
-    canvas.drawPath(canvasNodePath(node), paint);
-    if (kind == CanvasKind.cylinder) {
-      canvas.drawOval(
-        Rect.fromLTWH(r.left, r.top, r.width, math.min(r.height / 4, 8)),
-        paint,
-      );
-    }
-    if (kind == CanvasKind.subprocess) {
-      canvas.drawLine(
-        r.topLeft + const Offset(5, 0),
-        r.bottomLeft + const Offset(5, 0),
-        paint,
-      );
-      canvas.drawLine(
-        r.topRight - const Offset(5, 0),
-        r.bottomRight - const Offset(5, 0),
-        paint,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(_ShapePreview old) =>
-      old.kind != kind || old.color != color;
 }
 
 /// A canvas toolbar button: one hit area, one hover state. Tools with

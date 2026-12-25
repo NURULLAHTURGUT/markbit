@@ -235,8 +235,8 @@ const deIntegrations = <String, String>{
   'Import notebooks and tags from a Joplin .jex export.':
       'Importiere Notizbücher und Tags aus einem Joplin-Export (.jex).',
   'Bring Google Calendar into Markbit': 'Google Kalender in Markbit einbinden',
-  'This build has no Google client yet.':
-      'Dieser Build enthält noch keinen Google-Client.',
+  'Google sign-in is coming soon. Until then, add your calendar with its secret iCal address.':
+      'Die Google-Anmeldung kommt demnächst. Füge deinen Kalender bis dahin über seine geheime iCal-Adresse hinzu.',
   'Connect your Google Calendar account': 'Google-Kalender-Konto verbinden',
   'Connect with your OAuth client': 'Mit eigenem OAuth-Client verbinden',
   'Could not read your Google account email.':
@@ -266,8 +266,8 @@ const deIntegrations = <String, String>{
   'Keep a copy of synced events for offline viewing.':
       'Speichere synchronisierte Termine für die Offline-Anzeige.',
   'No calendars were found.': 'Es wurden keine Kalender gefunden.',
-  'Outlook account sign-in is available in official builds. You can still add a published ICS link.':
-      'Die Outlook-Kontoanmeldung ist in offiziellen Builds verfügbar. Du kannst einen veröffentlichten ICS-Link hinzufügen.',
+  'Microsoft sign-in is coming soon. Until then, add a published ICS link.':
+      'Die Microsoft-Anmeldung kommt demnächst. Füge bis dahin einen veröffentlichten ICS-Link hinzu.',
   'Open Apple Account': 'Apple Account öffnen',
   'CalDAV server URL': 'CalDAV-Server-URL',
   'Enter a valid HTTPS CalDAV URL.':
@@ -277,7 +277,8 @@ const deIntegrations = <String, String>{
   'Enter a valid account username.': 'Gib einen gültigen Benutzernamen ein.',
   'App-specific password': 'App-spezifisches Passwort',
   'Enter a password.': 'Gib ein Passwort ein.',
-  'Available in official builds': 'In offiziellen Builds verfügbar',
+  'Coming soon': 'Demnächst',
+  'Sign-in coming soon': 'Anmeldung demnächst',
   'Connect your Microsoft account': 'Microsoft-Konto verbinden',
   'Connect account': 'Konto verbinden',
   'Adding your account…': 'Dein Konto wird hinzugefügt…',

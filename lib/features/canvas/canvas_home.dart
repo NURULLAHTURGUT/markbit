@@ -110,7 +110,7 @@ class _CanvasHomeState extends ConsumerState<CanvasHome> {
           const SizedBox(width: Sp.sm + 2),
           Text(
             context.tr(label),
-            style: danger ? TextStyle(color: p.danger) : null,
+            style: danger ? TextStyle(color: p.dangerText) : null,
           ),
         ],
       ),
@@ -192,12 +192,13 @@ class _CanvasHomeState extends ConsumerState<CanvasHome> {
                     onPressed: widget.onNavigation,
                   ),
                   const SizedBox(width: Sp.xs),
-                  Icon(LucideIcons.shapes, size: Density.icon, color: p.accent),
-                  const SizedBox(width: Sp.sm),
+
                   // One expanding slot for title + count, so the button sits
                   // flush right (a Flexible next to a Spacer splits the room).
                   Expanded(
                     child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.baseline,
+                      textBaseline: TextBaseline.alphabetic,
                       children: [
                         Flexible(
                           child: Text(

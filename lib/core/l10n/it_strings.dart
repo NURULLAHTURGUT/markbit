@@ -1378,8 +1378,8 @@ const Map<String, String> itStrings = {
   'Import notebooks and tags from a Joplin .jex export.':
       'Importa quaderni e tag da un’esportazione .jex di Joplin.',
   'Bring Google Calendar into Markbit': 'Porta Google Calendar in Markbit',
-  'This build has no Google client yet.':
-      'Questa build non ha ancora un client Google.',
+  'Google sign-in is coming soon. Until then, add your calendar with its secret iCal address.':
+      'L’accesso con Google arriverà presto. Nel frattempo aggiungi il tuo calendario con il suo indirizzo iCal segreto.',
   'Connect your Google Calendar account':
       'Collega il tuo account Google Calendar',
   'Connect with your OAuth client': 'Collegati con il tuo client OAuth',
@@ -1410,8 +1410,8 @@ const Map<String, String> itStrings = {
   'Keep a copy of synced events for offline viewing.':
       'Conserva una copia degli eventi sincronizzati da consultare offline.',
   'No calendars were found.': 'Nessun calendario trovato.',
-  'Outlook account sign-in is available in official builds. You can still add a published ICS link.':
-      'L’accesso all’account Outlook è disponibile nelle build ufficiali. Puoi comunque aggiungere un link ICS pubblicato.',
+  'Microsoft sign-in is coming soon. Until then, add a published ICS link.':
+      'L’accesso con Microsoft arriverà presto. Nel frattempo aggiungi un link ICS pubblicato.',
   'Open Apple Account': 'Apri Account Apple',
   'CalDAV server URL': 'URL del server CalDAV',
   'Enter a valid HTTPS CalDAV URL.': 'Inserisci un URL CalDAV HTTPS valido.',
@@ -1420,7 +1420,8 @@ const Map<String, String> itStrings = {
   'Enter a valid account username.': 'Inserisci un nome utente valido.',
   'App-specific password': 'Password per app',
   'Enter a password.': 'Inserisci una password.',
-  'Available in official builds': 'Disponibile nelle build ufficiali',
+  'Coming soon': 'In arrivo',
+  'Sign-in coming soon': 'Accesso in arrivo',
   'Connect your Microsoft account': 'Collega il tuo account Microsoft',
   'Connect account': 'Collega account',
   'Adding your account…': 'Aggiunta dell’account…',
@@ -1802,7 +1803,6 @@ const Map<String, String> itStrings = {
   'Whole canvas': 'Intera lavagna',
   'The canvas is too large to export at 2×.':
       'La lavagna è troppo grande per l’esportazione a 2×.',
-  'Choose an image under 4 MB.': 'Scegli un’immagine sotto i 4 MB.',
   'Could not open the image.': 'Impossibile aprire l’immagine.',
   'Import SQL…': 'Importa SQL…',
   'Export SQL': 'Esporta SQL',

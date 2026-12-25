@@ -25,6 +25,7 @@ import '../dialogs/searchable_picker.dart';
 import '../../core/widgets/kit/modal.dart';
 import '../../core/widgets/kit/toggles.dart';
 import '../../core/widgets/tag_glyph.dart';
+import '../../core/widgets/kit/text_menu.dart';
 
 List<(Notebook, int)> flattenNotebooks(Library lib) {
   final out = <(Notebook, int)>[];
@@ -44,6 +45,9 @@ List<(Notebook, int)> flattenNotebooks(Library lib) {
 class NoteMetaBar extends ConsumerWidget {
   const NoteMetaBar({super.key, required this.noteId});
   final String noteId;
+
+  /// Space between the row's start and its first icon.
+  static const leading = Sp.sm;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -250,7 +254,7 @@ class _MetaButton extends StatelessWidget {
     final contents = SizedBox(
       height: 26,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: Sp.sm),
+        padding: const EdgeInsets.symmetric(horizontal: NoteMetaBar.leading),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           spacing: Sp.xs,
@@ -390,6 +394,7 @@ class _TagPickerDialogState extends ConsumerState<TagPickerDialog> {
                   move(1),
             },
             child: TextField(
+              contextMenuBuilder: fieldMenu,
               controller: _controller,
               autofocus: true,
               enabled: canEdit,

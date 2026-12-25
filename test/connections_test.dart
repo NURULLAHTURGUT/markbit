@@ -9,9 +9,11 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:http/testing.dart';
+import 'package:markbit/application/calendar_sync.dart';
 import 'package:markbit/application/providers.dart';
 import 'package:markbit/core/theme/app_palette.dart';
 import 'package:markbit/core/theme/app_theme.dart';
+import 'package:markbit/core/widgets/kit/button.dart';
 import 'package:markbit/data/integrations/google_oauth.dart';
 import 'package:markbit/data/integrations/openrouter_oauth.dart';
 import 'package:markbit/domain/ai/ai_client.dart';
@@ -146,6 +148,7 @@ void main() {
     WidgetTester tester,
     int tab, {
     double width = 1100,
+    bool clients = false,
   }) async {
     tester.view.physicalSize = Size(width, 740);
     tester.view.devicePixelRatio = 1;
@@ -155,7 +158,17 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [sharedPrefsProvider.overrideWithValue(prefs)],
+        overrides: [
+          sharedPrefsProvider.overrideWithValue(prefs),
+          if (clients) ...[
+            googleDesktopCredentialsProvider.overrideWithValue(
+              const GoogleCredentials('markbit-test-client', ''),
+            ),
+            microsoftDesktopClientIdProvider.overrideWithValue(
+              'markbit-test-client',
+            ),
+          ],
+        ],
         child: MaterialApp(
           theme: AppTheme.build(Palettes.dark),
           home: Scaffold(body: SettingsView(initialTab: tab)),
@@ -225,22 +238,92 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('connection-Google Calendar')));
     await tester.pumpAndSettle();
     expect(find.text('0 of 2 methods connected'), findsOneWidget);
-    final signIn = find.text('Connect your Google Calendar account');
-    expect(signIn, findsOneWidget);
-    await tester.tap(signIn);
-    await tester.pumpAndSettle();
-    expect(find.text('This build has no Google client yet.'), findsOneWidget);
-    expect(find.text('OAuth client ID'), findsOneWidget);
-    await tester.tap(
-      find.byKey(const ValueKey('connection-method-Secret iCal address')),
-    );
-    await tester.pumpAndSettle();
+    // The feed is the way to connect for now, so it comes first.
     expect(find.text('Calendar feed URL'), findsOneWidget);
     await tester.tap(find.text('Add feed'));
     await tester.pumpAndSettle();
     expect(find.text('Enter a valid calendar feed URL.'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  for (final (card, method, notice) in [
+    (
+      'Google Calendar',
+      'Your account',
+      'Google sign-in is coming soon. Until then, add your calendar with its secret iCal address.',
+    ),
+    (
+      'Outlook Calendar',
+      'Your Microsoft account',
+      'Microsoft sign-in is coming soon. Until then, add a published ICS link.',
+    ),
+  ]) {
+    testWidgets('$card says that account sign-in is coming soon', (
+      tester,
+    ) async {
+      await settings(tester, 6);
+      final entry = find.byKey(ValueKey('connection-$card'));
+      expect(
+        find.descendant(of: entry, matching: find.text('Sign-in coming soon')),
+        findsOneWidget,
+      );
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      final account = find.byKey(ValueKey('connection-method-$method'));
+      expect(
+        find.descendant(of: account, matching: find.text('Coming soon')),
+        findsOneWidget,
+      );
+      await tester.tap(account);
+      await tester.pumpAndSettle();
+      expect(find.text(notice), findsOneWidget);
+      final button = tester.widget<AppButton>(
+        find.widgetWithText(AppButton, 'Coming soon'),
+      );
+      expect(button.onPressed, isNull);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('$card offers sign-in in a build with a client', (
+      tester,
+    ) async {
+      await settings(tester, 6, clients: true);
+      expect(find.text('Sign-in coming soon'), findsNothing);
+      await tester.tap(find.byKey(ValueKey('connection-$card')));
+      await tester.pumpAndSettle();
+      expect(find.text('Coming soon'), findsNothing);
+      final label = card == 'Google Calendar'
+          ? 'Connect your Google Calendar account'
+          : 'Connect your Microsoft account';
+      final button = tester.widget<AppButton>(
+        find.widgetWithText(AppButton, label),
+      );
+      expect(button.onPressed, isNotNull);
+    });
+  }
+
+  testWidgets(
+    'your own Google client still works while sign-in is on its way',
+    (tester) async {
+      await settings(tester, 6);
+      await tester.tap(
+        find.byKey(const ValueKey('connection-Google Calendar')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('connection-method-Your account')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Use your own OAuth client'));
+      await tester.pumpAndSettle();
+      expect(find.text('OAuth client ID'), findsOneWidget);
+      final connect = tester.widget<AppButton>(
+        find.widgetWithText(AppButton, 'Connect with your OAuth client'),
+      );
+      expect(connect.onPressed, isNotNull);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets(
     'catalogue combines type and category filters and expands groups',

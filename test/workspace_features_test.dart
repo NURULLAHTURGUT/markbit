@@ -83,7 +83,8 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     var complete = false;
     c.read(persistenceProvider).flush().then((_) => complete = true);
-    for (var i = 0; i < 100 && !complete; i++) {
+    // Real files: a busy computer can need a few seconds for many notes.
+    for (var i = 0; i < 500 && !complete; i++) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 20)),
       );
@@ -600,7 +601,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('save failure uses the top notification and retry still saves', (
+  testWidgets('save failure is shown in the corner and retry still saves', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(1200, 800));
@@ -620,7 +621,8 @@ void main() {
     final notice = tester.getRect(
       find.byKey(const ValueKey('app-notification')),
     );
-    expect(notice.top, lessThan(60));
+    expect(notice.right, greaterThan(1200 - 40));
+    expect(notice.bottom, inInclusiveRange(800 - 60, 800 - 28));
     expect(notice.width, lessThanOrEqualTo(460));
     fail = false;
     await tester.tap(find.text('Retry'));
@@ -1652,7 +1654,31 @@ void main() {
     await unmountEditor(tester);
   });
 
-  for (final mode in ViewMode.values) {
+  testWidgets('Split view keeps the edge free and still lists headings', (
+    tester,
+  ) async {
+    c
+        .read(libraryProvider.notifier)
+        .updateContent('one', body: '# Opening\n\nText\n\n## Destination');
+    await mountEditor(tester, 'one', ViewMode.split);
+    // The marks would cover the line numbers.
+    expect(find.byKey(const ValueKey('headings-minimap')), findsNothing);
+    c.read(outlineVisibleProvider.notifier).toggle();
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('headings-minimap-card')).hitTestable(),
+      findsOneWidget,
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('headings-minimap-card')).hitTestable(),
+      findsNothing,
+    );
+    await unmountEditor(tester);
+  });
+
+  for (final mode in [ViewMode.live, ViewMode.edit, ViewMode.preview]) {
     testWidgets('Minimap opens, jumps and pins in ${mode.name}', (
       tester,
     ) async {

@@ -59,11 +59,14 @@ abstract final class PdfExportService {
       ),
     );
     final widgets = <pw.Widget>[
-      pw.Text(
-        note.displayTitle,
-        style: pw.TextStyle(fontSize: 23, fontWeight: pw.FontWeight.bold),
-      ),
-      pw.SizedBox(height: 16),
+      // A note without a title is named after its first line, which follows.
+      if (note.title.trim().isNotEmpty || note.kind != NoteKind.markdown) ...[
+        pw.Text(
+          note.displayTitle,
+          style: pw.TextStyle(fontSize: 23, fontWeight: pw.FontWeight.bold),
+        ),
+        pw.SizedBox(height: 16),
+      ],
     ];
     if (note.coverImage != null) {
       final bytes = note.coverImage!.startsWith('file:')

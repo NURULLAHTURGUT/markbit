@@ -19,6 +19,7 @@ import '../../../domain/ai/ai_client.dart';
 import '../../../domain/ai/ai_model.dart';
 import 'ai_provider_presets.dart';
 import 'connection_detail_dialog.dart';
+import '../../../core/widgets/kit/text_menu.dart';
 
 typedef AiConnection = ({String endpoint, List<AiModel> models, String? model});
 
@@ -469,6 +470,7 @@ class _AiMethodState extends ConsumerState<_AiMethod> {
             spacing: Sp.sm,
             children: [
               TextField(
+                contextMenuBuilder: fieldMenu,
                 controller: _url,
                 enabled: !_busy && !_checking,
                 onChanged: _changeUrl,
@@ -477,6 +479,7 @@ class _AiMethodState extends ConsumerState<_AiMethod> {
                 ),
               ),
               TextField(
+                contextMenuBuilder: fieldMenu,
                 controller: _key,
                 enabled: !_busy && !_checking,
                 obscureText: true,
@@ -541,6 +544,7 @@ class _AiMethodState extends ConsumerState<_AiMethod> {
                 children: [
                   if (_editableEndpoint)
                     TextFormField(
+                      contextMenuBuilder: fieldMenu,
                       controller: _url,
                       enabled: !_busy,
                       keyboardType: TextInputType.url,
@@ -563,6 +567,7 @@ class _AiMethodState extends ConsumerState<_AiMethod> {
                       ),
                     ),
                   TextFormField(
+                    contextMenuBuilder: fieldMenu,
                     key: const ValueKey('provider-api-key'),
                     controller: _key,
                     enabled: !_busy,
@@ -592,6 +597,7 @@ class _AiMethodState extends ConsumerState<_AiMethod> {
                   ),
                   if (_editableModel)
                     TextFormField(
+                      contextMenuBuilder: fieldMenu,
                       controller: _model,
                       enabled: !_busy,
                       decoration: InputDecoration(

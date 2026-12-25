@@ -17,6 +17,7 @@ import 'table_commands.dart';
 import '../../application/shortcuts.dart';
 import 'markdown_completion.dart';
 import '../../core/theme/tokens.dart';
+import '../../core/widgets/kit/text_menu.dart';
 
 /// Layout information the outside world (outline panel, status bar) needs.
 class EditorMetrics {
@@ -60,6 +61,8 @@ class CodeTextEditor extends StatefulWidget {
     this.markdownSuggestions = true,
     this.completionNoteTitles,
     this.completionImageUris,
+    this.leading,
+    this.trailing = 28,
   });
 
   final TextEditingController controller;
@@ -80,6 +83,12 @@ class CodeTextEditor extends StatefulWidget {
   final ValueChanged<Rect>? onCaretRectChanged;
   final bool markdownSuggestions;
   final Iterable<String> Function()? completionNoteTitles, completionImageUris;
+
+  /// Where the text starts, line numbers included. Null: right after them.
+  final double? leading;
+
+  /// Space between the text and the right edge.
+  final double trailing;
 
   @override
   State<CodeTextEditor> createState() => _CodeTextEditorState();
@@ -332,7 +341,7 @@ class _CodeTextEditorState extends State<CodeTextEditor> {
 
   static const double _lineHeightFactor = 1.6;
   static const double _hPadLeft = 12;
-  static const double _hPadRight = 28;
+
   static const double _topPad = 16;
 
   String? _cacheText;
@@ -654,12 +663,17 @@ class _CodeTextEditorState extends State<CodeTextEditor> {
                 ? _counts.length
                 : '\n'.allMatches(text).length + 1;
             final digits = math.max(2, lineCount.toString().length);
+            final numbersW = math.max(40.0, digits * _charWidth(mono) + 16);
+            final leading = widget.leading;
             final gutterW = widget.showLineNumbers
-                ? math.max(40.0, digits * _charWidth(mono) + 16)
+                ? math.max(leading ?? 0, numbersW)
                 : 0.0;
+            final textLeft = widget.showLineNumbers
+                ? gutterW
+                : leading ?? _hPadLeft + 8;
             final textWidth = math.max(
               40.0,
-              cons.maxWidth - gutterW - _hPadLeft - _hPadRight,
+              cons.maxWidth - textLeft - widget.trailing,
             );
             final counts = _visualCounts(text, textWidth, style, strut);
 
@@ -704,7 +718,16 @@ class _CodeTextEditorState extends State<CodeTextEditor> {
                           // text, so wrapped lines and mixed fonts never put
                           // it on the wrong row.
                           if (widget.focusNode.hasFocus)
-                            Positioned.fill(
+                            Positioned(
+                              // Only as wide as the text and its numbers.
+                              left: leading == null
+                                  ? 0
+                                  : math.max(0, textLeft - numbersW),
+                              right: leading == null
+                                  ? 0
+                                  : math.max(0, widget.trailing - Sp.md),
+                              top: 0,
+                              bottom: 0,
                               child: IgnorePointer(
                                 child: CustomPaint(
                                   key: _bandKey,
@@ -756,16 +779,15 @@ class _CodeTextEditorState extends State<CodeTextEditor> {
                                 Expanded(
                                   child: Padding(
                                     padding: EdgeInsets.only(
-                                      left: widget.showLineNumbers
-                                          ? 0
-                                          : _hPadLeft + 8,
-                                      right: _hPadRight,
+                                      left: textLeft - gutterW,
+                                      right: widget.trailing,
                                     ),
                                     child: Focus(
                                       canRequestFocus: false,
                                       skipTraversal: true,
                                       onKeyEvent: _onKey,
                                       child: TextField(
+                                        contextMenuBuilder: fieldMenu,
                                         key: _fieldKey,
                                         controller: widget.controller,
                                         focusNode: widget.focusNode,

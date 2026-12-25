@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:markbit/features/settings/settings_section.dart';
 import 'package:markbit/application/providers.dart';
 import 'package:markbit/core/l10n/app_strings.dart';
 import 'package:markbit/core/theme/app_palette.dart';
@@ -12,6 +13,11 @@ import 'package:markbit/features/settings/settings_dialog.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 final _search = find.byKey(const ValueKey('settings-search'));
+
+Finder _title(String text) => find.descendant(
+  of: find.byType(SettingsPageHeader),
+  matching: find.text(text),
+);
 
 Future<void> _pumpSettings(
   WidgetTester tester, {
@@ -79,15 +85,13 @@ void main() {
 
     await tester.enterText(_search, 'YAZI BOYUTU');
     await tester.pumpAndSettle();
-    expect(find.text('Görünüm'), findsNothing);
+    expect(find.text('Görünüm'), findsOneWidget, reason: 'the page title');
+    expect(_title('Görünüm'), findsOneWidget);
     expect(find.text('Editör'), findsOneWidget);
 
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
-    expect(
-      find.textContaining(RegExp(r'/\s+Editör$'), findRichText: true),
-      findsOneWidget,
-    );
+    expect(_title('Editör'), findsOneWidget);
     expect(find.byType(Slider), findsOneWidget);
   });
 

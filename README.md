@@ -43,6 +43,7 @@ Write in Markdown, sketch on a canvas, plan with tasks and a calendar, run code 
 - Tables, math, Mermaid diagrams, callouts, covers, and inline images
 - `[[Wiki links]]`, backlinks, unlinked mentions, and a link graph
 - Tabs, split view, separate windows, and switchable workspace layouts
+- Drop files from your file manager onto a note to add images and attachments
 - Headings minimap, find and replace with regular expressions, and version history
 - Password lock for sensitive notes
 
@@ -75,11 +76,13 @@ Write in Markdown, sketch on a canvas, plan with tasks and a calendar, run code 
 
 <img src="assets/onboarding/tour-tasks.webp" alt="Task dashboard" width="49%" align="right">
 
+- The **Today** page gathers due tasks, the daily note, calendar events, and recent notes. Pick your start page under **Settings > General**
 - Checkbox tasks with due dates, priorities, recurring schedules, and reminders
 - Capture a task in the current note, a different note, or today’s daily note from the task dashboard
 - Filter by priority and jump from a task to its checkbox in the editor
-- Events from Google Calendar, Outlook and Microsoft 365, iCloud, CalDAV, or an iCal feed
-- Send dated tasks to a Google calendar or export them as `.ics`
+- Events from iCloud, CalDAV, or any iCal feed, including the iCal links Google Calendar and Outlook give you
+- Export dated tasks as `.ics`
+- **Coming soon:** sign in with your Google or Microsoft account to sync calendars and send dated tasks to Google Calendar
 
 <br clear="right">
 
@@ -87,7 +90,8 @@ Write in Markdown, sketch on a canvas, plan with tasks and a calendar, run code 
 
 <img src="assets/onboarding/tour-canvas.webp" alt="Canvas with an architecture diagram" width="49%" align="right">
 
-- Infinite canvas with shapes, connectors, sticky notes, images, and note cards
+- Infinite canvas with shapes, connectors, sticky notes, images, and note cards. Drop pictures straight onto it
+- Style several items at once: fill, line, corners, text color, bold, and opacity
 - Start from a brainstorm or roadmap template. Use the outline or `Ctrl+F` to locate items
 - Select notes and choose **Add to canvas** to link them. **Show section** follows a heading in the source note
 - Select a linked note card and press `Alt+Enter` to read it, follow internal links, or open it side by side
@@ -164,7 +168,7 @@ flutter analyze
 flutter test
 ```
 
-Release builds use `flutter build windows --release`, `flutter build macos --release`, or `flutter build linux --release`. Calendar sign-in needs your own OAuth client, supplied with `--dart-define`. See [OAuth setup](docs/oauth-setup.md).
+Release builds use `flutter build windows --release`, `flutter build macos --release`, or `flutter build linux --release`. Google and Microsoft calendar sign-in is coming soon and is not included in the released apps. To try it in your own build, supply your own OAuth client with `--dart-define`. See [OAuth setup](docs/oauth-setup.md).
 
 ## Privacy and data
 
@@ -184,7 +188,7 @@ Markbit only sends data when you use a feature that needs it:
 | --- | --- |
 | AI assistant | Your prompt, the conversation, the open note, and any notes or files you add, to the provider you configured |
 | MCP connectors | Tool arguments, to the connected server. Tool results can become part of the AI conversation |
-| Calendars | Requests to the accounts and feeds you connect, and dated tasks if you choose a Google calendar as a destination |
+| Calendars | Requests to the accounts and feeds you connect, and dated tasks if you use your own Google client and choose a Google calendar as a destination |
 | Remote code runs | The code and its input, to the Piston server you configured |
 
 Markdown previews can load web images, exported HTML can load math and diagram scripts from a CDN, and the manual update check contacts GitHub. When a newer version is out, the Windows installer version downloads its setup file from GitHub, checks it against the release's SHA-256 digest, and installs it when you choose **Restart**. Report security issues as described in the [security policy](SECURITY.md).

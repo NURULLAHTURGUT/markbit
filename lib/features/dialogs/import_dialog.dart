@@ -102,10 +102,12 @@ Future<void> showImportDialog(
   List<String>? dropped,
 }) async {
   // A single dropped folder imports as a folder; anything else as files.
+  final folders = [
+    for (final path in dropped ?? const <String>[])
+      if (await FileSystemEntity.isDirectory(path)) path,
+  ];
   final droppedFolder =
-      dropped != null &&
-      dropped.length == 1 &&
-      await Directory(dropped.single).exists();
+      dropped != null && dropped.length == 1 && folders.isNotEmpty;
   if (!context.mounted) return;
   final kind =
       source ??
@@ -153,13 +155,26 @@ Future<void> showImportDialog(
   await showAppDialog<void>(
     context: context,
     barrierDismissible: false,
-    builder: (_) => _ImportDialog(paths: paths, root: root, source: kind),
+    builder: (_) => _ImportDialog(
+      paths: paths,
+      root: root,
+      source: kind,
+      mixed: folders.isNotEmpty && !droppedFolder,
+    ),
   );
 }
 
 class _ImportDialog extends ConsumerStatefulWidget {
-  const _ImportDialog({required this.paths, this.root, required this.source});
+  const _ImportDialog({
+    required this.paths,
+    this.root,
+    required this.source,
+    this.mixed = false,
+  });
   final List<String> paths;
+
+  /// Whether [paths] has folders among other things.
+  final bool mixed;
   final String? root;
   final ImportSource source;
   @override
@@ -177,12 +192,17 @@ class _ImportDialogState extends ConsumerState<_ImportDialog> {
     super.initState();
     final lib = ref.read(libraryProvider);
     final keepsFolders =
+        widget.mixed ||
         widget.root != null ||
         widget.source == ImportSource.evernote ||
         widget.source == ImportSource.joplin ||
         widget.source == ImportSource.notion;
     _target = keepsFolders ? null : lib.inbox.id;
     final scan = switch (widget.source) {
+      ImportSource.files when widget.mixed => NoteImportService.mixed(
+        widget.paths,
+        lib,
+      ),
       ImportSource.files => NoteImportService.prepare(widget.paths, lib),
       ImportSource.folder => NoteImportService.folder(widget.root!, lib),
       ImportSource.obsidian => importObsidian(widget.root!, lib),
@@ -296,7 +316,8 @@ class _ImportDialogState extends ConsumerState<_ImportDialog> {
                             title: context.tr('Destination notebook'),
                             selected: _target ?? '__folders__',
                             options: [
-                              if (widget.source != ImportSource.files)
+                              if (widget.mixed ||
+                                  widget.source != ImportSource.files)
                                 PickerOption(
                                   '__folders__',
                                   context.tr('Keep folder structure'),
@@ -347,7 +368,7 @@ class _ImportDialogState extends ConsumerState<_ImportDialog> {
                   const SizedBox(height: Sp.sm),
                   Text(
                     _error!,
-                    style: TextStyle(color: p.danger, fontSize: Fs.small),
+                    style: TextStyle(color: p.dangerText, fontSize: Fs.small),
                   ),
                 ],
                 const SizedBox(height: Sp.md),

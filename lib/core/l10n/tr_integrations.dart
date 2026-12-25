@@ -232,8 +232,8 @@ const trIntegrations = <String, String>{
   'Import notebooks and tags from a Joplin .jex export.':
       'Joplin .jex dışa aktarımından not defterlerini ve etiketleri içe aktarın.',
   'Bring Google Calendar into Markbit': 'Google Takvim’i Markbit’e bağlayın',
-  'This build has no Google client yet.':
-      'Bu derlemede henüz bir Google istemcisi yok.',
+  'Google sign-in is coming soon. Until then, add your calendar with its secret iCal address.':
+      'Google ile giriş yakında gelecek. O zamana kadar takviminizi gizli iCal adresiyle ekleyebilirsiniz.',
   'Connect your Google Calendar account': 'Google Takvim hesabınızı bağlayın',
   'Connect with your OAuth client': 'Kendi OAuth istemcinizle bağlanın',
   'Could not read your Google account email.':
@@ -263,8 +263,8 @@ const trIntegrations = <String, String>{
   'Keep a copy of synced events for offline viewing.':
       'Etkinliklerin bir kopyasını çevrimdışı görüntülemek üzere saklayın.',
   'No calendars were found.': 'Takvim bulunamadı.',
-  'Outlook account sign-in is available in official builds. You can still add a published ICS link.':
-      'Outlook hesabıyla giriş resmî derlemelerde kullanılabilir. Yayımlanmış bir ICS bağlantısı ekleyebilirsiniz.',
+  'Microsoft sign-in is coming soon. Until then, add a published ICS link.':
+      'Microsoft ile giriş yakında gelecek. O zamana kadar yayımlanmış bir ICS bağlantısı ekleyebilirsiniz.',
   'Open Apple Account': 'Apple Hesabını aç',
   'CalDAV server URL': 'CalDAV sunucu adresi',
   'Enter a valid HTTPS CalDAV URL.': 'Geçerli bir HTTPS CalDAV adresi girin.',
@@ -273,7 +273,8 @@ const trIntegrations = <String, String>{
   'Enter a valid account username.': 'Geçerli bir hesap kullanıcı adı girin.',
   'App-specific password': 'Uygulamaya özel parola',
   'Enter a password.': 'Bir parola girin.',
-  'Available in official builds': 'Resmî derlemelerde kullanılabilir',
+  'Coming soon': 'Yakında',
+  'Sign-in coming soon': 'Hesapla giriş yakında',
   'Connect your Microsoft account': 'Microsoft hesabınızı bağlayın',
   'Connect account': 'Hesabı bağla',
   'Adding your account…': 'Hesabınız ekleniyor…',

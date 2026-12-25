@@ -383,6 +383,7 @@ abstract final class AppTheme {
       tooltipTheme: TooltipThemeData(
         waitDuration: const Duration(milliseconds: 300),
         exitDuration: Duration.zero,
+        constraints: const BoxConstraints(minHeight: 24, maxWidth: 340),
         decoration: ShapeDecoration(
           color: p.bgPrimary,
           shadows: p.shadowDropdown,
@@ -423,7 +424,11 @@ abstract final class AppTheme {
           weight: FontWeight.w500,
           color: p.textMuted,
         ),
-        errorStyle: ts(Fs.caption, weight: FontWeight.w500, color: p.danger),
+        errorStyle: ts(
+          Fs.caption,
+          weight: FontWeight.w500,
+          color: p.dangerText,
+        ),
         prefixIconColor: p.iconTertiary,
         suffixIconColor: p.iconTertiary,
         border: inputBorder,
@@ -453,7 +458,7 @@ abstract final class AppTheme {
           enabledMouseCursor: SystemMouseCursors.click,
           disabledMouseCursor: SystemMouseCursors.basic,
           foregroundColor: p.text,
-          disabledForegroundColor: p.textFaint,
+          disabledForegroundColor: p.textDisabled,
           backgroundColor: Colors.transparent,
           side: BorderSide.none,
           minimumSize: buttonSize,
@@ -471,7 +476,7 @@ abstract final class AppTheme {
                   enabledMouseCursor: SystemMouseCursors.click,
                   disabledMouseCursor: SystemMouseCursors.basic,
                   foregroundColor: p.accentShade(p.isDark ? 400 : 600),
-                  disabledForegroundColor: p.textFaint,
+                  disabledForegroundColor: p.textDisabled,
                   minimumSize: const Size(0, Density.control),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   padding: const EdgeInsets.symmetric(horizontal: 8),

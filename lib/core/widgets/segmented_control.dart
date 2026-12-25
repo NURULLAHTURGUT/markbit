@@ -162,7 +162,7 @@ class _SegmentButton<T> extends StatelessWidget {
       ].nonNulls.join(' '),
       builder: (context, s) {
         final fg = !segment.enabled
-            ? p.textFaint.withValues(alpha: .5)
+            ? p.textDisabled
             : selected || s.hover
             ? p.text
             : p.textMuted;

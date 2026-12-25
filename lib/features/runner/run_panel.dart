@@ -15,6 +15,7 @@ import '../../core/util/time_ago.dart';
 import '../../core/widgets/app_icon_button.dart';
 import '../dialogs/dialogs.dart';
 import '../../core/widgets/kit/spinner.dart';
+import '../../core/widgets/kit/text_menu.dart';
 
 /// Output console shown under the editor while/after code runs.
 class RunPanel extends ConsumerStatefulWidget {
@@ -99,6 +100,7 @@ class _RunPanelState extends ConsumerState<RunPanel> {
             Padding(
               padding: const EdgeInsets.fromLTRB(Sp.md, Sp.sm, Sp.md, 0),
               child: TextField(
+                contextMenuBuilder: fieldMenu,
                 controller: _stdin,
                 minLines: 1,
                 maxLines: 3,
@@ -128,6 +130,7 @@ class _RunPanelState extends ConsumerState<RunPanel> {
                         style: mono.copyWith(color: p.textFaint),
                       )
                     : SelectableText.rich(
+                        contextMenuBuilder: fieldMenu,
                         TextSpan(
                           style: mono,
                           children: [
@@ -135,7 +138,7 @@ class _RunPanelState extends ConsumerState<RunPanel> {
                               TextSpan(
                                 text: c.text,
                                 style: c.isError
-                                    ? TextStyle(color: p.danger)
+                                    ? TextStyle(color: p.dangerText)
                                     : null,
                               ),
                           ],

@@ -14,10 +14,11 @@ extension _BlockRows on BlockEditorState {
         overlayChildBuilder: _suggestionOverlay,
         child: LayoutBuilder(
           builder: (context, constraints) {
-            final inset = constraints.maxWidth < 600 ? Sp.xl : 56.0;
-            final edge = ((constraints.maxWidth - 720) / 2).clamp(
-              0.0,
-              double.infinity,
+            // Each row brings its own gutter.
+            final column = NoteColumn.of(constraints.maxWidth);
+            final edges = EdgeInsets.only(
+              left: column.left - NoteColumn.gutter,
+              right: column.right,
             );
             final header = widget.header;
             final skip = header == null ? 0 : 1;
@@ -43,10 +44,7 @@ extension _BlockRows on BlockEditorState {
                     );
                   }
                   final index = item - skip;
-                  Widget column(Widget child) => Padding(
-                    padding: EdgeInsets.symmetric(horizontal: edge + inset),
-                    child: child,
-                  );
+
                   if (index == _blocks.length) {
                     return MouseRegion(
                       cursor: widget.readOnly
@@ -74,8 +72,9 @@ extension _BlockRows on BlockEditorState {
                     key: ValueKey(block.id),
                     controller: widget.scrollController,
                     index: index,
-                    child: column(
-                      _BlockRow(
+                    child: Padding(
+                      padding: edges,
+                      child: _BlockRow(
                         key: _rowKeys.putIfAbsent(block.id, GlobalKey.new),
                         editor: this,
                         block: block,
@@ -122,7 +121,10 @@ extension _BlockRows on BlockEditorState {
       _clearSelection();
     }
     final row = _rowKeys[id]?.currentContext?.findRenderObject();
-    if (row is RenderBox && row.globalToLocal(event.position).dx < 44) return;
+    if (row is RenderBox &&
+        row.globalToLocal(event.position).dx < NoteColumn.gutter) {
+      return;
+    }
     _clearSpan();
     _pointerStart = id;
     _pointerOrigin = event.position;

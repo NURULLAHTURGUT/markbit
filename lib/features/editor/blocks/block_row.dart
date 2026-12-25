@@ -119,7 +119,7 @@ class _BlockRowState extends State<_BlockRow> {
                     ListenableBuilder(
                       listenable: editor._selectionChanges,
                       builder: (context, _) => SizedBox(
-                        width: 44,
+                        width: NoteColumn.gutter,
                         child:
                             !readOnly &&
                                 (_hover || editor._selected.contains(block.id))
@@ -138,7 +138,7 @@ class _BlockRowState extends State<_BlockRow> {
               Positioned(
                 top: _dropBefore! ? 0 : null,
                 bottom: _dropBefore! ? null : 0,
-                left: 44,
+                left: NoteColumn.gutter,
                 right: 0,
                 child: IgnorePointer(
                   child: ColoredBox(
@@ -311,6 +311,7 @@ class _BlockRowState extends State<_BlockRow> {
       _ => null,
     };
     final field = _editable(context, style, hint: placeholder);
+    if (type == BlockType.todo) return _withTask(context, field);
     if (type != BlockType.quote) return field;
     final target = editor._field(block);
     return ListenableBuilder(
@@ -357,6 +358,65 @@ class _BlockRowState extends State<_BlockRow> {
           ],
         );
       },
+    );
+  }
+
+  /// The date, priority and repeat rule of a task, right after its text.
+  Widget _withTask(BuildContext context, Widget field) {
+    final meta = TaskMeta.parse(block.task);
+    if (meta == null || meta.isEmpty) return field;
+    final line = MediaQuery.textScalerOf(
+      context,
+    ).scale(editor.widget.fontSize * 1.6);
+    final chips = ConstrainedBox(
+      constraints: BoxConstraints(minHeight: line),
+      child: Align(
+        widthFactor: 1,
+        heightFactor: 1,
+        child: TaskMetaChips(
+          meta: meta,
+          done: block.checked,
+          onChanged: readOnly
+              ? null
+              : (meta) => editor._changeTaskMeta(block, meta),
+        ),
+      ),
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) => constraints.maxWidth < 340
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [field, chips],
+            )
+          : Stack(
+              children: [
+                if (!readOnly)
+                  Positioned.fill(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => editor._focusBlock(
+                        block.id,
+                        selection: TextSelection.collapsed(
+                          offset: editor._field(block).controller.text.length,
+                        ),
+                      ),
+                    ),
+                  ),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: Sp.sm,
+                  children: [
+                    Flexible(child: IntrinsicWidth(stepWidth: 1, child: field)),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: constraints.maxWidth * .6,
+                      ),
+                      child: chips,
+                    ),
+                  ],
+                ),
+              ],
+            ),
     );
   }
 
@@ -425,11 +485,16 @@ class _BlockRowState extends State<_BlockRow> {
             onTap: editor._clearSearch,
             // Right-click opens the Obsidian-style menu (format, block
             // type, insert, clipboard) instead of the bare system toolbar.
-            contextMenuBuilder: (context, state) => _BlockContextMenu(
-              editor: editor,
-              field: field,
-              anchor: state.contextMenuAnchors.primaryAnchor,
-              close: state.hideToolbar,
+            contextMenuBuilder: (context, state) => TextMenuLayer(
+              child: _BlockContextMenu(
+                editor: editor,
+                field: field,
+                anchor: overlayPoint(
+                  context,
+                  state.contextMenuAnchors.primaryAnchor,
+                ),
+                close: state.hideToolbar,
+              ),
             ),
             decoration: InputDecoration(
               isCollapsed: true,
@@ -652,6 +717,7 @@ class _BlockRowState extends State<_BlockRow> {
       onToggleTask: original.onToggleTask == null
           ? null
           : (at, checked) => original.onToggleTask!(line() + at, checked),
+      onTaskMeta: readOnly ? null : original.onTaskMeta,
       onEditImage: readOnly || original.onEditImage == null
           ? null
           : (uri, title, at, occurrence, layout) => original.onEditImage!(

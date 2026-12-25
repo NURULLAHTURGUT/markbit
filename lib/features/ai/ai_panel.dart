@@ -58,6 +58,7 @@ import '../../core/widgets/brand_logo.dart';
 import '../../data/mcp/mcp_connectors.dart';
 import '../settings/connections/mcp_brand.dart';
 import '../settings/connections/mcp_strings.dart';
+import '../../core/widgets/kit/text_menu.dart';
 
 part 'ai_workspace.dart';
 
@@ -1613,6 +1614,7 @@ class _AiPanelState extends ConsumerState<AiPanel> {
           },
         },
         child: TextField(
+          contextMenuBuilder: fieldMenu,
           key: const ValueKey('ai-input'),
           controller: _input,
           focusNode: _focus,
@@ -2099,7 +2101,7 @@ class _AiPanelState extends ConsumerState<AiPanel> {
             child: Icon(
               icon,
               size: Density.icon,
-              color: state.disabled ? p.textFaint : p.onAccent,
+              color: state.disabled ? p.textDisabled : p.onAccent,
             ),
           ),
         ),
@@ -2153,7 +2155,7 @@ class _ConnectorsPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final color = enabled ? p.textMuted : p.textFaint;
+    final color = enabled ? p.textMuted : p.textDisabled;
     const size = 18.0, step = 11.0;
     final shown = brands.take(3).toList();
     return Container(
@@ -2437,6 +2439,7 @@ class _Bubble extends ConsumerWidget {
                     ),
                 ],
                 SelectableText(
+                  contextMenuBuilder: fieldMenu,
                   item.text,
                   style: TextStyle(
                     color: p.text,
@@ -2469,6 +2472,7 @@ class _Bubble extends ConsumerWidget {
                 const SizedBox(width: Sp.sm),
                 Expanded(
                   child: SelectableText(
+                    contextMenuBuilder: fieldMenu,
                     item.text,
                     style: TextStyle(color: p.text, fontSize: Fs.small),
                   ),
@@ -2593,6 +2597,7 @@ class _Bubble extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           SelectionArea(
+            contextMenuBuilder: selectionMenu,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [

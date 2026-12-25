@@ -156,7 +156,6 @@ const esCanvas = <String, String>{
   'Whole canvas': 'Lienzo completo',
   'The canvas is too large to export at 2×.':
       'El lienzo es demasiado grande para exportarlo a 2×.',
-  'Choose an image under 4 MB.': 'Elige una imagen de menos de 4 MB.',
   'Could not open the image.': 'No se pudo abrir la imagen.',
   'Import SQL…': 'Importar SQL…',
   'Export SQL': 'Exportar SQL',

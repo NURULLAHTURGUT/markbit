@@ -24,6 +24,7 @@ import '../../data/models/note.dart';
 import '../../domain/markdown_utils.dart';
 import '../canvas/canvas_painters.dart';
 import '../editor/preview/markdown_render.dart';
+import '../../core/widgets/kit/text_menu.dart';
 
 /// Read the current version without opening a tab or disturbing the selection.
 /// A dialog can outlive the original note, so watch the library directly.
@@ -102,6 +103,7 @@ Future<void> showNotePreview(
               key: PageStorageKey('peek-$id-$headingKey-$scoped'),
               padding: const EdgeInsets.all(Sp.xl),
               child: SelectionArea(
+                contextMenuBuilder: selectionMenu,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [

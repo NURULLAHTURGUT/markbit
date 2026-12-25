@@ -424,6 +424,7 @@ final RegExp _headingLine = RegExp(r'^ {0,3}(#{1,6})(\s.*|)$');
 final RegExp _quoteLine = RegExp(r'^\s*>+');
 final RegExp _listMarker = RegExp(r'^\s*(?:[-*+]|\d+[.)])\s+(\[[ xX]\]\s)?');
 final RegExp _hr = RegExp(r'^\s*([-*_])(?:\s*\1){2,}\s*$');
+final RegExp _comment = RegExp(r'<!--.*?-->');
 final RegExp _inline = RegExp(
   r'(`[^`\n]+`)' // 1 code
   r'|(\*\*[^*\n]+\*\*|__[^_\n]+__)' // 2 bold
@@ -544,7 +545,14 @@ void _markdownLine(
     inlineStart = mark.length;
   }
 
+  // Task dates and other hidden comments stay quiet beside the text.
+  final comments = _comment.allMatches(line, inlineStart).toList();
+  for (final m in comments) {
+    out.add(Token(base + m.start, base + m.end, Tok.comment));
+  }
+
   for (final m in _inline.allMatches(line, inlineStart)) {
+    if (comments.any((c) => m.start >= c.start && m.start < c.end)) continue;
     final Tok tok;
     if (m.group(1) != null) {
       tok = Tok.string;

@@ -19,6 +19,7 @@ import '../../domain/ai/ai_activity.dart';
 import '../../domain/ai/ai_tool_run.dart';
 import '../settings/connections/mcp_brand.dart';
 import 'ai_tool_card.dart';
+import '../../core/widgets/kit/text_menu.dart';
 
 /// "4s", "1m 12s".
 String formatWorkTime(int ms) {
@@ -387,6 +388,7 @@ class _ThoughtText extends StatelessWidget {
       );
     }
     return SelectionArea(
+      contextMenuBuilder: selectionMenu,
       child: MarkdownBody(
         data: text,
         styleSheet: MarkdownStyleSheet.fromTheme(
@@ -538,6 +540,7 @@ class _Payload extends StatelessWidget {
           child: SingleChildScrollView(
             primary: false,
             child: SelectableText(
+              contextMenuBuilder: fieldMenu,
               pretty,
               style: AppTheme.mono(
                 size: 11.5,

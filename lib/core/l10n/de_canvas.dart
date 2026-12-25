@@ -156,7 +156,6 @@ const deCanvas = <String, String>{
   'Whole canvas': 'Ganze Leinwand',
   'The canvas is too large to export at 2×.':
       'Die Leinwand ist für den Export mit 2× zu groß.',
-  'Choose an image under 4 MB.': 'Wähle ein Bild unter 4 MB.',
   'Could not open the image.': 'Das Bild konnte nicht geöffnet werden.',
   'Import SQL…': 'SQL importieren…',
   'Export SQL': 'SQL exportieren',

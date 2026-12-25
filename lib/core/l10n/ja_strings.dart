@@ -1300,7 +1300,8 @@ const Map<String, String> jaStrings = {
   'Import notebooks and tags from a Joplin .jex export.':
       'Joplin の .jex 書き出しからノートブックとタグを読み込みます。',
   'Bring Google Calendar into Markbit': 'Google カレンダーを Markbit に取り込む',
-  'This build has no Google client yet.': 'このビルドにはまだ Google クライアントがありません。',
+  'Google sign-in is coming soon. Until then, add your calendar with its secret iCal address.':
+      'Google でのサインインは近日対応予定です。それまでは、iCal 形式の非公開アドレスでカレンダーを追加してください。',
   'Connect your Google Calendar account': 'Google カレンダーのアカウントを接続',
   'Connect with your OAuth client': '独自の OAuth クライアントで接続',
   'Could not read your Google account email.':
@@ -1328,8 +1329,8 @@ const Map<String, String> jaStrings = {
   'Keep a copy of synced events for offline viewing.':
       '同期した予定のコピーを保持し、オフラインでも表示できるようにします。',
   'No calendars were found.': 'カレンダーが見つかりませんでした。',
-  'Outlook account sign-in is available in official builds. You can still add a published ICS link.':
-      'Outlook アカウントでのサインインは公式ビルドで利用できます。公開された ICS リンクは引き続き追加できます。',
+  'Microsoft sign-in is coming soon. Until then, add a published ICS link.':
+      'Microsoft でのサインインは近日対応予定です。それまでは、公開された ICS リンクを追加してください。',
   'Open Apple Account': 'Apple アカウントを開く',
   'CalDAV server URL': 'CalDAV サーバーの URL',
   'Enter a valid HTTPS CalDAV URL.': '有効な HTTPS の CalDAV URL を入力してください。',
@@ -1338,7 +1339,8 @@ const Map<String, String> jaStrings = {
   'Enter a valid account username.': '有効なアカウントのユーザー名を入力してください。',
   'App-specific password': 'App 用パスワード',
   'Enter a password.': 'パスワードを入力してください。',
-  'Available in official builds': '公式ビルドで利用可能',
+  'Coming soon': '近日公開',
+  'Sign-in coming soon': 'サインインは近日対応',
   'Connect your Microsoft account': 'Microsoft アカウントを接続',
   'Connect account': 'アカウントを接続',
   'Adding your account…': 'アカウントを追加中…',
@@ -1698,7 +1700,6 @@ const Map<String, String> jaStrings = {
   'Copy as PNG': 'PNG としてコピー',
   'Whole canvas': 'キャンバス全体',
   'The canvas is too large to export at 2×.': 'キャンバスが大きすぎるため 2× では書き出せません。',
-  'Choose an image under 4 MB.': '4 MB 未満の画像を選択してください。',
   'Could not open the image.': '画像を開けませんでした。',
   'Import SQL…': 'SQL を読み込む…',
   'Export SQL': 'SQL を書き出す',

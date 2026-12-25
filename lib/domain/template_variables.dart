@@ -196,7 +196,11 @@ ExpandedTemplate expandTemplate(String text, TemplateContext ctx) {
     final arg = m[2]?.trim();
     final value = switch (name) {
       'title' => ctx.title,
-      'date' when arg != null && arg.isNotEmpty => _format(now, arg, lang),
+      'date' when arg != null && arg.isNotEmpty => formatLocalDate(
+        now,
+        arg,
+        lang,
+      ),
       'date' || 'today' => _iso(now),
       'time' => '${_two(now.hour)}:${_two(now.minute)}',
       'datetime' => '${_iso(now)} ${_two(now.hour)}:${_two(now.minute)}',
@@ -219,7 +223,8 @@ ExpandedTemplate expandTemplate(String text, TemplateContext ctx) {
   return ExpandedTemplate(out.toString(), cursor);
 }
 
-String _format(DateTime now, String pattern, String lang) {
+/// [now] written with an ICU [pattern] ('EEE' is a short weekday) in [lang].
+String formatLocalDate(DateTime now, String pattern, String lang) {
   try {
     return DateFormat(pattern, lang).format(now);
   } catch (_) {

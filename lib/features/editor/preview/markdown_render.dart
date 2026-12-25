@@ -1,6 +1,7 @@
 import '../../../data/models/note.dart';
 import '../../../data/note_attachment_service.dart';
 import '../../dialogs/dialogs.dart';
+import '../../dialogs/task_meta.dart';
 import 'dart:collection';
 import 'dart:typed_data';
 import 'image_gallery.dart';
@@ -8,7 +9,6 @@ import '../../../data/note_images.dart';
 import '../../../core/l10n/app_strings.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 import '../../../core/util/external_links.dart';
@@ -19,6 +19,7 @@ import '../../../core/theme/tokens.dart';
 import '../../../domain/markdown_callout.dart';
 import '../../../domain/markdown_extras.dart';
 import '../../../domain/markdown_utils.dart';
+import '../../../domain/note_tasks.dart' show TaskMeta;
 import 'callout_view.dart';
 import 'code_block_view.dart';
 import '../../../domain/visual_block.dart';
@@ -132,6 +133,7 @@ class MarkdownRenderer {
     required this.onRun,
     this.onEditVisual,
     this.onToggleTask,
+    this.onTaskMeta,
     this.onCodeLanguage,
     this.onEditImage,
     this.onSelectImage,
@@ -154,6 +156,9 @@ class MarkdownRenderer {
   final void Function(String? language, String code) onRun;
   final ValueChanged<CodeSegment>? onEditVisual;
   final void Function(int line, bool checked)? onToggleTask;
+
+  /// A new date, priority or repeat rule for the task on [line].
+  final void Function(TaskMeta meta, int? line)? onTaskMeta;
   final void Function(CodeSegment, String)? onCodeLanguage;
   final MarkdownImageAction? onEditImage;
   final VoidCallback? onSelectImage;
@@ -214,6 +219,7 @@ class MarkdownRenderer {
   }
 
   List<md.InlineSyntax> inlineSyntaxes() => [
+    _TaskMetaSyntax(),
     MathInlineSyntax(),
     if (footnoteNumbers.isNotEmpty) FootnoteRefSyntax(footnoteNumbers),
     FormattedInlineSyntax(),
@@ -225,6 +231,7 @@ class MarkdownRenderer {
   Map<String, MarkdownElementBuilder> inlineBuilders() => {
     'markbit-math': MathInlineBuilder(),
     'markbit-fnref': FootnoteRefBuilder((_) => onFootnote?.call()),
+    'markbit-task': _TaskMetaBuilder(onTaskMeta),
     'markbit-mark': _ColoredTextBuilder(),
     'markbit-color': _ColoredTextBuilder(),
   };
@@ -360,18 +367,24 @@ class MarkdownRenderer {
 
       checkboxBuilder: (value) {
         final line = taskItems.nextLine();
-        return Align(
-          alignment: Alignment.centerLeft,
-          child: Baseline(
-            baseline: 15,
-            baselineType: TextBaseline.alphabetic,
-            child: SizedBox.square(
-              dimension: Density.icon,
-              child: _PreviewTaskCheckbox(
-                checked: value,
-                onChanged: onToggleTask == null || line == null
-                    ? null
-                    : (checked) => onToggleTask!(line, checked),
+        final style = sheet.p!;
+        // As tall as a line of text and without a baseline of its own, so a
+        // ticked and an open box sit on the middle of the first line.
+        return IgnoreBaseline(
+          child: SizedBox(
+            height: MediaQuery.textScalerOf(
+              context,
+            ).scale(style.fontSize! * style.height!),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: SizedBox.square(
+                dimension: Density.icon,
+                child: _PreviewTaskCheckbox(
+                  checked: value,
+                  onChanged: onToggleTask == null || line == null
+                      ? null
+                      : (checked) => onToggleTask!(line, checked),
+                ),
               ),
             ),
           ),
@@ -512,42 +525,14 @@ class _PreviewTaskCheckbox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final platform = Theme.of(context).platform;
-    if (platform == TargetPlatform.android || platform == TargetPlatform.iOS) {
-      return AppCheckbox(
-        value: checked,
-        onChanged: onChanged == null
-            ? null
-            : (value) => onChanged!(value ?? false),
-      );
-    }
-
-    final p = context.palette;
-    return Semantics(
-      checked: checked,
-      child: AppPressable(
-        pressScale: 1,
-        onTap: onChanged == null ? null : () => onChanged!(!checked),
-        builder: (context, state) => AppFocusRing(
-          visible: state.focused,
-          radius: Rad.xs,
-          color: p.focusRing,
-          child: Container(
-            decoration: BoxDecoration(
-              color: checked ? p.accent : (state.hover ? p.fill : null),
-              borderRadius: BorderRadius.circular(Rad.xs),
-              border: checked
-                  ? null
-                  : Border.all(color: p.textFaint, width: 1.5),
-            ),
-            alignment: Alignment.center,
-            child: checked
-                ? const Icon(LucideIcons.check, color: Colors.white, size: 12)
-                : null,
-          ),
-        ),
-      ),
+    final box = AppCheckbox(
+      value: checked,
+      onChanged: (value) => onChanged?.call(value ?? false),
     );
+    // Read only text keeps the full colour: the box is content there.
+    return onChanged == null
+        ? IgnorePointer(child: ExcludeFocus(child: box))
+        : box;
   }
 }
 
@@ -595,6 +580,7 @@ class _TaskListBuilder extends MarkdownElementBuilder {
     }
     if (checkbox == null) return;
     _bulletLines.add(line);
+    if (line != null) nodes.forEach(_markLine(line));
     if (!checkbox.attributes.containsKey('checked')) return;
 
     // Tight lists have bare inline nodes, while loose lists have paragraphs.
@@ -617,10 +603,27 @@ class _TaskListBuilder extends MarkdownElementBuilder {
     }
   }
 
+  /// Tells the chips of a task which source line they belong to.
+  void Function(md.Node) _markLine(int line) {
+    void mark(md.Node node) {
+      if (node is! md.Element || node.tag == 'ul' || node.tag == 'ol') return;
+      if (node.tag == 'markbit-task') {
+        node.attributes['line'] = '$line';
+      } else {
+        node.children?.forEach(mark);
+      }
+    }
+
+    return mark;
+  }
+
   // Style text within inline elements so emphasis, code and links keep their
   // formatting and actions while taking on the completion strike.
   md.Node _strikeText(md.Node node) {
     if (node is md.Text) return md.Element('del', [node]);
+    if (node case md.Element(tag: 'markbit-task')) {
+      return node..attributes['done'] = 'true';
+    }
     if (node case md.Element(children: final children?)) {
       for (var i = 0; i < children.length; i++) {
         children[i] = _strikeText(children[i]);
@@ -646,6 +649,59 @@ class _TaskListBuilder extends MarkdownElementBuilder {
     'markbit-color',
     'markbit-gallery',
   };
+}
+
+/// The hidden task comment, shown as date and priority chips.
+class _TaskMetaSyntax extends md.InlineSyntax {
+  _TaskMetaSyntax() : super(r'[ \t]*<!-- task:[\w-]+(?: [a-z]+:[^ ]+)* -->');
+
+  @override
+  bool onMatch(md.InlineParser parser, Match match) {
+    parser.addNode(
+      md.Element('markbit-task', [md.Text('')])
+        ..attributes['comment'] = match[0]!,
+    );
+    return true;
+  }
+}
+
+class _TaskMetaBuilder extends MarkdownElementBuilder {
+  _TaskMetaBuilder(this.onChanged);
+
+  final void Function(TaskMeta meta, int? line)? onChanged;
+
+  @override
+  Widget? visitElementAfterWithContext(
+    BuildContext context,
+    md.Element element,
+    TextStyle? preferredStyle,
+    TextStyle? parentStyle,
+  ) {
+    final meta = TaskMeta.parse(element.attributes['comment'] ?? '');
+    if (meta == null || meta.isEmpty) return const SizedBox.shrink();
+    final line = int.tryParse(element.attributes['line'] ?? '');
+    return Text.rich(
+      TextSpan(
+        children: [
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: SelectionContainer.disabled(
+              child: Padding(
+                padding: const EdgeInsets.only(left: Sp.sm),
+                child: TaskMetaChips(
+                  meta: meta,
+                  done: element.attributes['done'] == 'true',
+                  onChanged: onChanged == null
+                      ? null
+                      : (meta) => onChanged!(meta, line),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _ColoredTextBuilder extends MarkdownElementBuilder {

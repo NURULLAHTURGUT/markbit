@@ -554,6 +554,7 @@ Block _readBlock(
   var content = lines.join('\n');
   var indent = 0;
   var checked = false;
+  var task = '';
   TableData? table;
   if (type == BlockType.paragraph && first.trim() == _emptyParagraph) {
     content = '';
@@ -577,6 +578,7 @@ Block _readBlock(
       first.substring(item.end + (todo?.end ?? 0)),
       ...lines.skip(1).map((line) => line.trimLeft()),
     ].join('\n');
+    if (todo != null) (content, task) = splitTaskComment(content);
   } else if (type == BlockType.quote) {
     content = lines.map((line) => line.replaceFirst(_quote, '')).join('\n');
   } else if (type == BlockType.code) {
@@ -623,6 +625,7 @@ Block _readBlock(
     indent: indent,
     checked: checked,
     language: language,
+    task: task,
     text: type.isCodeLike
         ? RichText(content)
         : type.hasText
@@ -732,7 +735,8 @@ String serializeBlock(Block block, {int number = 1}) {
     BlockType.table => _serializeTable(block.table ?? TableData.empty()),
     BlockType.raw || BlockType.image => block.source ?? '',
     _ =>
-      '${' ' * (block.indent * (block.type == BlockType.numbered ? 3 : 2))}$prefix$inline',
+      '${' ' * (block.indent * (block.type == BlockType.numbered ? 3 : 2))}$prefix$inline'
+          '${block.type == BlockType.todo && block.task.isNotEmpty ? ' ${block.task}' : ''}',
   };
   block._cachedNumber = number;
   return block._cachedSource = result;

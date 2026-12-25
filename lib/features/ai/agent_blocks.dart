@@ -14,6 +14,7 @@ import '../../core/theme/tokens.dart';
 import '../../core/widgets/kit/button.dart';
 import '../../core/widgets/kit/pressable.dart';
 import '../../core/widgets/kit/toggles.dart';
+import '../../core/widgets/kit/text_menu.dart';
 
 /// Cards the assistant panel draws for its structured fences
 /// (`markbit-questions`, `markbit-steps`, `markbit-tasks`, `markbit-search`).
@@ -665,6 +666,7 @@ class _OtherRow extends StatelessWidget {
                 const SizedBox(width: 10),
                 Expanded(
                   child: TextField(
+                    contextMenuBuilder: fieldMenu,
                     controller: controller,
                     enabled: enabled,
                     onChanged: (_) => onChanged(),

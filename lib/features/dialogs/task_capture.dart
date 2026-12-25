@@ -109,6 +109,7 @@ class _TaskCaptureState extends ConsumerState<_TaskCapture> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           TextField(
+            contextMenuBuilder: fieldMenu,
             controller: _text,
             autofocus: true,
             key: const ValueKey('capture-task-title'),
@@ -157,7 +158,7 @@ class _TaskCaptureState extends ConsumerState<_TaskCapture> {
             runSpacing: 6,
             children: [
               for (final (label, d) in [
-                ('Today', _day(now)),
+                ('Today', dayOf(now)),
                 ('Tomorrow', DateTime(now.year, now.month, now.day + 1)),
               ])
                 ChoiceChip(

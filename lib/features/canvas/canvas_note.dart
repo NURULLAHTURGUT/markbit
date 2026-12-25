@@ -26,6 +26,21 @@ import 'canvas_model.dart';
 
 part 'canvas_links.dart';
 
+/// Whether an open canvas shows nothing but its board. It ends by itself
+/// when the canvas closes, together with everything that listens to it.
+final canvasFocusProvider = NotifierProvider.autoDispose
+    .family<CanvasFocusNotifier, bool, String>(CanvasFocusNotifier.new);
+
+class CanvasFocusNotifier extends Notifier<bool> {
+  CanvasFocusNotifier(this.noteId);
+  final String noteId;
+
+  @override
+  bool build() => false;
+
+  void set(bool value) => state = value;
+}
+
 final _canvasSession = Provider.autoDispose.family<CanvasController, String>((
   ref,
   id,
@@ -131,6 +146,7 @@ class _CanvasNoteState extends ConsumerState<CanvasNote> {
       );
     }
     final controller = ref.watch(_canvasSession(note.id));
+    ref.listen(canvasFocusProvider(note.id), (_, _) {});
     final notes = ref.watch(libraryProvider.select((library) => library.notes));
     CanvasNoteCardContent? resolveCard(String id) {
       final target = notes[id];
@@ -269,6 +285,8 @@ class _CanvasNoteState extends ConsumerState<CanvasNote> {
             onOpen: () => openNote(node.noteId, node.heading),
             onOpenBeside: () => openNote(node.noteId, node.heading, true),
           ),
+          onFocusMode: (on) =>
+              ref.read(canvasFocusProvider(note.id).notifier).set(on),
           onOpenHeading: openNote,
           onPickHeading: pickHeading,
           sectionContent: resolveSection,

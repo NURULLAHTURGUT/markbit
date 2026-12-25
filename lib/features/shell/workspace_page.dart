@@ -2,7 +2,11 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'dart:async';
 
+import '../dialogs/calendar_view.dart';
 import '../dialogs/task_dashboard.dart';
+import '../graph/graph_view.dart';
+import '../templates/templates_page.dart';
+import '../today/today_page.dart';
 import '../../core/l10n/app_strings.dart';
 
 import 'package:flutter/foundation.dart';
@@ -17,6 +21,7 @@ import '../../application/persistence_coordinator.dart';
 import '../../application/ui_providers.dart';
 import '../../core/theme/app_palette.dart';
 import '../../core/theme/tokens.dart';
+import '../../core/widgets/app_dialog.dart';
 import '../../core/widgets/app_icon_button.dart';
 import '../../core/widgets/resize_handle.dart';
 import '../../data/models/app_settings.dart';
@@ -24,12 +29,14 @@ import '../../data/models/note.dart';
 import '../command_palette/command_palette.dart';
 import '../editor/note_editor.dart';
 import '../canvas/canvas_home.dart';
+import '../canvas/canvas_note.dart' show canvasFocusProvider;
 import '../notelist/note_list_pane.dart';
 import '../notelist/notes_overview.dart';
 import '../settings/settings_dialog.dart';
 import '../backdrop/ascii_backdrop.dart';
 import '../sidebar/sidebar.dart';
 import 'library_host.dart';
+import 'note_file_drop.dart';
 import '../../core/widgets/motion.dart';
 
 /// Root screen. Adapts between a three-pane desktop layout, a two-pane
@@ -47,12 +54,28 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
   // pane edge; the sidebar, list and editor widgets are not rebuilt.
   late final ValueNotifier<double> _sidebarW;
   late final ValueNotifier<double> _listW;
-  bool _editorRouteOpen = false;
+
+  /// The editor laid over the note list on narrow windows; completes when
+  /// it closes.
+  Future<void>? _editorRoute;
   final _scope = FocusScopeNode(debugLabel: 'workspace');
+  Timer? _midnight;
+  late final AppLifecycleListener _lifecycle;
 
   @override
   void initState() {
     super.initState();
+    _lifecycle = AppLifecycleListener(onResume: _dayChanged);
+    _waitForMidnight();
+    // Starting with the last note on a narrow window opens it over the list.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted &&
+          !ref.read(notesOverviewProvider) &&
+          ref.read(openNoteIdProvider) != null &&
+          MediaQuery.sizeOf(context).width < Breakpoints.compact) {
+        _openEditorRoute();
+      }
+    });
     final s = ref.read(settingsProvider);
     _sidebarW = ValueNotifier(s.sidebarWidth);
     _listW = ValueNotifier(s.listWidth);
@@ -61,11 +84,29 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
 
   @override
   void dispose() {
+    _midnight?.cancel();
+    _lifecycle.dispose();
     FocusManager.instance.removeListener(_keepShortcutFocus);
     _sidebarW.dispose();
     _listW.dispose();
     _scope.dispose();
     super.dispose();
+  }
+
+  void _waitForMidnight() {
+    final now = DateTime.now();
+    final next = DateTime(now.year, now.month, now.day + 1);
+    _midnight?.cancel();
+    _midnight = Timer(
+      next.difference(now) + const Duration(seconds: 1),
+      _dayChanged,
+    );
+  }
+
+  void _dayChanged() {
+    if (!mounted) return;
+    ref.invalidate(todayProvider);
+    _waitForMidnight();
   }
 
   /// Keeps keyboard focus at or below [_scope] while this page is on top,
@@ -188,6 +229,11 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
   }
 
   void _find(bool replace) {
+    // Pages have no note search field of their own.
+    if (ref.read(appPageProvider) != null) {
+      showCommandPalette(context, mode: CommandPaletteMode.notes);
+      return;
+    }
     final open = ref.read(openNoteIdProvider);
     if (open == null ||
         ref.read(noteProvider(open))?.kind == NoteKind.canvas ||
@@ -211,14 +257,47 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
         );
   }
 
-  Future<void> _openEditorRoute() async {
-    if (_editorRouteOpen) return;
-    _editorRouteOpen = true;
-    await Navigator.of(
-      context,
-    ).push(MaterialPageRoute<void>(builder: (_) => const _MobileEditorPage()));
-    _editorRouteOpen = false;
+  Future<void> _openEditorRoute() => _editorRoute ??= Navigator.of(context)
+      .push(MaterialPageRoute<void>(builder: (_) => const _MobileEditorPage()))
+      .whenComplete(() => _editorRoute = null);
+
+  /// Narrow windows show one thing at a time: a note opened from a page lies
+  /// over it, and closing the note leads back to the page.
+  Future<void> _pageChanged(AppPage? previous, AppPage? page) async {
+    // The note is set right after its page has made way.
+    await Future<void>.microtask(() {});
+    if (!mounted || MediaQuery.sizeOf(context).width >= Breakpoints.compact) {
+      return;
+    }
+    if (page != null) {
+      if (_editorRoute != null) {
+        Navigator.of(context).popUntil((route) => route.isFirst);
+      }
+      return;
+    }
+    if (previous == null ||
+        ref.read(notesOverviewProvider) ||
+        ref.read(openNoteIdProvider) == null) {
+      return;
+    }
+    await _openEditorRoute();
+    if (mounted &&
+        !ref.read(notesOverviewProvider) &&
+        MediaQuery.sizeOf(context).width < Breakpoints.compact) {
+      ref.read(appPageProvider.notifier).show(previous);
+    }
   }
+
+  Widget _page(AppPage page, VoidCallback onNavigation) => AppPageHost(
+    onNavigation: onNavigation,
+    child: switch (page) {
+      AppPage.today => const TodayPage(),
+      AppPage.tasks => const TaskDashboard(),
+      AppPage.calendar => const CalendarView(),
+      AppPage.graph => const GraphView(),
+      AppPage.templates => const TemplatesPage(),
+    },
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -230,6 +309,7 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
         ref.read(focusModeProvider.notifier).set(false);
       }
     });
+    ref.listen<AppPage?>(appPageProvider, _pageChanged);
 
     return CallbackShortcuts(
       bindings: _bindings(),
@@ -242,156 +322,166 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
         autofocus: true,
         child: LibraryHost(
           child: TaskReminderHost(
-            child: LayoutBuilder(
-              builder: (context, cons) {
-                final w = cons.maxWidth;
-                if (w < Breakpoints.compact) return _buildCompact(context);
-
-                final overview = ref.watch(notesOverviewProvider);
-                final canvasHome =
-                    overview &&
-                    ref.watch(navFilterProvider).kind == NavKind.canvas;
-                void showNavigation() {
-                  if (w >= Breakpoints.medium) {
-                    ref.read(sidebarVisibleProvider.notifier).toggle();
-                  } else {
-                    _scaffoldKey.currentState?.openDrawer();
-                  }
+            child: NoteFileDrop(
+              onOpened: () {
+                if (MediaQuery.sizeOf(context).width < Breakpoints.compact) {
+                  _openEditorRoute();
                 }
+              },
+              child: LayoutBuilder(
+                builder: (context, cons) {
+                  final w = cons.maxWidth;
+                  if (w < Breakpoints.compact) return _buildCompact(context);
 
-                // Focus mode hides all navigation, so it only applies while
-                // a note is open in the editor; otherwise the user would be
-                // stuck with no way back.
-                final focus =
-                    ref.watch(focusModeProvider) &&
-                    !overview &&
-                    ref.watch(openNoteIdProvider) != null;
-                final noteListVisible = ref.watch(noteListVisibleProvider);
-                final sidebarVisible = ref.watch(sidebarVisibleProvider);
-                final inline = w >= Breakpoints.medium;
-                final showSidebar = inline && sidebarVisible && !focus;
+                  final overview = ref.watch(notesOverviewProvider);
+                  final page = overview ? ref.watch(appPageProvider) : null;
+                  final canvasHome =
+                      overview &&
+                      ref.watch(navFilterProvider).kind == NavKind.canvas;
+                  void showNavigation() {
+                    if (w >= Breakpoints.medium) {
+                      ref.read(sidebarVisibleProvider.notifier).toggle();
+                    } else {
+                      _scaffoldKey.currentState?.openDrawer();
+                    }
+                  }
 
-                return Scaffold(
-                  key: _scaffoldKey,
-                  backgroundColor: p.sidebarBg,
-                  drawer: inline
-                      ? null
-                      : Drawer(
-                          width: 300,
-                          backgroundColor: p.sidebarBg,
-                          child: Sidebar(
-                            onNavigate: () => Navigator.of(context).maybePop(),
-                          ),
-                        ),
-                  body: _SidebarPeek(
-                    enabled: inline && !showSidebar,
-                    width: _sidebarW,
-                    onPin: _pinSidebar,
-                    child: Row(
-                      children: [
-                        ValueListenableBuilder<double>(
-                          valueListenable: _sidebarW,
-                          builder: (context, width, child) => _Collapsible(
-                            visible: showSidebar,
-                            width: width,
-                            child: child!,
-                          ),
-                          child: _ResizablePane(
-                            onDrag: (dx) => _sidebarW.value =
-                                (_sidebarW.value + dx).clamp(200.0, 360.0),
-                            onEnd: _persistWidths,
+                  // Focus mode hides all navigation, so it only applies while
+                  // a note is open in the editor; otherwise the user would be
+                  // stuck with no way back.
+                  final open = overview ? null : ref.watch(openNoteProvider);
+                  final focus =
+                      open?.current != null &&
+                      (ref.watch(focusModeProvider) ||
+                          [open!.current, open.secondaryId].nonNulls.any(
+                            (id) => ref.watch(canvasFocusProvider(id)),
+                          ));
+                  final noteListVisible = ref.watch(noteListVisibleProvider);
+                  final sidebarVisible = ref.watch(sidebarVisibleProvider);
+                  final inline = w >= Breakpoints.medium;
+                  final showSidebar = inline && sidebarVisible && !focus;
+
+                  return Scaffold(
+                    key: _scaffoldKey,
+                    backgroundColor: p.sidebarBg,
+                    drawer: inline
+                        ? null
+                        : Drawer(
+                            width: 300,
+                            backgroundColor: p.sidebarBg,
                             child: Sidebar(
-                              onHide: () => ref
-                                  .read(sidebarVisibleProvider.notifier)
-                                  .set(false),
+                              onNavigate: () =>
+                                  Navigator.of(context).maybePop(),
                             ),
                           ),
-                        ),
-                        Expanded(
-                          // Flat layout (like VS Code): the content
-                          // fills the window and a hairline separates it from
-                          // the sidebar. No inset card, so the window controls
-                          // sit on the same surface as the toolbars.
-                          child: Container(
-                            decoration: BoxDecoration(
-                              color: p.editorBg,
-                              border: showSidebar
-                                  ? Border(left: BorderSide(color: p.border))
-                                  : null,
+                    body: _SidebarPeek(
+                      enabled: inline && !showSidebar,
+                      width: _sidebarW,
+                      onPin: _pinSidebar,
+                      child: Row(
+                        children: [
+                          ValueListenableBuilder<double>(
+                            valueListenable: _sidebarW,
+                            builder: (context, width, child) => _Collapsible(
+                              visible: showSidebar,
+                              width: width,
+                              child: child!,
                             ),
-                            child: Row(
-                              children: [
-                                if (!overview)
-                                  ValueListenableBuilder<double>(
-                                    valueListenable: _listW,
-                                    builder: (context, width, child) =>
-                                        _Collapsible(
-                                          visible: !focus && noteListVisible,
-                                          width: width,
-                                          child: child!,
+                            child: _ResizablePane(
+                              onDrag: (dx) => _sidebarW.value =
+                                  (_sidebarW.value + dx).clamp(200.0, 360.0),
+                              onEnd: _persistWidths,
+                              child: Sidebar(
+                                onHide: () => ref
+                                    .read(sidebarVisibleProvider.notifier)
+                                    .set(false),
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            // Flat layout (like VS Code): the content
+                            // fills the window and a hairline separates it from
+                            // the sidebar. No inset card, so the window controls
+                            // sit on the same surface as the toolbars.
+                            child: Container(
+                              decoration: BoxDecoration(
+                                color: p.editorBg,
+                                border: showSidebar
+                                    ? Border(left: BorderSide(color: p.border))
+                                    : null,
+                              ),
+                              child: Row(
+                                children: [
+                                  if (!overview)
+                                    ValueListenableBuilder<double>(
+                                      valueListenable: _listW,
+                                      builder: (context, width, child) =>
+                                          _Collapsible(
+                                            visible: !focus && noteListVisible,
+                                            width: width,
+                                            child: child!,
+                                          ),
+                                      child: _ResizablePane(
+                                        divider: true,
+                                        onDrag: (dx) =>
+                                            _listW.value = (_listW.value + dx)
+                                                .clamp(260.0, 520.0),
+                                        onEnd: _persistWidths,
+                                        child: NoteListPane(
+                                          onHide: () => ref
+                                              .read(
+                                                noteListVisibleProvider
+                                                    .notifier,
+                                              )
+                                              .set(false),
                                         ),
-                                    child: _ResizablePane(
-                                      divider: true,
-                                      onDrag: (dx) =>
-                                          _listW.value = (_listW.value + dx)
-                                              .clamp(260.0, 520.0),
-                                      onEnd: _persistWidths,
-                                      child: NoteListPane(
-                                        onHide: () => ref
-                                            .read(
-                                              noteListVisibleProvider.notifier,
-                                            )
-                                            .set(false),
                                       ),
                                     ),
+                                  Expanded(
+                                    child: Stack(
+                                      fit: StackFit.expand,
+                                      children: [
+                                        // The card views (All notes, Starred,
+                                        // notebooks…) count as content, like an
+                                        // open note.
+                                        WorkspaceBackdrop(
+                                          noteOpen:
+                                              overview ||
+                                              ref.watch(openNoteIdProvider) !=
+                                                  null,
+                                        ),
+                                        FadeIn(
+                                          key: ValueKey((
+                                            overview,
+                                            canvasHome,
+                                            page,
+                                          )),
+                                          offset: const Offset(0, .008),
+                                          child: page != null
+                                              ? _page(page, showNavigation)
+                                              : canvasHome
+                                              ? CanvasHome(
+                                                  onNavigation: showNavigation,
+                                                )
+                                              : overview
+                                              ? NotesOverview(
+                                                  onNavigation: showNavigation,
+                                                )
+                                              : const EditorPane(),
+                                        ),
+                                      ],
+                                    ),
                                   ),
-                                Expanded(
-                                  child: Stack(
-                                    fit: StackFit.expand,
-                                    children: [
-                                      // The card views (All notes, Starred,
-                                      // notebooks…) count as content, like an
-                                      // open note.
-                                      WorkspaceBackdrop(
-                                        noteOpen:
-                                            overview ||
-                                            ref.watch(openNoteIdProvider) !=
-                                                null,
-                                      ),
-                                      FadeIn(
-                                        key: ValueKey((overview, canvasHome)),
-                                        offset: const Offset(0, .008),
-                                        child: canvasHome
-                                            ? CanvasHome(
-                                                onNavigation: showNavigation,
-                                              )
-                                            : overview
-                                            ? NotesOverview(
-                                                onNavigation: inline
-                                                    ? () => ref
-                                                          .read(
-                                                            sidebarVisibleProvider
-                                                                .notifier,
-                                                          )
-                                                          .toggle()
-                                                    : () => _scaffoldKey
-                                                          .currentState
-                                                          ?.openDrawer(),
-                                              )
-                                            : const EditorPane(),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                );
-              },
+                  );
+                },
+              ),
             ),
           ),
         ),
@@ -401,6 +491,8 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
 
   Widget _buildCompact(BuildContext context) {
     final p = context.palette;
+    final page = ref.watch(appPageProvider);
+    void showNavigation() => _scaffoldKey.currentState?.openDrawer();
     return Scaffold(
       key: _scaffoldKey,
       backgroundColor: p.listBg,
@@ -410,20 +502,22 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
         child: Sidebar(onNavigate: () => Navigator.of(context).maybePop()),
       ),
       body: ref.watch(notesOverviewProvider)
-          ? ref.watch(navFilterProvider).kind == NavKind.canvas
+          ? page != null
+                ? _page(page, showNavigation)
+                : ref.watch(navFilterProvider).kind == NavKind.canvas
                 ? CanvasHome(
-                    onNavigation: () => _scaffoldKey.currentState?.openDrawer(),
+                    onNavigation: showNavigation,
                     onOpen: _openEditorRoute,
                   )
                 : NotesOverview(
-                    onNavigation: () => _scaffoldKey.currentState?.openDrawer(),
+                    onNavigation: showNavigation,
                     onOpen: _openEditorRoute,
                   )
           : NoteListPane(
               leading: AppIconButton(
                 icon: LucideIcons.menu,
                 tooltip: context.tr('Open navigation'),
-                onPressed: () => _scaffoldKey.currentState?.openDrawer(),
+                onPressed: showNavigation,
               ),
               onOpen: _openEditorRoute,
             ),
@@ -517,9 +611,21 @@ class _MobileEditorPage extends ConsumerWidget {
         Navigator.of(context).pop();
       }
     });
+    if (MediaQuery.sizeOf(context).width >= Breakpoints.compact) {
+      // The window grew: the workspace below shows the note itself again.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!context.mounted) return;
+        final route = ModalRoute.of(context);
+        if (route == null || !route.isActive) return;
+        ref.read(persistenceProvider).flushEditors();
+        Navigator.of(context).removeRoute(route);
+      });
+    }
     return Scaffold(
       backgroundColor: context.palette.editorBg,
-      body: const SafeArea(child: EditorPane(mobile: true)),
+      body: const SafeArea(
+        child: NoteFileDrop(child: EditorPane(mobile: true)),
+      ),
     );
   }
 }

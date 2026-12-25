@@ -11,6 +11,7 @@ import '../../core/widgets/kit/spinner.dart';
 import '../../core/widgets/kit/tooltip.dart';
 import '../../domain/languages.dart';
 import 'editor_popover.dart';
+import '../../core/widgets/kit/text_menu.dart';
 
 class CodeBlockHeader extends StatelessWidget {
   const CodeBlockHeader({
@@ -113,12 +114,12 @@ class CodeBlockHeader extends StatelessWidget {
                     Icon(
                       LucideIcons.play,
                       size: Density.iconSm,
-                      color: p.success,
+                      color: p.successText,
                     ),
                   Text(
                     context.tr('Run'),
                     style: TextStyle(
-                      color: p.success,
+                      color: p.successText,
                       fontSize: Fs.caption,
                       fontWeight: FontWeight.w600,
                     ),
@@ -271,6 +272,7 @@ class _LanguageListState extends State<_LanguageList> {
           SizedBox(
             height: Density.control,
             child: TextField(
+              contextMenuBuilder: fieldMenu,
               autofocus: true,
               // Fill the 32px box so the outline is a full-height field.
               expands: true,

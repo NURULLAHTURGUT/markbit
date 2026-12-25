@@ -203,8 +203,62 @@ String excerptLine(String raw) {
   return line.replaceAllMapped(_inlineLink, (m) => m[1]!).trim();
 }
 
-String makeSnippet(String body, {int max = 160}) {
+final _headingMark = RegExp(r'^#{1,6}\s+');
+final _listMark = RegExp(r'^(?:[-*+]|\d+[.)])\s+(\[[ xX]\](?:\s+|$))?');
+final _rule = RegExp(r'^(?:-{3,}|\*{3,}|_{3,}|[|:\s-]+)$');
+
+/// `> [!note] Title` starts a callout; the type is not part of the text.
+final _calloutMark = RegExp(r'^>\s*\[![a-zA-Z]+\][+-]?\s*');
+
+/// The visible text of one line, without its block and inline marks.
+String _plainLine(String line) => line
+    .replaceFirst(_headingMark, '')
+    .replaceFirst(_calloutMark, '')
+    .replaceFirst(RegExp(r'^>\s?'), '')
+    .replaceFirst(_listMark, '')
+    .replaceAll(RegExp(r'[*_`~]'), '')
+    .trim();
+
+/// The first line of [body] that says something; '' when none does. Stands
+/// in for the title of a note without one.
+String firstTextLine(String body, {int max = 80}) {
+  String? fence;
+  for (final raw in body.split('\n')) {
+    final open = _openFence.firstMatch(raw);
+    if (fence == null && open != null) {
+      fence = open.group(1)![0];
+      continue;
+    }
+    if (fence != null) {
+      if (raw.trimLeft().startsWith(fence * 3)) fence = null;
+      continue;
+    }
+    final line = excerptLine(raw);
+    if (line.isEmpty || _rule.hasMatch(line)) continue;
+    final text = _plainLine(line);
+    if (text.isEmpty) continue;
+    return text.length > max ? '${text.substring(0, max).trimRight()}…' : text;
+  }
+  return '';
+}
+
+final _sentenceEnd = RegExp(r'[.!?:;…。！？：]$');
+
+/// A few words of what a note says, for cards and lists.
+///
+/// Running text wins: headings and tasks only appear in notes that have
+/// nothing else ([headings] false leaves headings out even then). List items
+/// are kept apart by a dot. A first line that repeats [title] is skipped.
+String makeSnippet(
+  String body, {
+  int max = 160,
+  String? title,
+  bool headings = true,
+}) {
   final buf = StringBuffer();
+  final tasks = <String>[], outline = <String>[];
+  var afterItem = false, first = true;
+  var last = '';
   String? fence;
   String? firstCode;
   for (final raw in body.split('\n')) {
@@ -222,20 +276,38 @@ String makeSnippet(String body, {int max = 160}) {
       continue;
     }
     // Task dates and other HTML comments are not part of the text.
-    var line = excerptLine(raw);
-    if (line.isEmpty) continue;
-    line = line
-        .replaceFirst(RegExp(r'^#{1,6}\s+'), '')
-        .replaceFirst(RegExp(r'^>\s?'), '')
-        .replaceFirst(RegExp(r'^(?:[-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?'), '')
-        .replaceAll(RegExp(r'[*_`~]'), '');
-    if (line.isEmpty) continue;
-    if (buf.isNotEmpty) buf.write(' ');
-    buf.write(line);
+    final line = excerptLine(raw);
+    if (line.isEmpty || _rule.hasMatch(line)) continue;
+    final text = _plainLine(line);
+    if (text.isEmpty) continue;
+    final repeatsTitle = first && text == title;
+    first = false;
+    if (repeatsTitle) continue;
+    if (_headingMark.hasMatch(line)) {
+      outline.add(text);
+      continue;
+    }
+    final item = _listMark.firstMatch(line);
+    if (item?[1] != null) {
+      tasks.add(text);
+      continue;
+    }
+    if (buf.isNotEmpty) {
+      final apart = (item != null || afterItem) && !_sentenceEnd.hasMatch(last);
+      buf.write(apart ? ' · ' : ' ');
+    }
+    afterItem = item != null;
+    buf.write(text);
+    last = text;
     if (buf.length >= max) break;
   }
-  var s = buf.toString();
-  if (s.isEmpty) s = firstCode ?? '';
+  final s = buf.isNotEmpty
+      ? buf.toString()
+      : tasks.isNotEmpty
+      ? tasks.join(' · ')
+      : headings && outline.isNotEmpty
+      ? outline.join(' · ')
+      : firstCode ?? '';
   return s.length > max ? s.substring(0, max) : s;
 }
 
@@ -301,7 +373,7 @@ class NoteDigest {
         ? trs('Canvas · {n} items', {'n': note.canvas?.nodes.length ?? 0})
         : note.kind == NoteKind.code
         ? makeSnippet('```\n${note.body}\n```')
-        : makeSnippet(note.body),
+        : makeSnippet(note.body, title: note.displayTitle),
     note.kind != NoteKind.markdown
         ? const TaskProgress(0, 0)
         : taskProgress(note.body),

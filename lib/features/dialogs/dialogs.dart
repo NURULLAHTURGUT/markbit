@@ -9,6 +9,7 @@ import '../../core/theme/app_palette.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/kit/button.dart';
 import '../../core/widgets/kit/modal.dart';
+import '../../core/widgets/kit/text_menu.dart';
 
 /// Shows a compact notification at the top of the window.
 void showToast(
@@ -85,6 +86,7 @@ class _PromptTextDialogState extends State<_PromptTextDialog> {
     title: widget.title,
     width: 420,
     content: TextField(
+      contextMenuBuilder: fieldMenu,
       controller: _controller,
       autofocus: true,
       decoration: InputDecoration(hintText: widget.hint),

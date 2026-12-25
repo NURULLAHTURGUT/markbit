@@ -5,6 +5,7 @@ import 'package:flutter/painting.dart';
 
 import '../../core/util/ids.dart';
 import 'canvas_model.dart';
+import 'canvas_text.dart';
 
 enum CanvasAlign {
   left,
@@ -131,6 +132,55 @@ class CanvasController extends ChangeNotifier {
     return result;
   }
 
+  /// The font the canvas is drawn with, to measure text boxes.
+  String? _textFont;
+  bool _measured = false;
+
+  /// Set by the editor before it draws. Boxes that are too small for their
+  /// text (boards from before they grew) get their height now.
+  void useFont(String? fontFamily) {
+    if (_measured && fontFamily == _textFont) return;
+    _measured = true;
+    _textFont = fontFamily;
+    document = _fitTexts(document, all: true);
+  }
+
+  /// Text boxes that changed grow with their text. One that fitted its text
+  /// exactly also shrinks with it; one the user made taller stays as it is.
+  CanvasDocument _fitTexts(CanvasDocument next, {bool all = false}) {
+    final before = document.byId;
+    final fitted = <String, CanvasNode>{};
+    for (final n in next.nodes) {
+      final old = all ? null : before[n.id];
+      if (n.kind != CanvasKind.text || identical(n, old)) continue;
+      final sameText =
+          old != null &&
+          old.title == n.title &&
+          old.bold == n.bold &&
+          old.textSize == n.textSize;
+      final sameSize = old?.rect.size == n.rect.size;
+      if (sameText && sameSize) continue;
+      final needed = n.textBoxHeight(_textFont);
+      final hugs =
+          old != null &&
+          sameSize &&
+          (old.rect.height - old.textBoxHeight(_textFont)).abs() < .5;
+      final height = hugs ? needed : math.max(n.rect.height, needed);
+      if (height == n.rect.height) continue;
+      fitted[n.id] = n.copyWith(
+        rect: Rect.fromLTWH(n.rect.left, n.rect.top, n.rect.width, height),
+      );
+    }
+    return fitted.isEmpty
+        ? next
+        : next.copyWith(nodes: next.nodes.map((n) => fitted[n.id] ?? n));
+  }
+
+  /// The height a text box needs at [width], for resizing it by hand.
+  double textBoxHeight(CanvasNode n, double width) => n
+      .copyWith(rect: Rect.fromLTWH(0, 0, width, n.rect.height))
+      .textBoxHeight(_textFont);
+
   void _replace(CanvasDocument next) {
     document = next;
     selection.retainAll(document.byId.keys);
@@ -151,6 +201,7 @@ class CanvasController extends ChangeNotifier {
 
   void commit(CanvasDocument next) {
     if (identical(document, next)) return;
+    next = _fitTexts(next);
     if (_gesture != null) {
       _gestureChanged = true;
       _replace(next);
@@ -186,7 +237,7 @@ class CanvasController extends ChangeNotifier {
     _gestureChanged = false;
     _undo.clear();
     _redo.clear();
-    _replace(next);
+    _replace(_fitTexts(next, all: true));
   }
 
   void view(CanvasViewport viewport, {bool fitted = false}) {
@@ -424,8 +475,24 @@ class CanvasController extends ChangeNotifier {
     });
   }
 
+  List<CanvasNode> get selectedNodes => [
+    for (final n in document.nodes)
+      if (selection.contains(n.id)) n,
+  ];
+
+  /// Whether the selection is one whole group already.
+  bool get isGrouped {
+    final nodes = selectedNodes;
+    return nodes.isNotEmpty &&
+        nodes.first.group != null &&
+        nodes.every((n) => n.group == nodes.first.group);
+  }
+
+  bool get canGroup => selection.length > 1 && !isGrouped;
+  bool get canUngroup => selectedNodes.any((n) => n.group != null);
+
   void group(bool enabled) {
-    if (selection.isEmpty || enabled && selection.length < 2) return;
+    if (enabled ? !canGroup : !canUngroup) return;
     final id = enabled ? newId() : null;
     commit(
       document.copyWith(
@@ -435,6 +502,32 @@ class CanvasController extends ChangeNotifier {
         ),
       ),
     );
+  }
+
+  /// Changes the look of the unlocked items in [ids] as one step.
+  void restyle(Set<String> ids, CanvasStyle Function(CanvasStyle) change) {
+    final changed = <String, CanvasNode>{
+      for (final n in document.nodes)
+        if (ids.contains(n.id) && !n.locked)
+          if (change(n.style) case final style when style != n.style)
+            n.id: n.copyWith(style: style),
+    };
+    if (changed.isEmpty) return;
+    commit(
+      document.copyWith(nodes: document.nodes.map((n) => changed[n.id] ?? n)),
+    );
+  }
+
+  /// The colour [recolor] would change, or null when the items differ.
+  CanvasTone? get tone {
+    final edge = selectedEdge;
+    if (edge != null) return edge.tone;
+    final tones = {
+      for (final n in selectedNodes)
+        if (n.kind != CanvasKind.image)
+          n.kind.isLine ? n.style.stroke : n.style.fill,
+    };
+    return tones.length == 1 ? tones.single : null;
   }
 
   void recolor(CanvasTone tone) {
@@ -448,13 +541,10 @@ class CanvasController extends ChangeNotifier {
     final updates = <String, CanvasNode>{};
     for (final id in selection) {
       final node = document.byId[id];
-      if (node == null ||
-          node.locked ||
-          node.kind == CanvasKind.text ||
-          node.kind == CanvasKind.image) {
+      if (node == null || node.locked || node.kind == CanvasKind.image) {
         continue;
       }
-      final line = node.kind == CanvasKind.pen || node.kind == CanvasKind.line;
+      final line = node.kind.isLine;
       if (line && tone == CanvasTone.none ||
           (line ? node.style.stroke : node.style.fill) == tone) {
         continue;
@@ -484,10 +574,19 @@ class CanvasController extends ChangeNotifier {
     );
   }
 
-  void order(bool forward) {
+  /// Moves the selection one step in front of or behind its neighbours, or
+  /// with [all] in front of or behind everything.
+  void order(bool forward, {bool all = false}) {
     if (selection.isEmpty) return;
     final nodes = [...document.nodes];
     bool selected(CanvasNode n) => selection.contains(n.id) && !n.locked;
+    if (all) {
+      final picked = nodes.where(selected).toList();
+      final rest = nodes.where((n) => !selected(n)).toList();
+      final next = forward ? [...rest, ...picked] : [...picked, ...rest];
+      if (!listEquals(next, nodes)) commit(document.copyWith(nodes: next));
+      return;
+    }
     var changed = false;
     final delta = forward ? 1 : -1;
     for (

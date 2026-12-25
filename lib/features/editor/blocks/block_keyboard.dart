@@ -446,13 +446,20 @@ extension _BlockKeyboard on BlockEditorState {
     }
     _remember();
     final index = _indexes[block.id]!;
+    // Enter in front of a task moves the whole task down, dates included.
+    final whole =
+        selection.start == 0 && selection.end < block.text.text.length;
     final next = Block(
       type: block.type.isList ? block.type : BlockType.paragraph,
       indent: block.indent,
+      checked: whole && block.checked,
+      task: whole ? block.task : '',
       text: block.text.slice(selection.end),
       trailing: block.trailing,
     );
     _blocks[index] = block.copy(
+      checked: whole ? false : null,
+      task: whole ? '' : null,
       text: block.text.slice(0, selection.start),
       trailing: '',
     );
@@ -496,8 +503,21 @@ extension _BlockKeyboard on BlockEditorState {
   void _merge(Block first, Block second) {
     _remember();
     final at = _indexes[first.id]!;
+    // Joining an empty line with what follows only removes the line: a task
+    // or a heading below it stays what it is.
+    if (first.type == BlockType.paragraph && first.text.text.isEmpty) {
+      _blocks[at] = second.copy(gap: first.gap);
+      _blocks.removeAt(at + 1);
+      _structureChanged();
+      _focusBlock(
+        second.id,
+        selection: const TextSelection.collapsed(offset: 0),
+      );
+      return;
+    }
     final text = first.text.append(second.text);
     _blocks[at] = first.copy(
+      task: first.task.isEmpty ? second.task : null,
       text: first.type.isCodeLike ? RichText(text.text) : text,
       trailing: second.trailing,
     );
@@ -667,9 +687,19 @@ extension _BlockKeyboard on BlockEditorState {
       _pasteGrid(block, cell, text);
       return;
     }
-    if (block.type.isCodeLike ||
-        _active?.$2 != null ||
-        !_linesInPaste.hasMatch(text)) {
+    final leading = controller.rich.slice(0, selection.start);
+    final trailing = controller.rich.slice(selection.end);
+    final literal = block.type.isCodeLike || _active?.$2 != null;
+    final inserted = literal ? const <Block>[] : parseBlocks(text);
+    final single = inserted.length == 1 ? inserted.single : null;
+    // A single line goes into the text, except a whole list item: on a line
+    // of its own, or with a date that plain text could not keep.
+    final item =
+        single != null &&
+        single.type.isList &&
+        (single.task.isNotEmpty ||
+            leading.text.isEmpty && trailing.text.isEmpty);
+    if (literal || !item && !_linesInPaste.hasMatch(text)) {
       controller.replace(
         selection.start,
         selection.end,
@@ -677,20 +707,21 @@ extension _BlockKeyboard on BlockEditorState {
       );
       return;
     }
-    final inserted = parseBlocks(text);
-    if (inserted.length == 1 && inserted.single.type == BlockType.paragraph) {
-      controller.replace(selection.start, selection.end, inserted.single.text);
+    if (single?.type == BlockType.paragraph) {
+      controller.replace(selection.start, selection.end, single!.text);
       return;
     }
     _remember();
     final at = _indexes[block.id]!;
-    final leading = controller.rich.slice(0, selection.start);
-    final trailing = controller.rich.slice(selection.end);
     final next = [
       if (leading.text.isNotEmpty) block.copy(text: leading, trailing: ''),
       for (final (i, item) in inserted.indexed)
         item.copy(gap: i == 0 ? '' : item.gap, trailing: '', dirty: item.dirty),
-      if (trailing.text.isNotEmpty) Block(text: trailing),
+      // Pasted in front of a block, the block itself moves down.
+      if (trailing.text.isNotEmpty)
+        leading.text.isEmpty
+            ? block.copy(text: trailing, gap: '')
+            : Block(text: trailing),
     ];
     next.last = next.last.copy(
       trailing: block.trailing,

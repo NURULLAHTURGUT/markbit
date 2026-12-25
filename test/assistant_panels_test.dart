@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:markbit/application/ui_providers.dart';
 import 'package:markbit/application/providers.dart';
 import 'package:markbit/core/theme/app_theme.dart';
 import 'package:markbit/core/theme/app_palette.dart';
@@ -17,10 +18,12 @@ import 'package:markbit/features/command_palette/command_palette.dart';
 import 'package:markbit/features/dialogs/note_picker.dart';
 import 'package:markbit/features/dialogs/calendar_view.dart';
 import 'package:markbit/features/dialogs/task_dashboard.dart';
-import 'package:markbit/features/templates/templates_dialog.dart';
+import 'package:markbit/features/templates/templates_page.dart';
 import 'support/feature_library.dart';
 
 Finder key(String id) => find.byKey(ValueKey(id));
+
+Widget _page(Widget page) => AppPageHost(onNavigation: () {}, child: page);
 
 Note _note(String id, String title) => Note(
   id: id,
@@ -127,14 +130,12 @@ void main() {
   testWidgets(
     'task actions have separate equal targets with no hover underline',
     (t) async {
-      await _mount(t, const TaskDashboard());
+      await _mount(t, _page(const TaskDashboard()));
       final add = t.getRect(key('task-new'));
       final calendar = t.getRect(key('task-calendar'));
-      final expand = t.getRect(key('dialog-expand'));
+      expect(key('dialog-expand'), findsNothing, reason: 'it is a page');
       expect(calendar.height, add.height);
-      expect(expand.height, add.height);
-      expect(calendar.left - add.right, greaterThanOrEqualTo(6));
-      expect(expand.left - calendar.right, greaterThanOrEqualTo(6));
+      expect(add.left - calendar.right, greaterThanOrEqualTo(6));
       final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
       await mouse.addPointer(location: calendar.center);
       await t.pumpAndSettle();
@@ -152,9 +153,7 @@ void main() {
   testWidgets(
     'compact calendar shows both ends of the month without scrolling',
     (t) async {
-      await _mount(t, const SizedBox.shrink(), size: const Size(440, 576));
-      showCalendarView(t.element(find.byType(Scaffold)));
-      await t.pumpAndSettle();
+      await _mount(t, _page(const CalendarView()), size: const Size(440, 576));
       final now = DateTime.now();
       final last = DateTime(now.year, now.month + 1, 0);
       for (final day in [1, last.day]) {
@@ -168,7 +167,7 @@ void main() {
   testWidgets('compact dashboard keeps date and status filters in reach', (
     t,
   ) async {
-    await _mount(t, const TaskDashboard(), size: const Size(400, 520));
+    await _mount(t, _page(const TaskDashboard()), size: const Size(400, 520));
     expect(find.text('Today').hitTestable(), findsOneWidget);
     await tap(t, find.text('All').hitTestable());
     expect(find.text('Completed').hitTestable(), findsOneWidget);
@@ -286,21 +285,34 @@ void main() {
       t.widget<TextField>(find.byType(TextField)).controller!.text,
       'gorusme',
     );
-    expect(find.text('Notes'), findsOneWidget);
+    expect(key('palette-group-Notes'), findsOneWidget);
   });
   testWidgets(
     'previewing a matching template expands variables without writing a note',
     (t) async {
-      final c = await _mount(t, const SizedBox.shrink());
-      showTemplatesDialog(t.element(find.byType(Scaffold)));
+      final c = await _mount(t, _page(const TemplatesPage()));
+      await t.enterText(find.byType(TextField), 'no such template');
       await t.pumpAndSettle();
+      expect(key('template-one'), findsNothing);
       await t.enterText(find.byType(TextField), 'gorusme');
       await t.pumpAndSettle();
-      await tap(t, key('template-preview-one'));
-      expect(find.text('Plan ${DateTime.now().year}'), findsOneWidget);
+      await tap(t, key('template-menu-one'));
+      await tap(t, find.text('Preview'));
+      expect(
+        find.descendant(
+          of: find.byType(SelectionArea),
+          matching: find.text('Plan ${DateTime.now().year}'),
+        ),
+        findsOneWidget,
+      );
       await tap(t, find.byType(DialogCancelButton));
       expect(c.read(libraryProvider).notes.length, 3);
-      expect(key('template-preview-one'), findsOneWidget);
+      await tap(t, key('template-one'));
+      expect(c.read(libraryProvider).notes.length, 4);
+      expect(
+        c.read(noteProvider(c.read(openNoteIdProvider)!))?.title,
+        'Plan ${DateTime.now().year}',
+      );
     },
   );
 }

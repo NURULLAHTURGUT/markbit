@@ -39,25 +39,13 @@ abstract final class NoticeHistory {
   }
 }
 
-/// Status disc colours shared by the toast and the center.
-(Color, Color, IconData) noticeStyle(AppPalette p, NoticeKind kind) =>
-    switch (kind) {
-      NoticeKind.info => (p.infoBg, p.infoFg, LucideIcons.info),
-      NoticeKind.success => (p.successBg, p.successFg, LucideIcons.circleCheck),
-      NoticeKind.warning =>
-        p.isDark
-            ? (
-                const Color(0x80973C00),
-                const Color(0xFFFFD230),
-                LucideIcons.triangleAlert,
-              )
-            : (
-                const Color(0xFFFEF3C6),
-                const Color(0xFFE17100),
-                LucideIcons.triangleAlert,
-              ),
-      NoticeKind.error => (p.errorBg, p.errorFg, LucideIcons.circleAlert),
-    };
+/// Icon of a notice and its colour, shared by the toast and the center.
+(Color, IconData) noticeStyle(AppPalette p, NoticeKind kind) => switch (kind) {
+  NoticeKind.info => (p.infoFg, LucideIcons.info),
+  NoticeKind.success => (p.successFg, LucideIcons.circleCheck),
+  NoticeKind.warning => (p.warningText, LucideIcons.triangleAlert),
+  NoticeKind.error => (p.errorFg, LucideIcons.circleAlert),
+};
 
 /// Notification Center: a bell with an unread badge that pops in,
 /// opening a 340px card anchored under it (radius 16, dropdown shadow,
@@ -245,18 +233,10 @@ class _NotificationBellState extends State<NotificationBell>
                             padding: const EdgeInsets.symmetric(vertical: 36),
                             child: Column(
                               children: [
-                                Container(
-                                  width: 40,
-                                  height: 40,
-                                  decoration: BoxDecoration(
-                                    color: p.bgTertiary,
-                                    shape: BoxShape.circle,
-                                  ),
-                                  child: Icon(
-                                    LucideIcons.bellOff,
-                                    size: 18,
-                                    color: p.iconTertiary,
-                                  ),
+                                Icon(
+                                  LucideIcons.bellOff,
+                                  size: 24,
+                                  color: p.textFaint,
                                 ),
                                 const SizedBox(height: 10),
                                 Text(
@@ -309,7 +289,7 @@ class _Row extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final (bg, fg, icon) = noticeStyle(p, record.kind);
+    final (color, icon) = noticeStyle(p, record.kind);
     // Rows cascade in, 30 ms apart.
     return TweenAnimationBuilder<double>(
       tween: Tween(begin: 0, end: 1),
@@ -334,13 +314,11 @@ class _Row extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                width: 32,
-                height: 32,
-                decoration: BoxDecoration(color: bg, shape: BoxShape.circle),
-                child: Icon(icon, size: 16, color: fg),
+              Padding(
+                padding: const EdgeInsets.only(top: 1),
+                child: Icon(icon, size: 16, color: color),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: Sp.md),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,

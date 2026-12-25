@@ -11,6 +11,7 @@ Future<ProviderContainer> featureLibrary(
     Notebook(id: 'inbox', name: 'Inbox', isInbox: true),
   ],
   List<NoteTemplate> templates = const [],
+  String? noteWindow,
 }) async {
   SharedPreferences.setMockInitialValues({});
   final prefs = await SharedPreferences.getInstance();
@@ -26,6 +27,7 @@ Future<ProviderContainer> featureLibrary(
       sharedPrefsProvider.overrideWithValue(prefs),
       initialLibraryProvider.overrideWithValue(snapshot),
       libraryRepositoryProvider.overrideWithValue(_MemoryRepository(snapshot)),
+      noteWindowProvider.overrideWithValue(noteWindow),
     ],
   );
 }

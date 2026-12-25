@@ -32,6 +32,7 @@ class _MessageSearch extends StatelessWidget {
                     onMove(-1),
               },
               child: TextField(
+                contextMenuBuilder: fieldMenu,
                 key: const ValueKey('ai-message-search'),
                 autofocus: true,
                 controller: controller,
@@ -104,15 +105,7 @@ class _Empty extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Container(
-                    width: 42,
-                    height: 42,
-                    decoration: BoxDecoration(
-                      color: p.accent.withValues(alpha: p.isDark ? .16 : .09),
-                      borderRadius: BorderRadius.circular(13),
-                    ),
-                    child: Icon(MarkbitIcons.ai, size: 23, color: p.accentText),
-                  ),
+                  Icon(MarkbitIcons.ai, size: 28, color: p.accentText),
                   const SizedBox(height: Sp.lg),
                   Text(
                     context.tr(

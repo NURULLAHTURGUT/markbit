@@ -4,6 +4,40 @@ import 'package:flutter/material.dart';
 import '../../core/theme/app_palette.dart';
 import '../../core/theme/tokens.dart';
 
+/// The title every settings page starts with, already translated.
+class SettingsPageHeader extends StatelessWidget {
+  const SettingsPageHeader(this.title, this.description, {super.key});
+
+  final String title;
+  final String description;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: Sp.xs,
+      children: [
+        Semantics(
+          header: true,
+          child: Text(
+            title,
+            style: TextStyle(
+              fontSize: Fs.headline - 2,
+              fontWeight: FontWeight.w600,
+              color: p.text,
+            ),
+          ),
+        ),
+        Text(
+          description,
+          style: TextStyle(fontSize: Fs.small, color: p.textMuted),
+        ),
+      ],
+    );
+  }
+}
+
 /// A titled card with dividers between its settings.
 class SettingsGroup extends StatelessWidget {
   const SettingsGroup(

@@ -10,6 +10,7 @@ import 'preview/visual_block_view.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/kit/modal.dart';
 import '../../core/widgets/kit/select.dart';
+import '../../core/widgets/kit/text_menu.dart';
 
 Future<VisualBlock?> showVisualBlockDialog(
   BuildContext context, {
@@ -64,6 +65,7 @@ class _VisualBlockDialogState extends State<_VisualBlockDialog> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         TextField(
+          contextMenuBuilder: fieldMenu,
           controller: _title,
           autofocus: true,
           maxLength: 120,
@@ -103,6 +105,7 @@ class _VisualBlockDialogState extends State<_VisualBlockDialog> {
         ),
         const SizedBox(height: 12),
         TextField(
+          contextMenuBuilder: fieldMenu,
           controller: _input,
           minLines: 16,
           maxLines: null,
@@ -124,7 +127,7 @@ class _VisualBlockDialogState extends State<_VisualBlockDialog> {
         if (_error != null)
           Padding(
             padding: const EdgeInsets.only(top: 12),
-            child: Text(_error!, style: TextStyle(color: p.danger)),
+            child: Text(_error!, style: TextStyle(color: p.dangerText)),
           ),
       ],
     );

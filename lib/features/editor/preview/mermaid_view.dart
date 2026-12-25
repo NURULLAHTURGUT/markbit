@@ -12,6 +12,7 @@ import '../../../core/theme/tokens.dart';
 import '../../../core/widgets/app_icon_button.dart';
 import '../../../domain/mermaid.dart';
 import '../../dialogs/dialogs.dart';
+import '../../../core/widgets/kit/text_menu.dart';
 
 /// A Mermaid flowchart or sequence diagram drawn natively, with a toggle to
 /// show its source.
@@ -91,6 +92,7 @@ class _MermaidViewState extends State<MermaidView> {
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.all(Sp.md),
               child: SelectableText(
+                contextMenuBuilder: fieldMenu,
                 widget.source,
                 style: AppTheme.mono(size: 12.5, color: p.text),
               ),

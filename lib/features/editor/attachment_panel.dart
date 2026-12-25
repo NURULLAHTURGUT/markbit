@@ -15,11 +15,16 @@ import '../dialogs/dialogs.dart';
 import '../../core/util/file_dialogs.dart';
 
 class AttachmentPanel extends ConsumerWidget {
-  const AttachmentPanel({super.key, required this.note});
+  const AttachmentPanel({
+    super.key,
+    required this.note,
+    this.padding = const EdgeInsets.symmetric(horizontal: Sp.xlg),
+  });
   final Note note;
+  final EdgeInsets padding;
   @override
   Widget build(BuildContext context, WidgetRef ref) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 20),
+    padding: padding,
     child: SizedBox(
       height: 44,
       child: ListView(

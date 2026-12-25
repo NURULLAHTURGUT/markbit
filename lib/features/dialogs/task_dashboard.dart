@@ -2,14 +2,13 @@ import '../../core/widgets/app_menu_item.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../core/widgets/app_notification.dart';
 import 'dart:async';
-import 'package:markdown/markdown.dart' as md;
-import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_search_field.dart';
 import '../../core/widgets/grouped_list.dart';
 import '../../core/widgets/segmented_control.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../application/note_vault.dart';
 import '../../application/providers.dart';
 import '../../application/persistence_coordinator.dart';
 import '../../application/reminders.dart';
@@ -21,20 +20,17 @@ import '../../core/widgets/app_dialog.dart';
 import '../../core/util/ids.dart';
 import '../../data/models/note.dart';
 import '../../domain/note_tasks.dart';
-import 'calendar_view.dart';
 import 'searchable_picker.dart';
 import '../../core/widgets/app_icon_button.dart';
 import '../../domain/search_query.dart';
-import 'dialogs.dart';
+import 'task_meta.dart';
+import 'task_row.dart';
 import '../../core/widgets/kit/modal.dart';
-import '../../core/widgets/kit/toggles.dart';
+import '../../core/widgets/kit/text_menu.dart';
+
+export 'task_meta.dart';
 
 part 'task_capture.dart';
-
-Future<void> showTaskDashboard(BuildContext context) => showAppDialog<void>(
-  context: context,
-  builder: (_) => const TaskDashboard(),
-);
 
 /// Views of the task list.
 enum TaskView {
@@ -49,27 +45,15 @@ enum TaskView {
   final String label;
 }
 
-DateTime _day(DateTime d) => DateTime(d.year, d.month, d.day);
-
-bool taskOverdue(NoteTask task, DateTime now) {
-  final due = task.due;
-  if (task.done || due == null) return false;
-  return due.isBefore(due.hour == 0 && due.minute == 0 ? _day(now) : now);
-}
-
 /// Whether [t] belongs in [view] at [now].
 bool taskInView(NoteTask t, TaskView view, DateTime now) {
-  final today = _day(now);
   final due = t.due;
   return switch (view) {
-    TaskView.today =>
-      !t.done &&
-          due != null &&
-          due.isBefore(today.add(const Duration(days: 1))),
+    TaskView.today => dueByToday(t, now),
     TaskView.week =>
       !t.done &&
           due != null &&
-          due.isBefore(today.add(const Duration(days: 7))),
+          due.isBefore(DateTime(now.year, now.month, now.day + 7)),
     TaskView.overdue => taskOverdue(t, now),
     TaskView.open => !t.done,
     TaskView.done => t.done,
@@ -77,39 +61,7 @@ bool taskInView(NoteTask t, TaskView view, DateTime now) {
   };
 }
 
-/// Overdue first, then by date (undated last), then by priority.
-int compareTasks(NoteTask a, NoteTask b) {
-  final da = a.due ?? DateTime(9999), db = b.due ?? DateTime(9999);
-  final c = da.compareTo(db);
-  if (c != 0) return c;
-  return b.priority.index.compareTo(a.priority.index);
-}
-
-Color priorityColor(TaskPriority p, AppPalette palette) => switch (p) {
-  TaskPriority.high => palette.danger,
-  TaskPriority.medium => palette.warning,
-  TaskPriority.low => palette.info,
-  TaskPriority.none => palette.textFaint,
-};
-
-/// "Today 14:00", "Tomorrow", "3 days overdue", "Mon 12 Oct"...
-String dueLabel(BuildContext context, DateTime due, {DateTime? now}) {
-  final clock = now ?? DateTime.now();
-  final days = _day(due).difference(_day(clock)).inDays;
-  final time = TimeOfDay.fromDateTime(due).format(context);
-  final hasTime = due.hour != 0 || due.minute != 0;
-  if (due.isBefore(clock) && days < 0) {
-    return context.tr('{n} days overdue', {'n': -days});
-  }
-  final day = switch (days) {
-    0 => context.tr('Today'),
-    1 => context.tr('Tomorrow'),
-    -1 => context.tr('Yesterday'),
-    _ => MaterialLocalizations.of(context).formatShortMonthDay(due),
-  };
-  return hasTime ? '$day $time' : day;
-}
-
+/// All tasks of all notes, as a page of the main window.
 class TaskDashboard extends ConsumerStatefulWidget {
   const TaskDashboard({super.key});
   @override
@@ -161,76 +113,6 @@ class _TaskDashboardState extends ConsumerState<TaskDashboard> {
     });
   }
 
-  void _openTask(NoteTask task) {
-    final lib = ref.read(libraryProvider.notifier);
-    final current = lib.readable(task.noteId);
-    if (current == null || current.trashed) return;
-    final lines = current.body.split('\n');
-    if (task.line < lines.length) {
-      final start = lines
-          .take(task.line)
-          .fold<int>(0, (v, line) => v + line.length + 1);
-      final offset = lines[task.line].indexOf(task.text);
-      if (offset >= 0) {
-        lib.queueReveal(
-          task.noteId,
-          start + offset,
-          start + offset + task.text.length,
-        );
-      }
-    }
-    ref.read(openNoteProvider.notifier).open(task.noteId);
-    Navigator.pop(context);
-  }
-
-  void _update(NoteTask t, String Function(Note note) change) {
-    ref.read(persistenceProvider).flushEditors();
-    final note = ref.read(libraryProvider.notifier).readable(t.noteId);
-    if (note == null) return;
-    ref
-        .read(libraryProvider.notifier)
-        .updateContent(note.id, body: change(note));
-  }
-
-  Future<void> _date(NoteTask task) async {
-    final now = DateTime.now();
-    final date = await showDatePicker(
-      context: context,
-      initialDate: task.due ?? now,
-      firstDate: DateTime(2020),
-      lastDate: DateTime(2100),
-    );
-    if (date == null || !mounted) return;
-    final due = task.due;
-    final hadTime = due != null && (due.hour != 0 || due.minute != 0);
-    // The time is optional: skipping it keeps the picked day as a
-    // date-only due date instead of discarding it.
-    final time = await showTimePicker(
-      context: context,
-      cancelText: context.tr('No time'),
-      initialTime: hadTime
-          ? TimeOfDay.fromDateTime(due)
-          : const TimeOfDay(hour: 9, minute: 0),
-    );
-    if (!mounted) return;
-    _update(
-      task,
-      (note) => changeTask(
-        note,
-        task,
-        id: newId(),
-        due: DateTime(
-          date.year,
-          date.month,
-          date.day,
-          time?.hour ?? 0,
-          time?.minute ?? 0,
-        ),
-        setDate: true,
-      ),
-    );
-  }
-
   void _complete(NoteTask t, bool done) {
     setState(() {
       if (done) {
@@ -239,28 +121,22 @@ class _TaskDashboardState extends ConsumerState<TaskDashboard> {
         _recentlyDone.remove(t.key);
       }
     });
-    ref.read(persistenceProvider).flushEditors();
-    final note = ref.read(libraryProvider.notifier).readable(t.noteId);
-    if (note == null) return;
-    final (body, next) = completeTask(note, t, done);
-    ref.read(libraryProvider.notifier).updateContent(note.id, body: body);
-    if (next != null) {
-      showToast(
-        context,
-        context.tr('Repeats: next on {date}', {
-          'date': dueLabel(context, next),
-        }),
-      );
-    }
+    setTaskDone(context, ref, t, done);
   }
 
   @override
   Widget build(BuildContext context) {
     final lib = ref.watch(libraryProvider), p = context.palette;
+    // Tasks of a protected note leave the list when the note locks again.
+    ref.watch(noteVaultProvider);
+    ref.watch(todayProvider);
     final now = DateTime.now();
     final all = [
       for (final n in lib.notes.values)
-        ...noteTasks(ref.read(libraryProvider.notifier).readable(n.id) ?? n),
+        for (final task in noteTasks(
+          ref.read(libraryProvider.notifier).readable(n.id) ?? n,
+        ))
+          if (task.text.isNotEmpty) task,
     ];
     final needle = foldSearch(_search.text.trim());
     final matching = all
@@ -301,15 +177,15 @@ class _TaskDashboardState extends ConsumerState<TaskDashboard> {
       ])
         bucket: [],
     };
-    final tomorrow = _day(now.add(const Duration(days: 1)));
-    final nextWeek = _day(now.add(const Duration(days: 7)));
+    final tomorrow = DateTime(now.year, now.month, now.day + 1);
+    final nextWeek = DateTime(now.year, now.month, now.day + 7);
     for (final task in tasks) {
       final due = task.due;
       final bucket = due == null
           ? 'No due date'
           : taskOverdue(task, now)
           ? 'Overdue'
-          : _day(due) == _day(now)
+          : dayOf(due) == dayOf(now)
           ? 'Today'
           : due.isBefore(tomorrow)
           ? 'Earlier'
@@ -343,39 +219,30 @@ class _TaskDashboardState extends ConsumerState<TaskDashboard> {
             ? 'Tasks from all notes. Reminders arrive as system notifications, even when Markbit is closed.'
             : 'Tasks from all notes. Reminders appear while Markbit is open.',
       ),
-      width: 1120,
-      height: 760,
+      pageWidth: 1200,
       scrollable: false,
       headerActions: [
         if (MediaQuery.sizeOf(context).width >= 650)
-          FilledButton.icon(
-            key: const ValueKey('task-new'),
-            onPressed: _capture,
-            icon: const Icon(LucideIcons.plus, size: 16),
-            label: Text(context.tr('New task')),
+          OutlinedButton.icon(
+            key: const ValueKey('task-calendar'),
+            onPressed: () =>
+                ref.read(appPageProvider.notifier).show(AppPage.calendar),
+            icon: const Icon(LucideIcons.calendar, size: Density.icon),
+            label: Text(context.tr('Calendar')),
           )
         else
           AppIconButton(
-            key: const ValueKey('task-new'),
-            boxSize: Density.control,
-            icon: LucideIcons.plus,
-            tooltip: context.tr('New task'),
-            onPressed: _capture,
+            key: const ValueKey('task-calendar'),
+            icon: LucideIcons.calendar,
+            tooltip: context.tr('Calendar'),
+            onPressed: () =>
+                ref.read(appPageProvider.notifier).show(AppPage.calendar),
           ),
-        TextButton.icon(
-          key: const ValueKey('task-calendar'),
-          onPressed: () {
-            Navigator.pop(context);
-            showCalendarView(context);
-          },
-          style: TextButton.styleFrom(
-            foregroundColor: p.textMuted,
-            minimumSize: const Size(0, Density.control),
-            padding: const EdgeInsets.symmetric(horizontal: Sp.md),
-            backgroundColor: Colors.transparent,
-          ),
-          icon: const Icon(LucideIcons.calendar, size: Density.icon),
-          label: Text(context.tr('Calendar')),
+        PageAction(
+          key: const ValueKey('task-new'),
+          icon: LucideIcons.plus,
+          label: context.tr('New task'),
+          onPressed: _capture,
         ),
       ],
       content: Column(
@@ -383,32 +250,39 @@ class _TaskDashboardState extends ConsumerState<TaskDashboard> {
         children: [
           if (matching.isNotEmpty &&
               MediaQuery.sizeOf(context).height > 540) ...[
-            Row(
-              spacing: 12,
-              children: [
-                Text(
-                  context.tr('Tasks done'),
-                  style: TextStyle(color: p.textMuted, fontSize: Fs.small),
-                ),
-                Expanded(
-                  child: LinearProgressIndicator(
-                    value: counts[TaskView.done]! / matching.length,
-                    minHeight: 5,
-                    color: p.success,
-                    backgroundColor: p.bgTertiary,
-                    borderRadius: BorderRadius.circular(5),
-                    semanticsLabel: context.tr('Tasks done'),
+            LayoutBuilder(
+              builder: (context, box) => Row(
+                spacing: 12,
+                children: [
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: box.maxWidth * .5),
+                    child: Text(
+                      context.tr('Tasks done'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: p.textMuted, fontSize: Fs.small),
+                    ),
                   ),
-                ),
-                Text(
-                  '${counts[TaskView.done]} / ${matching.length}',
-                  style: TextStyle(
-                    color: p.text,
-                    fontWeight: FontWeight.w600,
-                    fontSize: Fs.small,
+                  Expanded(
+                    child: LinearProgressIndicator(
+                      value: counts[TaskView.done]! / matching.length,
+                      minHeight: 5,
+                      color: p.success,
+                      backgroundColor: p.bgTertiary,
+                      borderRadius: BorderRadius.circular(5),
+                      semanticsLabel: context.tr('Tasks done'),
+                    ),
                   ),
-                ),
-              ],
+                  Text(
+                    '${counts[TaskView.done]} / ${matching.length}',
+                    style: TextStyle(
+                      color: p.text,
+                      fontWeight: FontWeight.w600,
+                      fontSize: Fs.small,
+                    ),
+                  ),
+                ],
+              ),
             ),
             const SizedBox(height: Sp.lg),
           ],
@@ -496,321 +370,48 @@ class _TaskDashboardState extends ConsumerState<TaskDashboard> {
                     icon: LucideIcons.circleCheckBig,
                     message: context.tr('No tasks found'),
                   )
-                : CustomScrollView(
-                    slivers: [
-                      for (final group in groups.entries.where(
-                        (group) => group.value.isNotEmpty,
-                      ))
-                        GroupedListSliver(
-                          label: context.tr(group.key),
-                          background: p.surface,
-                          itemCount: group.value.length,
-                          itemBuilder: (ctx, i) {
-                            final task = group.value[i];
-                            return _TaskRow(
-                              task: task,
-                              note: lib.notes[task.noteId]!,
-                              now: now,
-                              onDone: (v) => _complete(task, v),
-                              onOpen: () => _openTask(task),
-                              onDate: () => _date(task),
-                              onClearDate: () => _update(
-                                task,
-                                (n) => changeTask(n, task, setDate: true),
-                              ),
-                              onPriority: (pr) => _update(
-                                task,
-                                (n) => changeTask(
-                                  n,
-                                  task,
-                                  id: newId(),
-                                  priority: pr,
-                                ),
-                              ),
-                              onRepeat: (r) => _update(
-                                task,
-                                (n) => changeTask(
-                                  n,
-                                  task,
-                                  id: newId(),
-                                  repeat: r,
-                                  setRepeat: true,
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                    ],
+                : LayoutBuilder(
+                    builder: (context, constraints) {
+                      final columns =
+                          constraints.maxWidth >= TaskRow.columnsFrom;
+                      final list = CustomScrollView(
+                        slivers: [
+                          for (final group in groups.entries.where(
+                            (group) => group.value.isNotEmpty,
+                          ))
+                            GroupedListSliver(
+                              label: context.tr(group.key),
+                              background: AppPageHost.background(context),
+                              itemCount: group.value.length,
+                              itemBuilder: (ctx, i) {
+                                final task = group.value[i];
+                                return TaskRow(
+                                  key: ValueKey(task.key),
+                                  task: task,
+                                  note: lib.notes[task.noteId]!,
+                                  now: now,
+                                  columns: columns,
+                                  onDone: (v) => _complete(task, v),
+                                );
+                              },
+                            ),
+                        ],
+                      );
+                      if (!columns) return list;
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const TaskRowHeader(),
+                          Expanded(child: list),
+                        ],
+                      );
+                    },
                   ),
           ),
         ],
       ),
     );
   }
-}
-
-class _TaskRow extends StatefulWidget {
-  const _TaskRow({
-    required this.task,
-    required this.note,
-    required this.now,
-    required this.onDone,
-    required this.onOpen,
-    required this.onDate,
-    required this.onClearDate,
-    required this.onPriority,
-    required this.onRepeat,
-  });
-
-  final NoteTask task;
-  final Note note;
-  final DateTime now;
-  final ValueChanged<bool> onDone;
-  final VoidCallback onOpen, onDate, onClearDate;
-  final ValueChanged<TaskPriority> onPriority;
-  final ValueChanged<TaskRepeat?> onRepeat;
-
-  @override
-  State<_TaskRow> createState() => _TaskRowState();
-}
-
-class _TaskRowState extends State<_TaskRow> {
-  bool _hover = false;
-  bool _menuOpen = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.palette;
-    final t = widget.task;
-    final overdue = taskOverdue(t, widget.now);
-    final platform = Theme.of(context).platform;
-    final touch =
-        platform == TargetPlatform.android || platform == TargetPlatform.iOS;
-    final dateColor = overdue ? p.danger : p.textMuted;
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: Material(
-        color: Colors.transparent,
-        shape: Squircle.border(Rad.md),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          mouseCursor: WidgetStateMouseCursor.clickable,
-          hoverColor: p.hover,
-          onTap: widget.onOpen,
-          child: SizedBox(
-            height:
-                50 +
-                (MediaQuery.textScalerOf(context).scale(32) - 32).clamp(
-                  0.0,
-                  double.infinity,
-                ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: Sp.md),
-              child: Row(
-                children: [
-                  AppCheckbox(
-                    value: t.done,
-                    onChanged: (v) => widget.onDone(v ?? false),
-                  ),
-                  const SizedBox(width: Sp.md),
-                  Expanded(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text.rich(
-                          TextSpan(children: _inlineTaskText(t.text, p)),
-                          overflow: TextOverflow.ellipsis,
-                          maxLines: 1,
-                          style: TextStyle(
-                            color: t.done ? p.textMuted : p.text,
-                            fontSize: Fs.small,
-                            decoration: t.done
-                                ? TextDecoration.lineThrough
-                                : null,
-                          ),
-                        ),
-                        Text(
-                          widget.note.displayTitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: p.textMuted,
-                            fontSize: Fs.caption,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (t.due != null)
-                    Flexible(
-                      child: Container(
-                        margin: const EdgeInsets.only(left: Sp.sm),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: Sp.sm,
-                          vertical: Sp.xs,
-                        ),
-                        decoration: Squircle.decoration(
-                          Rad.sm,
-                          color: overdue
-                              ? p.danger.withValues(alpha: .10)
-                              : p.fill,
-                        ),
-                        child: Text(
-                          dueLabel(context, t.due!, now: widget.now),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: dateColor,
-                            fontSize: Fs.caption,
-                          ),
-                        ),
-                      ),
-                    ),
-                  if (t.repeat != null)
-                    Padding(
-                      padding: const EdgeInsets.only(left: Sp.sm),
-                      child: Tooltip(
-                        message: context.tr(t.repeat!.label),
-                        child: Icon(
-                          LucideIcons.repeat,
-                          size: Density.iconSm,
-                          color: p.textMuted,
-                        ),
-                      ),
-                    ),
-                  if (t.priority != TaskPriority.none)
-                    Padding(
-                      padding: const EdgeInsets.only(left: Sp.sm),
-                      child: Tooltip(
-                        message: context.tr(t.priority.label),
-                        child: Icon(
-                          LucideIcons.flag,
-                          size: Density.iconSm,
-                          color: priorityColor(t.priority, p),
-                        ),
-                      ),
-                    ),
-                  const SizedBox(width: Sp.sm),
-                  AnimatedOpacity(
-                    opacity: _hover || _menuOpen || touch ? 1 : .65,
-                    duration: Motion.fast,
-                    child: Focus(
-                      canRequestFocus: false,
-                      onFocusChange: (focused) =>
-                          setState(() => _menuOpen = focused),
-                      child: PopupMenuButton<Object>(
-                        borderRadius: BorderRadius.circular(Rad.md),
-                        tooltip: context.tr('Task options'),
-                        icon: Icon(
-                          LucideIcons.ellipsis,
-                          size: Density.icon,
-                          color: p.textMuted,
-                        ),
-                        style: IconButton.styleFrom(
-                          fixedSize: const Size.square(Density.controlSm),
-                          padding: EdgeInsets.zero,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                        onOpened: () => setState(() => _menuOpen = true),
-                        onCanceled: () => setState(() => _menuOpen = false),
-                        onSelected: (v) {
-                          setState(() => _menuOpen = false);
-                          if (v == 'date') widget.onDate();
-                          if (v == 'clear') widget.onClearDate();
-                          if (v is TaskPriority) widget.onPriority(v);
-                          if (v is TaskRepeat) widget.onRepeat(v);
-                          if (v == 'norepeat') widget.onRepeat(null);
-                        },
-                        itemBuilder: (ctx) => [
-                          AppMenuItem(
-                            value: 'date',
-                            child: Text(ctx.tr('Set date and reminder')),
-                          ),
-                          if (t.due != null)
-                            AppMenuItem(
-                              value: 'clear',
-                              child: Text(ctx.tr('Remove date')),
-                            ),
-                          const PopupMenuDivider(),
-                          for (final pr in TaskPriority.values.reversed)
-                            AppMenuItem(
-                              value: pr,
-                              checked: t.priority == pr,
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    LucideIcons.flag,
-                                    size: 16,
-                                    color: priorityColor(pr, p),
-                                  ),
-                                  const SizedBox(width: Sp.sm),
-                                  Text(ctx.tr(pr.label)),
-                                ],
-                              ),
-                            ),
-                          const PopupMenuDivider(),
-                          for (final r in TaskRepeat.values)
-                            AppMenuItem(
-                              value: r,
-                              checked: t.repeat == r,
-                              child: Text(ctx.tr(r.label)),
-                            ),
-                          AppMenuItem(
-                            value: 'norepeat',
-                            checked: t.repeat == null,
-                            child: Text(ctx.tr('Does not repeat')),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-final _taskMarkdown = md.Document(inlineSyntaxes: [_TaskWikiSyntax()]);
-
-class _TaskWikiSyntax extends md.InlineSyntax {
-  _TaskWikiSyntax()
-    : super(r'\[\[([^\[\]\n|]+)(?:\|([^\[\]\n]+))?\]\]', startCharacter: 91);
-
-  @override
-  bool onMatch(md.InlineParser parser, Match match) {
-    parser.addNode(md.Element.text('wiki', (match[2] ?? match[1]!).trim()));
-    return true;
-  }
-}
-
-List<TextSpan> _inlineTaskText(String text, AppPalette palette) {
-  TextSpan span(md.Node node) {
-    if (node is md.Element) {
-      final style = switch (node.tag) {
-        'strong' => const TextStyle(fontWeight: FontWeight.w600),
-        'em' => const TextStyle(fontStyle: FontStyle.italic),
-        'del' => const TextStyle(decoration: TextDecoration.lineThrough),
-        'a' || 'wiki' => TextStyle(color: palette.accentText),
-        'code' => AppTheme.mono(
-          size: Fs.caption,
-        ).copyWith(backgroundColor: palette.fill),
-        _ => null,
-      };
-      return TextSpan(
-        style: style,
-        children: node.children?.map(span).toList(),
-      );
-    }
-    return TextSpan(text: node.textContent);
-  }
-
-  return _taskMarkdown.parseInline(text).map(span).toList();
 }
 
 /// Keeps reminders scheduled: operating-system notifications when
@@ -911,28 +512,47 @@ class _TaskReminderHostState extends ConsumerState<TaskReminderHost> {
     final prefs = ref.read(sharedPrefsProvider);
     final now = DateTime.now();
     DateTime? next;
+    final due = <NoteTask>[];
     for (final n in ref.read(libraryProvider).notes.values) {
       for (final t in noteTasks(n)) {
-        final due = t.due;
-        if (t.done || due == null) continue;
-        if (due.isAfter(now)) {
-          if (next == null || due.isBefore(next)) next = due;
+        final at = t.due;
+        if (t.done || at == null) continue;
+        if (at.isAfter(now)) {
+          if (next == null || at.isBefore(next)) next = at;
           continue;
         }
-        final key = 'task_notice:${t.key}:${t.due!.toIso8601String()}';
+        final key = 'task_notice:${t.key}:${at.toIso8601String()}';
         if (_shown.contains(key) || prefs.getBool(key) == true) continue;
         _shown.add(key);
         unawaited(prefs.setBool(key, true));
-        AppNotifications.show(
-          context,
-          '${context.tr('Task reminder')}: ${t.text}',
-          duration: const Duration(seconds: 12),
-          actionLabel: context.tr('Open'),
-          onAction: () => ref.read(openNoteProvider.notifier).open(n.id),
-        );
+        due.add(t);
       }
     }
+    if (due.isNotEmpty) _remind(due);
     return next;
+  }
+
+  /// One notice for everything that is due: after a few days away, a notice
+  /// for each task would keep covering the window.
+  void _remind(List<NoteTask> tasks) {
+    tasks.sort(compareTasks);
+    final single = tasks.length == 1 ? tasks.single : null;
+    AppNotifications.show(
+      context,
+      single != null
+          ? '${context.tr('Task reminder')}: ${single.text}'
+          : context.tr('{n} tasks are due: {names}', {
+              'n': tasks.length,
+              'names':
+                  '${tasks.take(3).map((t) => t.text).join(', ')}'
+                  '${tasks.length > 3 ? '…' : ''}',
+            }),
+      duration: const Duration(seconds: 12),
+      actionLabel: context.tr('Open'),
+      onAction: () => single != null
+          ? ref.read(openNoteProvider.notifier).open(single.noteId)
+          : ref.read(appPageProvider.notifier).show(AppPage.tasks),
+    );
   }
 
   @override

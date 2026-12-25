@@ -152,16 +152,16 @@ class AppButton extends StatelessWidget {
             disabled
                 ? (p.isDark ? const Color(0xFFFF6467) : const Color(0xFFFFA2A2))
                 : Colors.white,
-          AppButtonVariant.secondary => disabled ? p.textFaint : p.text,
+          AppButtonVariant.secondary => disabled ? p.textDisabled : p.text,
           AppButtonVariant.ghost =>
             disabled
-                ? p.textFaint
+                ? p.textDisabled
                 : s.hover
                 ? p.text
                 : p.textMuted,
           AppButtonVariant.link =>
             disabled
-                ? p.textFaint
+                ? p.textDisabled
                 : (s.press
                       ? p.accentShade(800)
                       : s.hover
@@ -365,8 +365,8 @@ class AppCloseButton extends StatelessWidget {
           height: size,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: p.bgTertiary,
-            shape: BoxShape.circle,
+            color: s.hover ? p.hover : Colors.transparent,
+            borderRadius: BorderRadius.circular(Rad.sm),
           ),
           child: CustomPaint(
             size: Size.square(glyph),

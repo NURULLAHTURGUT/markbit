@@ -14,6 +14,7 @@ import '../../core/util/platform_info.dart';
 import '../dialogs/dialogs.dart';
 import '../editor/note_editor.dart';
 import 'library_host.dart';
+import 'note_file_drop.dart';
 import '../../core/util/friendly_error.dart';
 
 /// Separate note windows are separate processes on desktop platforms.
@@ -59,12 +60,17 @@ class _NoteWindowPageState extends ConsumerState<NoteWindowPage> {
   static const _window = MethodChannel('markbit/window_theme');
   String? _title;
 
+  /// Whether the window shows its note; before that the open note is the one
+  /// the main window left behind.
+  bool _started = false;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (ref.read(libraryProvider).notes.containsKey(widget.noteId)) {
+        _started = true;
         ref.read(openNoteProvider.notifier).open(widget.noteId);
       }
     });
@@ -81,7 +87,11 @@ class _NoteWindowPageState extends ConsumerState<NoteWindowPage> {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final note = ref.watch(noteProvider(widget.noteId));
+    // Links and dropped files open other notes in the same window.
+    final open = ref.watch(openNoteIdProvider);
+    final note = ref.watch(
+      noteProvider(_started ? open ?? widget.noteId : widget.noteId),
+    );
     _syncTitle(note?.displayTitle);
     return Scaffold(
       backgroundColor: p.editorBg,
@@ -93,7 +103,7 @@ class _NoteWindowPageState extends ConsumerState<NoteWindowPage> {
                   style: TextStyle(color: p.textMuted),
                 ),
               )
-            : const EditorPane(),
+            : const NoteFileDrop(child: EditorPane()),
       ),
     );
   }

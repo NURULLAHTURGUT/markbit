@@ -6,6 +6,7 @@ import '../l10n/app_strings.dart';
 import '../theme/app_palette.dart';
 import '../theme/tokens.dart';
 import 'kit/pressable.dart';
+import 'kit/text_menu.dart';
 
 /// Shared across tag and text dialogs. Only confirmed colors enter the history.
 class RecentColors {
@@ -318,6 +319,7 @@ class _ColorPickerPanelState extends State<ColorPickerPanel> {
             const SizedBox(width: 12),
             Expanded(
               child: TextField(
+                contextMenuBuilder: fieldMenu,
                 key: const ValueKey('color-hex'),
                 controller: _hex,
                 maxLength: 7,

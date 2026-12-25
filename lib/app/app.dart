@@ -225,6 +225,7 @@ class _MarkbitAppState extends ConsumerState<MarkbitApp> {
         );
         return ThemeReveal(
           child: WindowCaptionOverlay(
+            scale: scale,
             child: WindowTheme(child: splash ? SplashOverlay(child: app) : app),
           ),
         );

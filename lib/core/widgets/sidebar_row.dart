@@ -17,6 +17,7 @@ class SidebarRow extends StatefulWidget {
     this.dotColor,
     this.leading,
     this.count,
+    this.countLabel = '{title}, {n} notes',
     this.alwaysShowCount = false,
     this.selected = false,
     this.depth = 0,
@@ -36,7 +37,14 @@ class SidebarRow extends StatefulWidget {
 
   /// A custom mark in place of [icon] / [dotColor] (e.g. a tag's emoji).
   final Widget? leading;
+
+  /// Shown at the end of the row while the pointer is over it; never for 0.
   final int? count;
+
+  /// What a screen reader says for a row with a count.
+  final String countLabel;
+
+  /// Shows [count] without hovering.
   final bool alwaysShowCount;
   final bool selected;
   final int depth;
@@ -150,7 +158,7 @@ class _SidebarRowState extends State<SidebarRow> {
             selected: selected,
             label: count == null || count == 0
                 ? widget.label
-                : context.tr('{title}, {n} notes', {
+                : context.tr(widget.countLabel, {
                     'title': widget.label,
                     'n': count,
                   }),
@@ -226,7 +234,8 @@ class _SidebarRowState extends State<SidebarRow> {
                         ),
                       ),
                       if (count != null &&
-                          (widget.alwaysShowCount || (_hover && count > 0)))
+                          count > 0 &&
+                          (widget.alwaysShowCount || _hover))
                         Text(
                           '$count',
                           style: TextStyle(

@@ -1300,7 +1300,8 @@ const Map<String, String> koStrings = {
   'Import notebooks and tags from a Joplin .jex export.':
       'Joplin .jex 내보내기에서 노트북과 태그를 가져옵니다.',
   'Bring Google Calendar into Markbit': 'Google 캘린더를 Markbit로 가져오기',
-  'This build has no Google client yet.': '이 빌드에는 아직 Google 클라이언트가 없습니다.',
+  'Google sign-in is coming soon. Until then, add your calendar with its secret iCal address.':
+      'Google 로그인을 곧 지원할 예정입니다. 그때까지는 iCal 형식의 비밀 주소로 캘린더를 추가하세요.',
   'Connect your Google Calendar account': 'Google 캘린더 계정 연결',
   'Connect with your OAuth client': '자체 OAuth 클라이언트로 연결',
   'Could not read your Google account email.': 'Google 계정 이메일을 읽을 수 없습니다.',
@@ -1327,8 +1328,8 @@ const Map<String, String> koStrings = {
   'Keep a copy of synced events for offline viewing.':
       '오프라인에서도 볼 수 있도록 동기화된 일정의 사본을 보관합니다.',
   'No calendars were found.': '캘린더를 찾을 수 없습니다.',
-  'Outlook account sign-in is available in official builds. You can still add a published ICS link.':
-      'Outlook 계정 로그인은 공식 빌드에서 사용할 수 있습니다. 게시된 ICS 링크는 계속 추가할 수 있습니다.',
+  'Microsoft sign-in is coming soon. Until then, add a published ICS link.':
+      'Microsoft 로그인을 곧 지원할 예정입니다. 그때까지는 게시된 ICS 링크를 추가하세요.',
   'Open Apple Account': 'Apple 계정 열기',
   'CalDAV server URL': 'CalDAV 서버 URL',
   'Enter a valid HTTPS CalDAV URL.': '올바른 HTTPS CalDAV URL을 입력하세요.',
@@ -1337,7 +1338,8 @@ const Map<String, String> koStrings = {
   'Enter a valid account username.': '올바른 계정 사용자 이름을 입력하세요.',
   'App-specific password': '앱 암호',
   'Enter a password.': '비밀번호를 입력하세요.',
-  'Available in official builds': '공식 빌드에서 사용 가능',
+  'Coming soon': '출시 예정',
+  'Sign-in coming soon': '로그인 곧 지원 예정',
   'Connect your Microsoft account': 'Microsoft 계정 연결',
   'Connect account': '계정 연결',
   'Adding your account…': '계정 추가 중…',
@@ -1699,7 +1701,6 @@ const Map<String, String> koStrings = {
   'Copy as PNG': 'PNG로 복사',
   'Whole canvas': '캔버스 전체',
   'The canvas is too large to export at 2×.': '캔버스가 너무 커서 2×로 내보낼 수 없습니다.',
-  'Choose an image under 4 MB.': '4MB보다 작은 이미지를 선택하세요.',
   'Could not open the image.': '이미지를 열 수 없습니다.',
   'Import SQL…': 'SQL 가져오기…',
   'Export SQL': 'SQL 내보내기',

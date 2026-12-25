@@ -235,17 +235,7 @@ class _AiEditCardState extends State<AiEditCard> {
             child: Row(
               spacing: Sp.sm + 2,
               children: [
-                Container(
-                  width: 34,
-                  height: 34,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: tone.withValues(alpha: p.isDark ? .15 : .1),
-                    borderRadius: BorderRadius.circular(Rad.md),
-                    border: Border.all(color: tone.withValues(alpha: .18)),
-                  ),
-                  child: Icon(icon, size: 16, color: tone),
-                ),
+                Icon(icon, size: 18, color: tone),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -302,7 +292,7 @@ class _AiEditCardState extends State<AiEditCard> {
                     if (cover == AiCover.remove)
                       Text(
                         context.tr('Remove cover'),
-                        style: TextStyle(color: p.warning),
+                        style: TextStyle(color: p.warningText),
                       )
                     else
                       ClipRRect(
@@ -350,7 +340,10 @@ class _AiEditCardState extends State<AiEditCard> {
                       context.tr(
                         'Replaces the whole note. Review it before applying.',
                       ),
-                      style: TextStyle(color: p.warning, fontSize: Fs.caption),
+                      style: TextStyle(
+                        color: p.warningText,
+                        fontSize: Fs.caption,
+                      ),
                     ),
                   ),
                 ],
